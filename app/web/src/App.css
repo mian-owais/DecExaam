@@ -800,6 +800,29 @@ ul.log li:first-child {
   text-align: left;
 }
 
+.certificate-brand {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px dashed var(--border);
+}
+
+.certificate-brand-name {
+  margin: 0;
+  font-weight: 750;
+  font-size: 1.05rem;
+  letter-spacing: -0.02em;
+  background: var(--accent-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.certificate-brand-tagline {
+  margin: 2px 0 0;
+  font-size: 0.78rem;
+  color: var(--text-faint);
+}
+
 /* ---------------------------------------------------------------------- */
 /* Verify hero (Verify answer key page)                                   */
 /* ---------------------------------------------------------------------- */

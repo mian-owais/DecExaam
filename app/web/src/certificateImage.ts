@@ -50,30 +50,6 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
   ctx.closePath();
 }
 
-function wrapText(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  x: number,
-  y: number,
-  maxWidth: number,
-  lineHeight: number
-) {
-  const words = text.split(" ");
-  const lines: string[] = [];
-  let line = "";
-  for (const word of words) {
-    const test = line ? `${line} ${word}` : word;
-    if (line && ctx.measureText(test).width > maxWidth) {
-      lines.push(line);
-      line = word;
-    } else {
-      line = test;
-    }
-  }
-  if (line) lines.push(line);
-  lines.forEach((l, i) => ctx.fillText(l, x, y + i * lineHeight));
-}
-
 export async function renderCertificatePng(data: CertificateImageData): Promise<Blob> {
   await ensureFontsLoaded();
 
@@ -174,18 +150,21 @@ export async function renderCertificatePng(data: CertificateImageData): Promise<
     rowY += 44;
   }
 
+  ctx.strokeStyle = COLORS.border;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(W / 2 - 220, H - 160);
+  ctx.lineTo(W / 2 + 220, H - 160);
+  ctx.stroke();
+
   ctx.textAlign = "center";
+  ctx.fillStyle = COLORS.accent2;
+  ctx.font = "650 24px Inter, sans-serif";
+  ctx.fillText("DecExam", W / 2, H - 115);
+
   ctx.fillStyle = COLORS.textFaint;
   ctx.font = "400 18px Inter, sans-serif";
-  wrapText(
-    ctx,
-    "This is a lightweight on-chain completion record, not a tradeable token -- it can't be bought, sold, or " +
-      "transferred. Anyone can independently confirm it by fetching this exact account on-chain.",
-    W / 2,
-    H - 120,
-    1100,
-    26
-  );
+  ctx.fillText("Decentralized exams, verified on-chain.", W / 2, H - 85);
 
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("canvas toBlob failed"))), "image/png");

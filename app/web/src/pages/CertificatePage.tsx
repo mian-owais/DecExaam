@@ -146,10 +146,10 @@ export default function CertificatePage() {
             </KeyValueRow>
             <KeyValueRow label="Issued">{new Date(certificate.issuedAt.toNumber() * 1000).toLocaleString()}</KeyValueRow>
           </KeyValueList>
-          <p className="hint" style={{ marginTop: 12 }}>
-            This is a lightweight on-chain completion record, not a tradeable token -- it can't be bought, sold, or
-            transferred. Anyone can independently confirm it by fetching this exact account on-chain.
-          </p>
+          <div className="certificate-brand">
+            <p className="certificate-brand-name">DecExam</p>
+            <p className="certificate-brand-tagline">Decentralized exams, verified on-chain.</p>
+          </div>
           <button type="button" disabled={downloading} onClick={handleDownload} style={{ marginTop: 12 }}>
             {downloading ? "Rendering..." : "Download certificate (PNG)"}
           </button>
