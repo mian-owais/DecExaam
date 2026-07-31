@@ -16,7 +16,7 @@ export default function Layout() {
     <div className="app">
       <header>
         <h1>
-          <Link to="/">decexam</Link>
+          <Link to="/">DecExam</Link>
         </h1>
         <nav className="row wrap">
           <Link to="/">Home</Link>
