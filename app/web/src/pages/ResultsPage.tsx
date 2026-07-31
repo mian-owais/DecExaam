@@ -157,28 +157,30 @@ export default function ResultsPage() {
                   {Math.round((submission.score / questions.length) * 100)}%
                 </Badge>
               </div>
-              <table>
-                <tbody>
-                  {questions.map((q, i) => {
-                    const answerBytes = new Uint8Array(submission.answers[i] ?? []);
-                    const raw = decodeAnswer(q, answerBytes);
-                    const accepted = session?.revealedAnswerKey[i]?.accepted ?? [];
-                    const correct = accepted.some(
-                      (a) => a.length === answerBytes.length && a.every((b, bi) => b === answerBytes[bi])
-                    );
-                    return (
-                      <tr key={i}>
-                        <td>Q{i + 1}</td>
-                        <td>{q.prompt}</td>
-                        <td>{describeRawAnswer(q, raw)}</td>
-                        <td>
-                          <Badge tone={correct ? "success" : "danger"}>{correct ? "correct" : "incorrect"}</Badge>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+              <div className="table-scroll">
+                <table>
+                  <tbody>
+                    {questions.map((q, i) => {
+                      const answerBytes = new Uint8Array(submission.answers[i] ?? []);
+                      const raw = decodeAnswer(q, answerBytes);
+                      const accepted = session?.revealedAnswerKey[i]?.accepted ?? [];
+                      const correct = accepted.some(
+                        (a) => a.length === answerBytes.length && a.every((b, bi) => b === answerBytes[bi])
+                      );
+                      return (
+                        <tr key={i}>
+                          <td>Q{i + 1}</td>
+                          <td>{q.prompt}</td>
+                          <td>{describeRawAnswer(q, raw)}</td>
+                          <td>
+                            <Badge tone={correct ? "success" : "danger"}>{correct ? "correct" : "incorrect"}</Badge>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </>
           )}
         </section>

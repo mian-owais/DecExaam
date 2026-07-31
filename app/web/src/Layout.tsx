@@ -26,7 +26,7 @@ export default function Layout() {
           {currentSession && <Link to={`/session/${currentSession}/take`}>Take test</Link>}
           {currentSession && <Link to={`/session/${currentSession}/results`}>Results</Link>}
         </nav>
-        <div className="row">
+        <div className="row wrap">
           <span className={`pill ${healthy ? "ok" : "bad"}`}>
             validator: {healthy === null ? "checking..." : healthy ? "connected" : "unreachable"}
           </span>

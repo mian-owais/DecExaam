@@ -134,22 +134,24 @@ export default function RegisterStudents() {
         {roster.length === 0 ? (
           <p className="hint">none yet</p>
         ) : (
-          <table>
-            <tbody>
-              {roster.map((r) => (
-                <tr key={r.rollNumber}>
-                  <td>{r.rollNumber}</td>
-                  <td>{r.name}</td>
-                  <td className="mono">
-                    <Link to={`/session/${sessionPda.toBase58()}/take?roll=${r.rollNumber}`}>take test</Link>
-                  </td>
-                  <td className="mono">
-                    <Link to={`/session/${sessionPda.toBase58()}/results?roll=${r.rollNumber}`}>results</Link>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="table-scroll">
+            <table>
+              <tbody>
+                {roster.map((r) => (
+                  <tr key={r.rollNumber}>
+                    <td>{r.rollNumber}</td>
+                    <td>{r.name}</td>
+                    <td className="mono">
+                      <Link to={`/session/${sessionPda.toBase58()}/take?roll=${r.rollNumber}`}>take test</Link>
+                    </td>
+                    <td className="mono">
+                      <Link to={`/session/${sessionPda.toBase58()}/results?roll=${r.rollNumber}`}>results</Link>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
     </>
