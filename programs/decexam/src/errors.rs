@@ -1,0 +1,49 @@
+use anchor_lang::prelude::*;
+
+#[error_code]
+pub enum DecExamError {
+    #[msg("Question count must be greater than zero")]
+    InvalidQuestionCount,
+    #[msg("Too many signers or questions provided (exceeds program maximum)")]
+    TooManyItems,
+    #[msg("Threshold must be between 1 and the number of signers")]
+    InvalidThreshold,
+    #[msg("Signer is not authorized for this test session")]
+    UnauthorizedSigner,
+    #[msg("Signer has already approved this unlock")]
+    AlreadyApproved,
+    #[msg("Session is already unlocked")]
+    AlreadyUnlocked,
+    #[msg("Unlock conditions not yet met: need both signer threshold and start time")]
+    UnlockConditionsNotMet,
+    #[msg("Session must be unlocked before answers can be submitted")]
+    SessionNotUnlocked,
+    #[msg("The exam window has closed")]
+    ExamWindowClosed,
+    #[msg("The exam window has not closed yet")]
+    ExamWindowStillOpen,
+    #[msg("Submitted question index is out of range for this test")]
+    WrongQuestionIndex,
+    #[msg("Answer exceeds the maximum allowed length")]
+    AnswerTooLong,
+    #[msg("This submission is already locked; no further answers can be submitted")]
+    SubmissionLocked,
+    #[msg("This submission has already been locked")]
+    AlreadyLocked,
+    #[msg("The test has not ended yet")]
+    TestNotEnded,
+    #[msg("Provided answer key does not match the committed hash")]
+    AnswerKeyMismatch,
+    #[msg("Answer key chunk starts at the wrong index")]
+    InvalidChunk,
+    #[msg("Answer key chunk would exceed the question count")]
+    TooManyAnswerKeyEntries,
+    #[msg("The answer key has not been fully revealed yet")]
+    KeyNotRevealed,
+    #[msg("This submission has already been scored")]
+    AlreadyScored,
+    #[msg("Student registration is closed once the test has ended")]
+    RegistrationClosed,
+    #[msg("Student name exceeds the maximum allowed length")]
+    NameTooLong,
+}

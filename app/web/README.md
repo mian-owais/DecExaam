@@ -1,0 +1,90 @@
+# decexam web
+
+A browser UI for the `decexam` program: teachers create rich, multi-type
+tests and run them against a local validator with a real Solana wallet;
+students register with just a name and take the test with a roll number --
+**no wallet at all**.
+
+## Roles
+
+- **Authority / signers** -- connect any Wallet-Standard extension
+  (Phantom, Solflare, Backpack, ...) via the connect button. The page never
+  holds a private key for these roles. Since only one wallet is connected
+  in the tab at a time, every authority-side role is "whoever's currently
+  connected" -- to test a multi-party approval for real, connect as one
+  identity, act, disconnect, and reconnect as another between steps.
+- **Students** -- no wallet, no popups, no private key to manage. A
+  student's identity is deterministically derived on the fly from
+  `sha256(session_pda || roll_number)`, so entering the same roll number
+  reconstructs the exact same identity on any device, with nothing stored
+  client-side. It's auto-airdropped on localnet/devnet and signs silently.
+  A real mainnet deployment would need a fee-payer/relayer service to fund
+  these instead of a direct airdrop -- out of scope here.
+
+  **Security note**: the roll number is a student's *only* credential --
+  there's no separate password. Anyone who knows or guesses a registered
+  roll number can act as that student (submit answers, view their result).
+  That's an accepted tradeoff for a classroom testing tool; a higher-stakes
+  deployment would want a second secret (e.g. a PIN issued at registration)
+  mixed into the derivation too.
+
+## Usage
+
+```bash
+# terminal 1 -- from ../ (the app/ directory), leave running
+cd ..
+npm run validator
+
+# terminal 2 -- from here (app/web/)
+npm install
+npm run dev
+```
+
+Open the printed local URL (usually http://localhost:5173). If it says
+`validator: unreachable` in the header, terminal 1 isn't ready yet or isn't
+running.
+
+Your wallet extension also needs to be pointed at the local validator
+(`http://127.0.0.1:8899`) instead of Mainnet/Devnet -- add it as a custom
+RPC in the extension's network settings (Phantom: Settings > Developer
+Settings; Solflare has an equivalent). Without this it'll fail with
+"account not found" style errors. Students don't need this at all.
+
+## Flow
+
+1. **Create test session** (`/create`, wallet required) -- build the test
+   question by question: multiple choice, true/false, fill-in-the-blank
+   (accepts several spelled variants), or matching. Set the signer
+   threshold, exam duration, and a salt. On submit, the question paper
+   (no answers) is uploaded to a local mock storage backend standing in
+   for IPFS/Arweave, and only a commitment hash of the answer key goes
+   on-chain -- your connected wallet becomes the authority.
+2. **Register students** (`/session/:pda/register`, wallet required) --
+   enter names; each gets the next available roll number, recorded
+   on-chain as an authority-controlled allow-list (a duplicate roll number
+   simply fails to register, so numbers are guaranteed unique). Share each
+   student's roll number with them however you'd normally hand out exam
+   credentials.
+3. **Unlock** (dashboard, wallet required) -- *Approve unlock* as enough
+   distinct connected wallets to hit the threshold, then *Unlock session*
+   (enabled once the threshold is met and the scheduled start time has
+   passed; permissionless, anyone can call it). This opens one shared exam
+   window (`start_time .. start_time + duration`) for every student.
+4. **Take the test** (`/session/:pda/take`, no wallet) -- a student enters
+   their roll number to begin (or opens a link with `?roll=N` already
+   filled in). Every question is available immediately; they can jump
+   between them freely, in any order, and change answers until they either
+   click **Submit test** or the shared window closes -- whichever comes
+   first locks their submission for good.
+5. **Finish** (dashboard) -- once the window closes, *End test*
+   (permissionless, time-gated), then *Reveal answer key* (verified
+   on-chain against the commitment from step 1, and only available in the
+   browser that ran step 1 -- the plaintext key never touches the chain
+   until reveal), then *Score submission* for any candidate pubkey.
+6. **Results** (`/session/:pda/results`) -- once revealed, a student looks
+   up their own result with just their roll number: a per-question
+   correct/incorrect breakdown and total score.
+
+The dashboard polls the program every 2s via a read-only connection, so it
+works even with no wallet connected -- and shows live status, approvals,
+and the countdown on the exam window.

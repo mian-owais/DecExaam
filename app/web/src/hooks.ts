@@ -1,0 +1,137 @@
+import { useEffect, useState } from "react";
+import * as anchor from "@coral-xyz/anchor";
+import type { PublicKey } from "@solana/web3.js";
+import { useConnection } from "@solana/wallet-adapter-react";
+import { chainTime, readOnlyProgram, submissionPda } from "./solana";
+
+export type QuestionAnswerKeyAccount = {
+  accepted: Buffer[];
+};
+
+export type TestSessionAccount = {
+  authority: PublicKey;
+  signers: PublicKey[];
+  threshold: number;
+  approvals: PublicKey[];
+  startTime: anchor.BN;
+  isUnlocked: boolean;
+  questionCount: number;
+  durationSeconds: anchor.BN;
+  questionsContentHash: number[];
+  questionsUri: string;
+  answerKeyCommitment: number[];
+  revealedAnswerKey: QuestionAnswerKeyAccount[];
+  keyRevealed: boolean;
+  status: Record<string, unknown>;
+  bump: number;
+};
+
+export type CandidateSubmissionAccount = {
+  candidate: PublicKey;
+  testSession: PublicKey;
+  answers: Buffer[];
+  timestamps: anchor.BN[];
+  locked: boolean;
+  score: number;
+  scored: boolean;
+  bump: number;
+};
+
+export function useValidatorHealth(): boolean | null {
+  const { connection } = useConnection();
+  const [healthy, setHealthy] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    const check = () =>
+      connection
+        .getVersion()
+        .then(() => setHealthy(true))
+        .catch(() => setHealthy(false));
+    check();
+    const interval = setInterval(check, 5000);
+    return () => clearInterval(interval);
+  }, [connection]);
+
+  return healthy;
+}
+
+export function useBalance(publicKey: PublicKey | null): number | null {
+  const { connection } = useConnection();
+  const [balance, setBalance] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!publicKey) {
+      setBalance(null);
+      return;
+    }
+    const refresh = () =>
+      connection
+        .getBalance(publicKey)
+        .then(setBalance)
+        .catch(() => {});
+    refresh();
+    const interval = setInterval(refresh, 4000);
+    return () => clearInterval(interval);
+  }, [connection, publicKey]);
+
+  return balance;
+}
+
+/**
+ * Polls a TestSession (and, if `candidate` is given, its CandidateSubmission)
+ * plus the chain clock every 2s. Uses the read-only program, so this works
+ * for spectators with no wallet connected at all.
+ */
+export function useTestSessionState(sessionPda: PublicKey | null, candidate: PublicKey | null) {
+  const [session, setSession] = useState<TestSessionAccount | null>(null);
+  const [submission, setSubmission] = useState<CandidateSubmissionAccount | null>(null);
+  const [now, setNow] = useState<number | null>(null);
+
+  // Depend on the base58 string, not the PublicKey object: some callers
+  // derive `candidate` from `Keypair.publicKey`, which constructs a new
+  // PublicKey instance on every access -- an object-identity dependency
+  // would restart this effect (and reset session/submission to null) on
+  // every render, forever.
+  const sessionKey = sessionPda?.toBase58() ?? null;
+  const candidateKey = candidate?.toBase58() ?? null;
+
+  useEffect(() => {
+    setSession(null);
+    setSubmission(null);
+    if (!sessionPda) return;
+
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const acc = await readOnlyProgram.account.testSession.fetch(sessionPda);
+        if (!cancelled) setSession(acc as unknown as TestSessionAccount);
+      } catch {
+        // not created yet
+      }
+      if (candidate) {
+        try {
+          const subPda = submissionPda(sessionPda, candidate);
+          const acc = await readOnlyProgram.account.candidateSubmission.fetch(subPda);
+          if (!cancelled) setSubmission(acc as unknown as CandidateSubmissionAccount);
+        } catch {
+          if (!cancelled) setSubmission(null);
+        }
+      }
+      try {
+        const t = await chainTime();
+        if (!cancelled) setNow(t);
+      } catch {
+        // ignore
+      }
+    };
+    poll();
+    const interval = setInterval(poll, 2000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional, see comment above
+  }, [sessionKey, candidateKey]);
+
+  return { session, submission, now };
+}

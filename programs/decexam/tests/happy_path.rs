@@ -1,0 +1,170 @@
+mod common;
+
+use decexam::state::{QuestionAnswerKey, TestStatus};
+use solana_signer::Signer;
+
+/// Drives a full exam lifecycle end-to-end: multi-sig unlock, a candidate
+/// answering questions out of order (and changing one answer) to prove
+/// free navigation, an early `submit_test` lock, the permissionless
+/// time-gated `end_test`, revealing the answer key against its on-chain
+/// commitment, and scoring.
+#[test]
+fn full_exam_lifecycle_scores_correctly() {
+    let mut ctx = common::new_session(
+        /* num_signers */ 3,
+        /* threshold */ 2,
+        /* question_count */ 3,
+        /* duration_seconds */ 60,
+        /* start_offset */ 0,
+    );
+
+    let session = ctx.session();
+    assert_eq!(session.status, TestStatus::Created);
+    assert_eq!(session.question_count, 3);
+    assert!(!session.is_unlocked);
+
+    // --- multi-sig unlock ---
+    ctx.unlock_fully();
+    let session = ctx.session();
+    assert!(session.is_unlocked);
+    assert_eq!(session.status, TestStatus::Unlocked);
+
+    // --- candidate answers out of order, then changes one answer ---
+    let candidate = ctx.new_candidate();
+    // answer_key_table: q0 accepts [1] or [9], q1 accepts [0], q2 accepts [3].
+    let res = ctx.submit_answer(&candidate, 2, vec![3]); // correct
+    assert!(res.is_ok(), "submit_answer(2) failed: {res:?}");
+    let res = ctx.submit_answer(&candidate, 0, vec![1]); // correct (primary variant)
+    assert!(res.is_ok(), "submit_answer(0) failed: {res:?}");
+    let res = ctx.submit_answer(&candidate, 1, vec![5]); // wrong, will be changed
+    assert!(res.is_ok(), "submit_answer(1) failed: {res:?}");
+    let res = ctx.submit_answer(&candidate, 1, vec![9]); // still wrong -- proves upsert
+    assert!(res.is_ok(), "changing submit_answer(1) failed: {res:?}");
+
+    let submission = ctx.submission(&candidate.pubkey());
+    assert_eq!(submission.answers, vec![vec![1u8], vec![9u8], vec![3u8]]);
+    assert!(!submission.locked);
+    assert!(!submission.scored);
+
+    // --- candidate locks early, well before the window elapses ---
+    let res = ctx.submit_test(&candidate);
+    assert!(res.is_ok(), "submit_test failed: {res:?}");
+    assert!(ctx.submission(&candidate.pubkey()).locked);
+
+    // --- end test (permissionless, time-gated) ---
+    ctx.end_test_after_window();
+    assert_eq!(ctx.session().status, TestStatus::Ended);
+
+    // --- reveal answer key against the commitment made at init time ---
+    let res = ctx.reveal_key();
+    assert!(res.is_ok(), "reveal_answer_key failed: {res:?}");
+    let session = ctx.session();
+    assert!(session.key_revealed);
+    assert_eq!(session.status, TestStatus::Completed);
+
+    // --- score the submission ---
+    let res = ctx.score(&candidate.pubkey());
+    assert!(res.is_ok(), "score_submission failed: {res:?}");
+    let submission = ctx.submission(&candidate.pubkey());
+    assert!(submission.scored);
+    assert_eq!(submission.score, 2, "expected 2 correct answers out of 3");
+}
+
+/// A signer who never approves shouldn't prevent unlock once enough other
+/// signers hit the threshold, and unlock_session is callable by anyone.
+#[test]
+fn unlock_needs_only_threshold_not_all_signers() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+
+    let res = ctx.approve(0);
+    assert!(res.is_ok());
+    let res = ctx.approve(1);
+    assert!(res.is_ok());
+    // signer index 2 never approves.
+
+    let res = ctx.unlock();
+    assert!(res.is_ok(), "unlock should succeed with 2-of-3: {res:?}");
+    assert!(ctx.session().is_unlocked);
+}
+
+/// Reveal doesn't have to happen in one call -- a large/text-heavy answer
+/// key can be published across multiple chunks, only becoming `Completed`
+/// (and scorable) once the full table is in and matches the commitment.
+#[test]
+fn multi_chunk_reveal_scores_correctly() {
+    let mut ctx = common::new_session(3, 2, 4, 60, 0);
+    ctx.unlock_fully();
+
+    let candidate = ctx.new_candidate();
+    for q in 0..4u8 {
+        let res = ctx.submit_answer(&candidate, q, ctx.answer_key_table[q as usize].accepted[0].clone());
+        assert!(res.is_ok(), "submit_answer({q}) failed: {res:?}");
+    }
+
+    ctx.end_test_after_window();
+
+    let table = ctx.answer_key_table.clone();
+    let salt = ctx.salt;
+
+    // First chunk: questions 0..2.
+    let res = ctx.reveal_key_chunk(0, table[0..2].to_vec(), salt);
+    assert!(res.is_ok(), "first reveal chunk failed: {res:?}");
+    assert_eq!(ctx.session().revealed_answer_key.len(), 2);
+    assert!(!ctx.session().key_revealed, "shouldn't be complete after 1 of 2 chunks");
+
+    // Second chunk: questions 2..4 -- completes and verifies the table.
+    let res = ctx.reveal_key_chunk(2, table[2..4].to_vec(), salt);
+    assert!(res.is_ok(), "second reveal chunk failed: {res:?}");
+    assert!(ctx.session().key_revealed);
+    assert_eq!(ctx.session().status, TestStatus::Completed);
+
+    let res = ctx.score(&candidate.pubkey());
+    assert!(res.is_ok(), "score_submission failed: {res:?}");
+    assert_eq!(ctx.submission(&candidate.pubkey()).score, 4);
+}
+
+/// Registering students allots each a unique roll number; duplicate roll
+/// numbers are rejected outright since the registration is PDA-seeded on
+/// the roll number itself.
+#[test]
+fn student_registration_allots_unique_roll_numbers() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+
+    let res = ctx.register_student(1, "Alice");
+    assert!(res.is_ok(), "register_student(1) failed: {res:?}");
+    let res = ctx.register_student(2, "Bob");
+    assert!(res.is_ok(), "register_student(2) failed: {res:?}");
+
+    assert_eq!(ctx.registration(1).name, "Alice");
+    assert_eq!(ctx.registration(1).roll_number, 1);
+    assert_eq!(ctx.registration(2).name, "Bob");
+
+    // Registration still works after unlock, up until the test ends.
+    ctx.unlock_fully();
+    let res = ctx.register_student(3, "Carol");
+    assert!(res.is_ok(), "register_student(3) after unlock failed: {res:?}");
+}
+
+/// Sanity check that `QuestionAnswerKey` accepts multiple variants and both
+/// score as correct -- exercises the "fill-in-blank accepts several
+/// spellings" case explicitly.
+#[test]
+fn either_accepted_variant_scores_correct() {
+    let table = vec![QuestionAnswerKey {
+        accepted: vec![b"colour".to_vec(), b"color".to_vec()],
+    }];
+    let mut ctx = common::new_session_with_answer_key(3, 2, 1, 60, 0, table);
+
+    ctx.unlock_fully();
+    let candidate = ctx.new_candidate();
+    let res = ctx.submit_answer(&candidate, 0, b"color".to_vec());
+    assert!(res.is_ok());
+
+    ctx.end_test_after_window();
+    let res = ctx.reveal_key();
+    assert!(res.is_ok(), "reveal_answer_key failed: {res:?}");
+
+    let res = ctx.score(&candidate.pubkey());
+    assert!(res.is_ok());
+    assert_eq!(ctx.submission(&candidate.pubkey()).score, 1);
+}

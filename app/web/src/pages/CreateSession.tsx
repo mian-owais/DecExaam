@@ -1,0 +1,226 @@
+import { useState } from "react";
+import { useNavigate } from "react-router-dom";
+import * as anchor from "@coral-xyz/anchor";
+import { PublicKey } from "@solana/web3.js";
+import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
+import WalletCard from "../components/WalletCard";
+import QuestionEditor, { Draft, newDraft } from "../components/QuestionEditor";
+import { useLog } from "../log";
+import { saveAnswerKey } from "../answerKeyStore";
+import { saveRecentSession } from "../recentSession";
+import { answerKeyCommitment, canonicalizeAnswerKeyEntry } from "../answerKey";
+import { storage } from "../storage";
+import { chainTime, describeError, programFor, testSessionPda } from "../solana";
+import type { Question, QuestionType } from "../questionTypes";
+
+function randomHex(bytes: number): string {
+  const buf = new Uint8Array(bytes);
+  crypto.getRandomValues(buf);
+  return Array.from(buf, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  const clean = hex.trim();
+  if (clean.length % 2 !== 0) throw new Error("salt hex must have an even length");
+  const out = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  return out;
+}
+
+function splitTokens(text: string): string[] {
+  return text
+    .split(/[\s,]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function validateDraft(index: number, draft: Draft) {
+  const label = `Question ${index + 1}`;
+  if (!draft.question.prompt.trim()) throw new Error(`${label}: prompt is required`);
+  switch (draft.question.type) {
+    case "mcq": {
+      const options = draft.question.options.map((o) => o.trim()).filter(Boolean);
+      if (options.length < 2) throw new Error(`${label}: needs at least 2 options`);
+      if (draft.answerKey.type !== "mcq" || draft.answerKey.correctOptionIndex >= options.length) {
+        throw new Error(`${label}: pick a valid correct option`);
+      }
+      break;
+    }
+    case "blank":
+      if (draft.answerKey.type !== "blank" || draft.answerKey.accepted.every((s) => !s.trim())) {
+        throw new Error(`${label}: needs at least one accepted answer`);
+      }
+      break;
+    case "matching": {
+      const left = draft.question.left.map((s) => s.trim()).filter(Boolean);
+      const right = draft.question.right.map((s) => s.trim()).filter(Boolean);
+      if (left.length < 2 || right.length < 2) {
+        throw new Error(`${label}: needs at least 2 left and 2 right items`);
+      }
+      break;
+    }
+    case "trueFalse":
+      break;
+  }
+}
+
+export default function CreateSession() {
+  const navigate = useNavigate();
+  const { publicKey } = useWallet();
+  const anchorWallet = useAnchorWallet();
+  const { log } = useLog();
+  const [busy, setBusy] = useState(false);
+
+  const [signersText, setSignersText] = useState("");
+  const [threshold, setThreshold] = useState(1);
+  const [durationSeconds, setDurationSeconds] = useState(1800);
+  const [saltHex, setSaltHex] = useState(() => randomHex(32));
+  const [drafts, setDrafts] = useState<Draft[]>([newDraft("mcq")]);
+
+  const updateDraft = (i: number, draft: Draft) =>
+    setDrafts((ds) => ds.map((d, di) => (di === i ? draft : d)));
+  const removeDraft = (i: number) => setDrafts((ds) => ds.filter((_, di) => di !== i));
+  const addDraft = (type: QuestionType) => setDrafts((ds) => [...ds, newDraft(type)]);
+
+  const handleInitialize = async () => {
+    setBusy(true);
+    try {
+      if (!anchorWallet || !publicKey) throw new Error("connect a wallet first");
+      if (drafts.length === 0) throw new Error("add at least one question");
+      drafts.forEach((d, i) => validateDraft(i, d));
+
+      const program = programFor(anchorWallet);
+      const signers = splitTokens(signersText).map((s) => new PublicKey(s));
+      if (signers.length === 0) throw new Error("add at least one signer pubkey");
+      if (threshold < 1 || threshold > signers.length) {
+        throw new Error(`threshold must be between 1 and ${signers.length}`);
+      }
+
+      const testId = new anchor.BN(Date.now());
+      const pda = testSessionPda(publicKey, testId);
+
+      const questions: Question[] = drafts.map((d) => d.question);
+      const paperBytes = new TextEncoder().encode(JSON.stringify(questions));
+      const { uri: questionsUri, hash: questionsContentHash } = await storage.put(paperBytes);
+
+      const table = drafts.map((d) => canonicalizeAnswerKeyEntry(d.answerKey));
+      const salt = hexToBytes(saltHex);
+      const commitment = await answerKeyCommitment(table, salt);
+
+      const startTime = (await chainTime()) + 3;
+
+      await program.methods
+        .initializeTestSession(
+          testId,
+          signers,
+          threshold,
+          new anchor.BN(startTime),
+          drafts.length,
+          new anchor.BN(durationSeconds),
+          Array.from(questionsContentHash),
+          questionsUri,
+          Array.from(commitment)
+        )
+        .accounts({ authority: publicKey })
+        .rpc();
+
+      saveAnswerKey(
+        pda,
+        questions,
+        drafts.map((d) => d.answerKey),
+        salt
+      );
+      saveRecentSession(pda.toBase58());
+      log(`test session initialized: ${pda.toBase58()}`);
+      navigate(`/session/${pda.toBase58()}`);
+    } catch (err) {
+      log(`error: ${describeError(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <WalletCard />
+      <section className="card">
+        <h2>Create test session</h2>
+        <p className="hint">Your connected wallet becomes the authority once this succeeds.</p>
+        <label>
+          Signer pubkeys (space/comma/newline separated)
+          <textarea
+            rows={3}
+            value={signersText}
+            onChange={(e) => setSignersText(e.target.value)}
+            placeholder="paste one or more Solana pubkeys"
+          />
+        </label>
+        <button
+          type="button"
+          disabled={!publicKey}
+          onClick={() =>
+            setSignersText((t) => (publicKey ? `${t}${t.trim() ? "\n" : ""}${publicKey.toBase58()}` : t))
+          }
+        >
+          + add my wallet as a signer
+        </button>
+        <label>
+          Threshold (of {splitTokens(signersText).length || 1} signers)
+          <input type="number" min={1} value={threshold} onChange={(e) => setThreshold(Number(e.target.value))} />
+        </label>
+        <label>
+          Exam duration (seconds)
+          <input
+            type="number"
+            min={1}
+            value={durationSeconds}
+            onChange={(e) => setDurationSeconds(Number(e.target.value))}
+          />
+        </label>
+        <label>
+          Salt (hex)
+          <div className="row">
+            <input value={saltHex} onChange={(e) => setSaltHex(e.target.value)} />
+            <button type="button" onClick={() => setSaltHex(randomHex(32))}>
+              new
+            </button>
+          </div>
+        </label>
+      </section>
+
+      <h2>Questions</h2>
+      {drafts.map((draft, i) => (
+        <QuestionEditor
+          key={i}
+          index={i}
+          draft={draft}
+          onChange={(d) => updateDraft(i, d)}
+          onRemove={() => removeDraft(i)}
+        />
+      ))}
+
+      <section className="card">
+        <div className="row wrap">
+          <button type="button" onClick={() => addDraft("mcq")}>
+            + Multiple choice
+          </button>
+          <button type="button" onClick={() => addDraft("trueFalse")}>
+            + True/False
+          </button>
+          <button type="button" onClick={() => addDraft("blank")}>
+            + Fill in the blank
+          </button>
+          <button type="button" onClick={() => addDraft("matching")}>
+            + Matching
+          </button>
+        </div>
+      </section>
+
+      <section className="card">
+        <button disabled={busy || !publicKey} onClick={handleInitialize}>
+          Initialize session
+        </button>
+      </section>
+    </>
+  );
+}

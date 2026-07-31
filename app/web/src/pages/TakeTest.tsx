@@ -1,0 +1,272 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Keypair, PublicKey } from "@solana/web3.js";
+import AnswerInput from "../components/AnswerInput";
+import Badge from "../components/Badge";
+import { useTestSessionState } from "../hooks";
+import { useLog } from "../log";
+import { bytesEqual, canonicalizeAnswer, decodeAnswer } from "../answerKey";
+import { describeError, statusLabel } from "../solana";
+import { storage } from "../storage";
+import { ensureStudentFunded, programForStudent } from "../studentIdentity";
+import { deriveStudentKeypair, fetchRegistration, type StudentRegistrationAccount } from "../rollNumber";
+import { emptyRawAnswer, Question, RawAnswer } from "../questionTypes";
+
+function parseRoll(value: string): number | null {
+  const n = parseInt(value, 10);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+export default function TakeTest() {
+  const { pda } = useParams<{ pda: string }>();
+  const [searchParams] = useSearchParams();
+  const sessionPda = useMemo(() => {
+    try {
+      return pda ? new PublicKey(pda) : null;
+    } catch {
+      return null;
+    }
+  }, [pda]);
+
+  const { log } = useLog();
+  const [rollInput, setRollInput] = useState(searchParams.get("roll") ?? "");
+  const [activeRoll, setActiveRoll] = useState<number | null>(() => parseRoll(searchParams.get("roll") ?? ""));
+  const [checking, setChecking] = useState(false);
+  const [registration, setRegistration] = useState<StudentRegistrationAccount | null>(null);
+  const [studentKeypair, setStudentKeypair] = useState<Keypair | null>(null);
+
+  useEffect(() => {
+    if (!sessionPda || activeRoll === null) {
+      setRegistration(null);
+      setStudentKeypair(null);
+      return;
+    }
+    setChecking(true);
+    Promise.all([fetchRegistration(sessionPda, activeRoll), deriveStudentKeypair(sessionPda, activeRoll)])
+      .then(([reg, kp]) => {
+        setRegistration(reg);
+        setStudentKeypair(reg ? kp : null);
+      })
+      .catch((err) => log(`error: ${describeError(err)}`))
+      .finally(() => setChecking(false));
+  }, [sessionPda, activeRoll, log]);
+
+  const program = useMemo(() => (studentKeypair ? programForStudent(studentKeypair) : null), [studentKeypair]);
+  const { session, submission, now } = useTestSessionState(sessionPda, studentKeypair?.publicKey ?? null);
+
+  const [funded, setFunded] = useState(false);
+  const [questions, setQuestions] = useState<Question[] | null>(null);
+  const [answers, setAnswers] = useState<RawAnswer[] | null>(null);
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const initialized = useRef(false);
+
+  useEffect(() => {
+    if (!studentKeypair) return;
+    setFunded(false);
+    ensureStudentFunded(studentKeypair)
+      .then(() => setFunded(true))
+      .catch((err) => log(`airdrop failed: ${describeError(err)}`));
+  }, [studentKeypair, log]);
+
+  useEffect(() => {
+    if (!session?.isUnlocked || questions) return;
+    storage
+      .get(session.questionsUri)
+      .then((bytes) => setQuestions(JSON.parse(new TextDecoder().decode(bytes)) as Question[]))
+      .catch((err) => log(`failed to load question paper: ${describeError(err)}`));
+  }, [session, questions, log]);
+
+  useEffect(() => {
+    if (!questions || initialized.current) return;
+    initialized.current = true;
+    setAnswers(
+      questions.map((q, i) => {
+        const saved = submission?.answers[i];
+        return saved && saved.length > 0 ? decodeAnswer(q, new Uint8Array(saved)) : emptyRawAnswer(q);
+      })
+    );
+  }, [questions, submission]);
+
+  if (!sessionPda) {
+    return (
+      <section className="card">
+        <h2>Take test</h2>
+        <p className="hint error">that's not a valid session pubkey</p>
+      </section>
+    );
+  }
+
+  if (activeRoll === null || !studentKeypair) {
+    return (
+      <section className="card">
+        <h2>Take test</h2>
+        <p className="hint">Enter your roll number to begin -- no wallet needed.</p>
+        <div className="row">
+          <input
+            value={rollInput}
+            onChange={(e) => setRollInput(e.target.value)}
+            placeholder="roll number"
+            type="number"
+            min={1}
+          />
+          <button
+            disabled={checking}
+            onClick={() => {
+              const n = parseRoll(rollInput);
+              if (n === null) {
+                log("error: enter a valid roll number");
+                return;
+              }
+              setActiveRoll(n);
+            }}
+          >
+            Start
+          </button>
+        </div>
+        {checking && <p className="hint">checking roll number...</p>}
+        {!checking && activeRoll !== null && !registration && (
+          <p className="hint error">
+            Roll number {activeRoll} isn't registered for this test. Ask your teacher to register you, then try
+            again.
+          </p>
+        )}
+      </section>
+    );
+  }
+
+  const startTimeNum = session ? session.startTime.toNumber() : null;
+  const durationNum = session ? session.durationSeconds.toNumber() : null;
+  const secondsUntilStart = startTimeNum !== null && now !== null ? startTimeNum - now : null;
+  const secondsLeft =
+    startTimeNum !== null && durationNum !== null && now !== null ? startTimeNum + durationNum - now : null;
+  const examOver = secondsLeft !== null && secondsLeft <= 0;
+  const locked = submission?.locked ?? false;
+  const canAnswer = !!session?.isUnlocked && !locked && !examOver;
+
+  const handleSave = async (index: number) => {
+    if (!answers || !program) return;
+    setBusy(true);
+    try {
+      const bytes = canonicalizeAnswer(answers[index]);
+      await program.methods
+        .submitAnswer(index, Buffer.from(bytes))
+        .accounts({ candidate: studentKeypair.publicKey, testSession: sessionPda })
+        .rpc();
+      log(`saved answer for question ${index + 1}`);
+    } catch (err) {
+      log(`error: ${describeError(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSubmitTest = async () => {
+    if (!program) return;
+    setBusy(true);
+    try {
+      await program.methods
+        .submitTest()
+        .accounts({ candidate: studentKeypair.publicKey, testSession: sessionPda })
+        .rpc();
+      log("test submitted and locked");
+    } catch (err) {
+      log(`error: ${describeError(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <section className="card">
+        <h2>Take test</h2>
+        <p className="mono">{sessionPda.toBase58()}</p>
+        <p className="hint">
+          {registration?.name} (Roll No. {activeRoll}) -- {funded ? "ready" : "setting up..."}, no wallet needed.
+        </p>
+        {!session && <p>loading session...</p>}
+        {session && !session.isUnlocked && (
+          <p>
+            This exam hasn't started yet.{" "}
+            {secondsUntilStart !== null && secondsUntilStart > 0 && `Starts in ${secondsUntilStart}s.`}
+          </p>
+        )}
+        {session?.isUnlocked && !questions && <p>loading questions...</p>}
+        {session?.isUnlocked && (
+          <p>
+            {locked
+              ? "Your test is locked and final."
+              : examOver
+                ? "Time's up -- no more changes accepted."
+                : `Time left: ${Math.max(secondsLeft ?? 0, 0)}s`}
+          </p>
+        )}
+        {(locked || examOver) && (
+          <p>
+            <Link to={`/session/${sessionPda.toBase58()}/results?roll=${activeRoll}`}>View results</Link>
+          </p>
+        )}
+      </section>
+
+      {questions && answers && (
+        <>
+          <section className="card">
+            <div className="question-nav">
+              {questions.map((_, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setCurrentIndex(i)}
+                  className={i === currentIndex ? "current" : submission?.answers[i]?.length ? "answered" : ""}
+                >
+                  {i + 1}
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <section className="card">
+            <h2>
+              Question {currentIndex + 1} of {questions.length}
+            </h2>
+            <p>{questions[currentIndex].prompt}</p>
+            <AnswerInput
+              question={questions[currentIndex]}
+              answer={answers[currentIndex]}
+              disabled={!canAnswer || busy}
+              onChange={(a) => setAnswers((prev) => prev && prev.map((old, i) => (i === currentIndex ? a : old)))}
+            />
+            <div className="row" style={{ marginTop: 12 }}>
+              <button disabled={!canAnswer || busy} onClick={() => handleSave(currentIndex)}>
+                Save answer
+              </button>
+              {(() => {
+                const saved = submission?.answers[currentIndex];
+                const dirty =
+                  !saved || !bytesEqual(new Uint8Array(saved), canonicalizeAnswerSafe(answers[currentIndex]));
+                return <Badge tone={dirty ? "warning" : "success"}>{dirty ? "unsaved changes" : "saved"}</Badge>;
+              })()}
+            </div>
+          </section>
+
+          <section className="card">
+            <button disabled={!canAnswer || busy} onClick={handleSubmitTest}>
+              Submit test
+            </button>
+            <p className="hint">Locks your answers immediately -- you can't change anything after this.</p>
+          </section>
+        </>
+      )}
+    </>
+  );
+}
+
+function canonicalizeAnswerSafe(a: RawAnswer): Uint8Array {
+  try {
+    return canonicalizeAnswer(a);
+  } catch {
+    return new Uint8Array();
+  }
+}

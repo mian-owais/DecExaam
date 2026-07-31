@@ -1,0 +1,161 @@
+import * as anchor from "@coral-xyz/anchor";
+import { Program } from "@coral-xyz/anchor";
+import {
+  Connection,
+  LAMPORTS_PER_SOL,
+  PublicKey,
+  Transaction,
+  type TransactionInstruction,
+  type VersionedTransaction,
+} from "@solana/web3.js";
+import type { Decexam } from "../../../target/types/decexam";
+import idl from "../../../target/idl/decexam.json";
+
+export const PROGRAM_ID = new PublicKey("8W5feCqCqMr1FhRerwXNEENcwGP8ZniEUEXLTwxtLg9q");
+
+export const RPC_ENDPOINT = "http://127.0.0.1:8899";
+
+export const connection = new Connection(RPC_ENDPOINT, "confirmed");
+
+/**
+ * The minimal shape AnchorProvider actually needs to sign with -- matches
+ * `useAnchorWallet()`'s return type from `@solana/wallet-adapter-react`.
+ * (Anchor's own top-level `Wallet` type points at its Node-only class, which
+ * requires a `payer: Keypair` we don't have for a real connected wallet, so
+ * we define the shape ourselves rather than importing that type.)
+ */
+export type SigningWallet = {
+  publicKey: PublicKey;
+  signTransaction<T extends Transaction | VersionedTransaction>(tx: T): Promise<T>;
+  signAllTransactions<T extends Transaction | VersionedTransaction>(txs: T[]): Promise<T[]>;
+};
+
+/** Never actually asked to sign -- only used to build a Program for reads. */
+const unsignableWallet: SigningWallet = {
+  publicKey: PublicKey.default,
+  async signTransaction() {
+    throw new Error("read-only wallet cannot sign transactions");
+  },
+  async signAllTransactions() {
+    throw new Error("read-only wallet cannot sign transactions");
+  },
+};
+
+/**
+ * A Program that can fetch/poll account state without any wallet
+ * connected, so the session status card works for spectators too.
+ * Actions (anything that sends a transaction) need `programFor` instead.
+ */
+export const readOnlyProgram: Program<Decexam> = new anchor.Program<Decexam>(
+  idl as Decexam,
+  new anchor.AnchorProvider(connection, unsignableWallet, { commitment: "confirmed" })
+);
+
+/** Builds a Program that signs via the connected wallet-adapter wallet. */
+export function programFor(wallet: SigningWallet): Program<Decexam> {
+  const provider = new anchor.AnchorProvider(connection, wallet, { commitment: "confirmed" });
+  return new anchor.Program<Decexam>(idl as Decexam, provider);
+}
+
+export async function sha256(...parts: Uint8Array[]): Promise<Uint8Array> {
+  const total = parts.reduce((n, p) => n + p.length, 0);
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const part of parts) {
+    combined.set(part, offset);
+    offset += part.length;
+  }
+  const digest = await crypto.subtle.digest("SHA-256", combined);
+  return new Uint8Array(digest);
+}
+
+export async function airdrop(pubkey: PublicKey, sol = 5): Promise<void> {
+  const sig = await connection.requestAirdrop(pubkey, sol * LAMPORTS_PER_SOL);
+  const latest = await connection.getLatestBlockhash();
+  await connection.confirmTransaction({ signature: sig, ...latest });
+}
+
+export function testSessionPda(authority: PublicKey, testId: anchor.BN): PublicKey {
+  return PublicKey.findProgramAddressSync(
+    [Buffer.from("test_session"), authority.toBuffer(), testId.toArrayLike(Buffer, "le", 8)],
+    PROGRAM_ID
+  )[0];
+}
+
+export function submissionPda(testSession: PublicKey, candidate: PublicKey): PublicKey {
+  return PublicKey.findProgramAddressSync(
+    [Buffer.from("submission"), testSession.toBuffer(), candidate.toBuffer()],
+    PROGRAM_ID
+  )[0];
+}
+
+export async function chainTime(): Promise<number> {
+  const slot = await connection.getSlot();
+  const blockTime = await connection.getBlockTime(slot);
+  if (blockTime === null) throw new Error("cluster returned no block time");
+  return blockTime;
+}
+
+export function describeError(err: unknown): string {
+  if (err instanceof anchor.AnchorError) {
+    return `${err.error.errorCode.code}: ${err.error.errorMessage}`;
+  }
+  if (err instanceof Error) return err.message;
+  return String(err);
+}
+
+/**
+ * Sends a batch of instructions grouped into as few transactions as
+ * possible. Solana caps a transaction at 1232 bytes, so arbitrarily many
+ * instructions still can't always fit in one; `batchSize` chunks them into
+ * one transaction per chunk (10 comfortably fits instructions this app
+ * builds, with headroom).
+ *
+ * Deliberately signs via `wallet.signAllTransactions` and submits through
+ * our own `connection` (the local validator), the same as everywhere else
+ * in this app (Anchor's `.rpc()` does the same thing under the hood) --
+ * NOT wallet-adapter's `sendTransaction`, which for a Wallet Standard
+ * wallet like Phantom hands the transaction to the wallet to sign *and
+ * submit* via whatever RPC the wallet extension itself is configured for.
+ * That RPC is very likely not this app's local validator, so the wallet's
+ * submission fails with an opaque "Unexpected error" even though signing
+ * succeeded. Signing everything up front also means one approval prompt
+ * covers every batch, not one prompt per transaction.
+ *
+ * Returns the number of transactions actually sent, so callers can report
+ * "N signature(s)" accurately.
+ */
+export async function sendInBatches(
+  wallet: SigningWallet,
+  instructions: TransactionInstruction[],
+  batchSize = 10
+): Promise<number> {
+  const pending: { tx: Transaction; blockhash: string; lastValidBlockHeight: number }[] = [];
+  for (let i = 0; i < instructions.length; i += batchSize) {
+    const chunk = instructions.slice(i, i + batchSize);
+    const tx = new Transaction();
+    tx.add(...chunk);
+    tx.feePayer = wallet.publicKey;
+    const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash();
+    tx.recentBlockhash = blockhash;
+    pending.push({ tx, blockhash, lastValidBlockHeight });
+  }
+
+  const signed = await wallet.signAllTransactions(pending.map((p) => p.tx));
+  for (let i = 0; i < signed.length; i++) {
+    const signature = await connection.sendRawTransaction(signed[i].serialize());
+    await connection.confirmTransaction(
+      { signature, blockhash: pending[i].blockhash, lastValidBlockHeight: pending[i].lastValidBlockHeight },
+      "confirmed"
+    );
+  }
+  return signed.length;
+}
+
+export function statusLabel(status: unknown): string {
+  if (status && typeof status === "object") {
+    const key = Object.keys(status as object)[0];
+    if (key) return key;
+  }
+  return String(status);
+}
