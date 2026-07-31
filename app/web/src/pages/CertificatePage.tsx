@@ -6,6 +6,7 @@ import { KeyValueList, KeyValueRow } from "../components/KeyValue";
 import { useLog } from "../log";
 import { describeError, certificatePda, readOnlyProgram } from "../solana";
 import { deriveStudentKeypair, fetchRegistration, type StudentRegistrationAccount } from "../rollNumber";
+import { downloadBlob, renderCertificatePng } from "../certificateImage";
 import type { CertificateAccount } from "../hooks";
 
 function parseRoll(value: string): number | null {
@@ -33,6 +34,7 @@ export default function CertificatePage() {
   const [candidatePubkey, setCandidatePubkey] = useState<PublicKey | null>(null);
   const [certificate, setCertificate] = useState<CertificateAccount | null>(null);
   const [checked, setChecked] = useState(false);
+  const [downloading, setDownloading] = useState(false);
 
   useEffect(() => {
     setRegistration(null);
@@ -58,6 +60,28 @@ export default function CertificatePage() {
       .catch((err) => log(`error: ${describeError(err)}`))
       .finally(() => setResolving(false));
   }, [sessionPda, rollNumber, log]);
+
+  const handleDownload = async () => {
+    if (!certificate || !registration || !candidatePubkey || !sessionPda) return;
+    setDownloading(true);
+    try {
+      const blob = await renderCertificatePng({
+        studentName: registration.name,
+        rollNumber: registration.rollNumber,
+        score: certificate.score,
+        questionCount: certificate.questionCount,
+        sessionPda: sessionPda.toBase58(),
+        candidatePda: candidatePubkey.toBase58(),
+        issuedAt: new Date(certificate.issuedAt.toNumber() * 1000),
+      });
+      const safeName = registration.name.trim().replace(/[^a-z0-9]+/gi, "-").toLowerCase() || "certificate";
+      downloadBlob(blob, `decexam-certificate-${safeName}-roll${registration.rollNumber}.png`);
+    } catch (err) {
+      log(`error: ${describeError(err)}`);
+    } finally {
+      setDownloading(false);
+    }
+  };
 
   if (!sessionPda) {
     return (
@@ -126,6 +150,9 @@ export default function CertificatePage() {
             This is a lightweight on-chain completion record, not a tradeable token -- it can't be bought, sold, or
             transferred. Anyone can independently confirm it by fetching this exact account on-chain.
           </p>
+          <button type="button" disabled={downloading} onClick={handleDownload} style={{ marginTop: 12 }}>
+            {downloading ? "Rendering..." : "Download certificate (PNG)"}
+          </button>
         </section>
       )}
     </>
