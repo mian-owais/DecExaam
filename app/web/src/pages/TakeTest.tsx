@@ -17,6 +17,15 @@ function parseRoll(value: string): number | null {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
+function formatClock(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return h > 0 ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
+}
+
 export default function TakeTest() {
   const { pda } = useParams<{ pda: string }>();
   const [searchParams] = useSearchParams();
@@ -53,6 +62,19 @@ export default function TakeTest() {
 
   const program = useMemo(() => (studentKeypair ? programForStudent(studentKeypair) : null), [studentKeypair]);
   const { session, submission, now } = useTestSessionState(sessionPda, studentKeypair?.publicKey ?? null);
+
+  // `now` only refreshes every 2s (one chain-clock poll per tick of
+  // useTestSessionState), which reads as a choppy, delayed countdown. This
+  // ticks a local clock every second in between, re-synced to the polled
+  // chain time whenever a fresh one lands, so the timer moves smoothly but
+  // never drifts far from the source of truth the program actually gates on.
+  const [localNow, setLocalNow] = useState<number | null>(null);
+  useEffect(() => {
+    if (now === null) return;
+    setLocalNow(now);
+    const interval = setInterval(() => setLocalNow((n) => (n === null ? null : n + 1)), 1000);
+    return () => clearInterval(interval);
+  }, [now]);
 
   const [funded, setFunded] = useState(false);
   const [questions, setQuestions] = useState<Question[] | null>(null);
@@ -137,9 +159,11 @@ export default function TakeTest() {
 
   const startTimeNum = session ? session.startTime.toNumber() : null;
   const durationNum = session ? session.durationSeconds.toNumber() : null;
-  const secondsUntilStart = startTimeNum !== null && now !== null ? startTimeNum - now : null;
+  const secondsUntilStart = startTimeNum !== null && localNow !== null ? startTimeNum - localNow : null;
   const secondsLeft =
-    startTimeNum !== null && durationNum !== null && now !== null ? startTimeNum + durationNum - now : null;
+    startTimeNum !== null && durationNum !== null && localNow !== null
+      ? startTimeNum + durationNum - localNow
+      : null;
   const examOver = secondsLeft !== null && secondsLeft <= 0;
   const locked = submission?.locked ?? false;
   const canAnswer = !!session?.isUnlocked && !locked && !examOver;
@@ -193,14 +217,19 @@ export default function TakeTest() {
           </p>
         )}
         {session?.isUnlocked && !questions && <p>loading questions...</p>}
-        {session?.isUnlocked && (
-          <p>
-            {locked
-              ? "Your test is locked and final."
-              : examOver
-                ? "Time's up -- no more changes accepted."
-                : `Time left: ${Math.max(secondsLeft ?? 0, 0)}s`}
-          </p>
+        {session?.isUnlocked && !locked && !examOver && secondsLeft !== null && (
+          <div
+            className={
+              "exam-timer" +
+              (secondsLeft <= 60 ? " exam-timer-danger" : secondsLeft <= 300 ? " exam-timer-warning" : "")
+            }
+          >
+            <span className="exam-timer-label">Time left</span>
+            <span className="exam-timer-clock mono">{formatClock(secondsLeft)}</span>
+          </div>
+        )}
+        {session?.isUnlocked && (locked || examOver) && (
+          <p>{locked ? "Your test is locked and final." : "Time's up -- no more changes accepted."}</p>
         )}
         {(locked || examOver) && (
           <p>

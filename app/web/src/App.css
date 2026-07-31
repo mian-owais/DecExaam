@@ -686,6 +686,65 @@ ul.log li:first-child {
 }
 
 /* ---------------------------------------------------------------------- */
+/* Exam timer (Take test)                                                 */
+/* ---------------------------------------------------------------------- */
+
+.exam-timer {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+  padding: 12px 16px;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+}
+
+.exam-timer-label {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.exam-timer-clock {
+  font-size: 1.6rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-2);
+}
+
+.exam-timer-warning {
+  background: var(--warning-soft);
+  border-color: var(--warning);
+}
+
+.exam-timer-warning .exam-timer-clock {
+  color: var(--warning);
+}
+
+.exam-timer-danger {
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+  animation: exam-timer-pulse 1s ease-in-out infinite;
+}
+
+.exam-timer-danger .exam-timer-clock {
+  color: var(--danger);
+}
+
+@keyframes exam-timer-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.7;
+  }
+}
+
+/* ---------------------------------------------------------------------- */
 /* Responsive                                                             */
 /* ---------------------------------------------------------------------- */
 
