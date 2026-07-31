@@ -1,9 +1,9 @@
 # decexam web
 
 A browser UI for the `decexam` program: teachers create rich, multi-type
-tests and run them against a local validator with a real Solana wallet;
-students register with just a name and take the test with a roll number --
-**no wallet at all**.
+tests and run them against a local [surfpool](https://surfpool.run) surfnet
+with a real Solana wallet; students register with just a name and take the
+test with a roll number -- **no wallet at all**.
 
 ## Roles
 
@@ -44,11 +44,16 @@ Open the printed local URL (usually http://localhost:5173). If it says
 `validator: unreachable` in the header, terminal 1 isn't ready yet or isn't
 running.
 
-Your wallet extension also needs to be pointed at the local validator
+Your wallet extension also needs to be pointed at the local surfnet
 (`http://127.0.0.1:8899`) instead of Mainnet/Devnet -- add it as a custom
 RPC in the extension's network settings (Phantom: Settings > Developer
 Settings; Solflare has an equivalent). Without this it'll fail with
 "account not found" style errors. Students don't need this at all.
+
+surfpool also serves a Studio dashboard (a block explorer / account
+inspector for the local surfnet) at http://localhost:18488 by default --
+`npm run validator` disables it (`--no-studio`) for a quieter startup; drop
+that flag from the script if you want it.
 
 ## Flow
 

@@ -77,14 +77,15 @@ app/web/                  React + wallet-adapter browser app (see app/web/README
 ## Getting started
 
 Requires the Solana CLI + Anchor toolchain (see [rust-toolchain.toml](rust-toolchain.toml)
-and [Anchor.toml](Anchor.toml) for pinned versions) and Node.js.
+and [Anchor.toml](Anchor.toml) for pinned versions), [surfpool](https://surfpool.run)
+(used in place of `solana-test-validator` for local runs), and Node.js.
 
 ```bash
 # Build the program and run the on-chain test suite
 anchor build
 cargo test --tests
 
-# Terminal 1 — local validator preloaded with the program, leave running
+# Terminal 1 — local surfpool surfnet preloaded with the program, leave running
 cd app
 npm install
 npm run validator
@@ -97,8 +98,12 @@ npm run dev
 
 Then open the printed local URL and follow the flow above. See
 [app/web/README.md](app/web/README.md) for wallet setup (your extension
-needs to be pointed at the local validator) and a full walkthrough of each
+needs to be pointed at the local surfnet) and a full walkthrough of each
 page, or [app/README.md](app/README.md) for the scripted CLI demo.
+
+> Surfpool deploys the program via a real transaction, so it needs a funded
+> payer keypair at `~/.config/solana/id.json` (`solana-keygen new` if you
+> don't have one yet) — it airdrops that key SOL automatically at startup.
 
 > **Note:** the CLI demo (`app/`) predates the multi-type-question rewrite
 > and still drives the older sequential-question-release flow, so it's out

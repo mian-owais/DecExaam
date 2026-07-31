@@ -2,9 +2,9 @@
   "name": "decexam-client",
   "version": "0.1.0",
   "private": true,
-  "description": "TypeScript CLI client that drives the decexam program through its full instruction set against a local validator.",
+  "description": "TypeScript CLI client that drives the decexam program through its full instruction set against a local surfpool surfnet.",
   "scripts": {
-    "validator": "solana-test-validator --reset --bpf-program 8W5feCqCqMr1FhRerwXNEENcwGP8ZniEUEXLTwxtLg9q ../target/deploy/decexam.so",
+    "validator": "cd .. && surfpool start --offline --legacy-anchor-compatibility --no-tui --no-studio --yes",
     "demo": "ts-node src/full-lifecycle.ts",
     "build": "tsc -p ."
   },

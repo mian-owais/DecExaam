@@ -1,10 +1,10 @@
 # decexam client
 
 A TypeScript CLI that drives the `decexam` Anchor program through its full
-instruction set against a local validator: session setup, multi-sig unlock,
-sequential question release with a candidate submission per question,
-ending the test, revealing the answer key against its on-chain commitment,
-and scoring.
+instruction set against a local [surfpool](https://surfpool.run) surfnet:
+session setup, multi-sig unlock, sequential question release with a
+candidate submission per question, ending the test, revealing the answer
+key against its on-chain commitment, and scoring.
 
 ## Usage
 
@@ -18,10 +18,17 @@ npm run validator
 npm run demo
 ```
 
-`npm run validator` starts `solana-test-validator` preloaded with the
-program binary from `../target/deploy/decexam.so`. If you've changed the
-Rust source, rebuild first (`cargo build-sbf` or `anchor build` from the
-repo root) so the deployed `.so` is current.
+`npm run validator` starts a local [surfpool](https://surfpool.run) surfnet
+(`surfpool start --offline --legacy-anchor-compatibility`, run from the repo
+root) and deploys the program from `../target/deploy/decexam.so` as part of
+startup. If you've changed the Rust source, rebuild first (`cargo build-sbf`
+or `anchor build` from the repo root) so the deployed `.so` is current.
+
+Unlike `solana-test-validator`, surfpool deploys the program via a real
+transaction, so it needs a funded payer keypair -- it uses whatever's at
+`~/.config/solana/id.json` by default. If you don't have one yet:
+`solana-keygen new` (one-time, standard for any Solana dev setup); surfpool
+airdrops it SOL automatically at startup.
 
 `npm run demo` generates a fresh authority, 3 multi-sig signers, and 1
 candidate keypair, airdrops them SOL, then runs the full lifecycle
