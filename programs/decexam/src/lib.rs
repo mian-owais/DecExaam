@@ -105,4 +105,11 @@ pub mod decexam {
     pub fn score_submission(ctx: Context<ScoreSubmission>) -> Result<()> {
         instructions::score_submission::handler(ctx)
     }
+
+    /// Authority issues a completion certificate for a scored candidate.
+    /// A lightweight on-chain record (score, question count, timestamp) --
+    /// not an SPL token/NFT -- seeded so double-issuance is impossible.
+    pub fn issue_certificate(ctx: Context<IssueCertificate>) -> Result<()> {
+        instructions::issue_certificate::handler(ctx)
+    }
 }

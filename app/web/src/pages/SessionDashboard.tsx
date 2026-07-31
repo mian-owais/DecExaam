@@ -13,7 +13,15 @@ import { loadAnswerKey } from "../answerKeyStore";
 import { saveRecentSession } from "../recentSession";
 import { canonicalizeAnswerKeyEntry } from "../answerKey";
 import { deriveStudentKeypair, listRegistrations, type StudentRegistrationAccount } from "../rollNumber";
-import { describeError, programFor, readOnlyProgram, sendInBatches, statusLabel, submissionPda } from "../solana";
+import {
+  certificatePda,
+  describeError,
+  programFor,
+  readOnlyProgram,
+  sendInBatches,
+  statusLabel,
+  submissionPda,
+} from "../solana";
 
 const REVEAL_CHUNK_SIZE = 10;
 
@@ -200,6 +208,60 @@ export default function SessionDashboard() {
     }
   };
 
+  const handleIssueCertificatesAllRegistered = async () => {
+    setBusy(true);
+    try {
+      const { program, wallet } = requireProgram();
+      if (!sessionPda) throw new Error("invalid session");
+
+      const candidates = await Promise.all(
+        roster.map(async (entry) => {
+          const kp = await deriveStudentKeypair(sessionPda, entry.rollNumber);
+          return {
+            rollNumber: entry.rollNumber,
+            candidate: kp.publicKey,
+            submission: submissionPda(sessionPda, kp.publicKey),
+            certificate: certificatePda(sessionPda, kp.publicKey),
+          };
+        })
+      );
+
+      // Pre-check who's scored and doesn't already have a certificate: a
+      // Solana transaction is all-or-nothing, so blindly batching every
+      // registered student would let one unscored/already-issued entry
+      // revert the whole batch instead of just being skipped.
+      const [submissions, certificates] = await Promise.all([
+        readOnlyProgram.account.candidateSubmission.fetchMultiple(candidates.map((c) => c.submission)),
+        readOnlyProgram.account.certificate.fetchMultiple(candidates.map((c) => c.certificate)),
+      ]);
+      const issuable = candidates.filter(
+        (_, i) => submissions[i] && (submissions[i] as { scored: boolean }).scored && !certificates[i]
+      );
+
+      if (issuable.length === 0) {
+        log("nothing to issue -- no scored, uncertified submissions among registered students");
+        return;
+      }
+
+      const instructions = await Promise.all(
+        issuable.map((c) =>
+          program.methods
+            .issueCertificate()
+            .accountsPartial({ testSession: sessionPda, submission: c.submission, certificate: c.certificate })
+            .instruction()
+        )
+      );
+      const batches = await sendInBatches(wallet, instructions);
+      log(
+        `issued ${issuable.length} of ${roster.length} certificates in ${batches} signature${batches === 1 ? "" : "s"} (${roster.length - issuable.length} skipped: unscored or already issued)`
+      );
+    } catch (err) {
+      log(`error: ${describeError(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (!sessionPda) {
     return (
       <section className="card">
@@ -255,6 +317,8 @@ export default function SessionDashboard() {
           <Link to={`/session/${sessionPda.toBase58()}/register`}>Register students</Link>
           <Link to={`/session/${sessionPda.toBase58()}/take`}>Go to student view</Link>
           <Link to={`/session/${sessionPda.toBase58()}/results`}>View results</Link>
+          <Link to={`/session/${sessionPda.toBase58()}/verify`}>Verify answer key</Link>
+          <Link to={`/session/${sessionPda.toBase58()}/certificate`}>View certificate</Link>
         </div>
       </section>
 
@@ -300,6 +364,14 @@ export default function SessionDashboard() {
             onClick={handleScoreAllRegistered}
           >
             Score all registered ({roster.length})
+          </button>
+        </div>
+        <div className="row wrap" style={{ marginTop: 10 }}>
+          <button
+            disabled={busy || !connected || !session?.keyRevealed || roster.length === 0}
+            onClick={handleIssueCertificatesAllRegistered}
+          >
+            Issue certificates ({roster.length})
           </button>
         </div>
         <details style={{ marginTop: 8 }}>

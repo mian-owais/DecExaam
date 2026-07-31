@@ -46,4 +46,6 @@ pub enum DecExamError {
     RegistrationClosed,
     #[msg("Student name exceeds the maximum allowed length")]
     NameTooLong,
+    #[msg("Submission must be scored before a certificate can be issued")]
+    NotScored,
 }

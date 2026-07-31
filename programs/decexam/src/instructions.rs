@@ -7,6 +7,7 @@ pub mod submit_answer;
 pub mod submit_test;
 pub mod reveal_answer_key;
 pub mod score_submission;
+pub mod issue_certificate;
 
 pub use initialize_test_session::*;
 pub use approve_unlock::*;
@@ -17,3 +18,4 @@ pub use submit_answer::*;
 pub use submit_test::*;
 pub use reveal_answer_key::*;
 pub use score_submission::*;
+pub use issue_certificate::*;

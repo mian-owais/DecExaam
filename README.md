@@ -4,7 +4,10 @@ A decentralized exam platform on Solana. Teachers author multi-type tests
 (MCQ, true/false, fill-in-the-blank, matching) with an answer key that's
 hash-committed on-chain; students take the exam with nothing but a roll
 number — no wallet, no popups, no gas to manage; scoring is immediate,
-deterministic, and fully on-chain once the answer key is revealed.
+deterministic, and fully on-chain once the answer key is revealed. Anyone
+can independently verify the revealed answer key against its pre-test
+commitment, and scored students get a lightweight on-chain completion
+certificate.
 
 ## Why
 
@@ -46,6 +49,14 @@ it needs to: commitments, roll calls, and final scores.
    possible, skipping anyone who never submitted.
 6. **Results** — a student looks up their own per-question breakdown and
    total score with just their roll number.
+7. **Verify** — anyone (no wallet, no lookup needed) can open a session's
+   verify page to see the pre-test commitment, then, once revealed,
+   watch the app recompute `sha256(revealed key || salt)` client-side and
+   confirm it matches — proof the key wasn't swapped after the exam.
+8. **Certificate** — once a student is scored, the teacher can issue a
+   completion certificate (batched across the whole class, same as
+   scoring). It's a lightweight on-chain record, not a tradeable
+   token — see the design note below.
 
 ## Repo layout
 
@@ -54,7 +65,7 @@ programs/decexam/         Anchor program (Rust) — all on-chain logic
   src/instructions/       one file per instruction
   src/state.rs            account definitions, size-bounding constants
   src/errors.rs           program error codes
-  tests/                  litesvm-based integration tests (30 tests)
+  tests/                  litesvm-based integration tests (33 tests)
 
 app/                      TypeScript CLI demo client (see app/README.md)
 app/web/                  React + wallet-adapter browser app (see app/web/README.md)
@@ -73,6 +84,7 @@ app/web/                  React + wallet-adapter browser app (see app/web/README
 | `end_test` | anyone (permissionless) | Close the session once the exam window has elapsed |
 | `reveal_answer_key` | authority | Publish the answer-key table, verified against the on-chain commitment |
 | `score_submission` | anyone (permissionless) | Compare a submission against the revealed key and record the score |
+| `issue_certificate` | authority | Issue a completion certificate for a scored candidate |
 
 ## Getting started
 
@@ -128,3 +140,22 @@ page, or [app/README.md](app/README.md) for the scripted CLI demo.
   browser extension or SOL to sit an exam. The tradeoff — a roll number is
   a bearer credential, not a password — is deliberate and documented in
   [app/web/README.md](app/web/README.md).
+- **Certificates are a lightweight on-chain record, not an SPL/NFT
+  token.** `issue_certificate` writes a small PDA (score, question count,
+  timestamp) — no mint, no token account, no Metaplex metadata. It won't
+  show up in a wallet's NFT tab or trade on a marketplace, but it costs a
+  fraction of the rent, needs zero new dependencies, and anyone can verify
+  it the same way as everything else here: fetch the account and check
+  the bytes. A real transferable NFT was considered and explicitly
+  deferred — this project's Anchor/Solana versions are new enough that
+  Metaplex compatibility isn't verified, and student identities (derived,
+  not wallet-held) aren't a secure enough "owner" for something meant to
+  be tradeable anyway.
+- **Answer-key verification reuses the existing commit-reveal, it doesn't
+  add new cryptography.** The salt used in
+  `sha256(borsh(revealed_answer_key) || salt)` is persisted on
+  `TestSession` once reveal succeeds (previously it only ever existed as
+  transient instruction data), so the verify page can fetch the revealed
+  key + salt + commitment and recompute the same hash client-side with
+  the same `answerKeyCommitment()` helper the teacher's browser used to
+  create it — no server, no trusted third party.

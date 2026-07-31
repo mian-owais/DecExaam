@@ -13,7 +13,9 @@ use crate::state::*;
 /// fixed before the exam opened and was not altered after the fact. Most
 /// exams (mostly MCQ/true-false, few long text answers) fit in a single
 /// chunk; chunking exists so larger/text-heavy exams don't exceed Solana's
-/// per-transaction size limit.
+/// per-transaction size limit. The salt is persisted once verification
+/// passes, so anyone can independently recompute and check the commitment
+/// afterward without needing this specific transaction's call data.
 pub fn handler(
     ctx: Context<RevealAnswerKey>,
     start_index: u8,
@@ -49,6 +51,7 @@ pub fn handler(
         );
 
         test_session.key_revealed = true;
+        test_session.salt = salt;
         test_session.status = TestStatus::Completed;
     }
 

@@ -235,6 +235,52 @@ fn score_submission_rejects_double_scoring() {
 }
 
 #[test]
+fn issue_certificate_rejects_before_scored() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    ctx.unlock_fully();
+    let candidate = ctx.new_candidate();
+    ctx.submit_answer(&candidate, 0, vec![1]).unwrap();
+    ctx.end_test_after_window();
+    ctx.reveal_key().unwrap();
+    // Never scored.
+    let res = ctx.issue_certificate(&candidate.pubkey());
+    assert_error(res, DecExamError::NotScored);
+}
+
+#[test]
+fn issue_certificate_rejects_non_authority() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    ctx.unlock_fully();
+    let candidate = ctx.new_candidate();
+    ctx.submit_answer(&candidate, 0, vec![1]).unwrap();
+    ctx.end_test_after_window();
+    ctx.reveal_key().unwrap();
+    ctx.score(&candidate.pubkey()).unwrap();
+
+    let impostor = ctx.new_candidate();
+    let res = ctx.issue_certificate_as(&impostor, &candidate.pubkey());
+    assert_error(res, DecExamError::UnauthorizedSigner);
+}
+
+#[test]
+fn issue_certificate_rejects_double_issuance() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    ctx.unlock_fully();
+    let candidate = ctx.new_candidate();
+    ctx.submit_answer(&candidate, 0, vec![1]).unwrap();
+    ctx.end_test_after_window();
+    ctx.reveal_key().unwrap();
+    ctx.score(&candidate.pubkey()).unwrap();
+
+    let res = ctx.issue_certificate(&candidate.pubkey());
+    assert!(res.is_ok(), "first issuance should succeed: {res:?}");
+    let res = ctx.issue_certificate(&candidate.pubkey());
+    assert!(res.is_err(), "duplicate issuance should be rejected: {res:?}");
+    // Original certificate must be untouched.
+    assert_eq!(ctx.certificate(&candidate.pubkey()).score, 1);
+}
+
+#[test]
 fn initialize_rejects_invalid_threshold() {
     let res = common::try_new_session_with_invalid_params(
         /* threshold */ 0,

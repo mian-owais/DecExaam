@@ -89,6 +89,18 @@ that flag from the script if you want it.
 6. **Results** (`/session/:pda/results`) -- once revealed, a student looks
    up their own result with just their roll number: a per-question
    correct/incorrect breakdown and total score.
+7. **Verify** (`/session/:pda/verify`, no wallet, works for anyone) --
+   shows the answer-key commitment and, once revealed, recomputes
+   `sha256(revealed key || salt)` in the browser and checks it against
+   that commitment. A green "Verified" means the key really is what was
+   committed before the exam started, with nothing swapped in between.
+8. **Certificate** (dashboard: *Issue certificates*, batched like scoring;
+   student view: `/session/:pda/certificate`, no wallet) -- once a student
+   is scored, the authority can issue a completion certificate. It's a
+   lightweight on-chain record (score, question count, timestamp) -- not
+   an SPL token or NFT, so it won't show up in a wallet's NFT tab, but
+   it's free of Metaplex/mint complexity and anyone can verify it by
+   fetching the account directly.
 
 The dashboard polls the program every 2s via a read-only connection, so it
 works even with no wallet connected -- and shows live status, approvals,

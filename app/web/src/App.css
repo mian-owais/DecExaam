@@ -754,6 +754,97 @@ ul.log li:first-child {
 }
 
 /* ---------------------------------------------------------------------- */
+/* Certificate (Certificate page)                                         */
+/* ---------------------------------------------------------------------- */
+
+.certificate {
+  position: relative;
+  text-align: center;
+  padding: 32px 24px;
+  border: 1px solid var(--accent-border);
+  background: linear-gradient(180deg, var(--accent-soft) 0%, var(--surface) 45%);
+  overflow: hidden;
+}
+
+.certificate-ornament {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: var(--accent-gradient);
+  opacity: 0.06;
+  mask: radial-gradient(120px 120px at 0% 0%, black, transparent), radial-gradient(120px 120px at 100% 0%, black, transparent);
+  -webkit-mask: radial-gradient(120px 120px at 0% 0%, black, transparent),
+    radial-gradient(120px 120px at 100% 0%, black, transparent);
+}
+
+.certificate-eyebrow {
+  margin: 0 0 4px;
+  font-size: 0.76rem;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: var(--accent-2);
+}
+
+.certificate-name {
+  margin: 0 0 4px;
+  font-size: 1.6rem;
+}
+
+.certificate .score-hero {
+  justify-content: center;
+  margin: 18px 0;
+}
+
+.certificate .kv-list {
+  text-align: left;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Verify hero (Verify answer key page)                                   */
+/* ---------------------------------------------------------------------- */
+
+.verify-hero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+}
+
+.verify-hero-icon {
+  font-size: 1.6rem;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.verify-hero-title {
+  margin: 0 0 2px;
+  font-weight: 700;
+  font-size: 1.05rem;
+}
+
+.verify-hero-ok {
+  background: var(--success-soft);
+  border-color: var(--success-border);
+}
+
+.verify-hero-ok .verify-hero-icon {
+  color: var(--success);
+}
+
+.verify-hero-bad {
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+}
+
+.verify-hero-bad .verify-hero-icon {
+  color: var(--danger);
+}
+
+/* ---------------------------------------------------------------------- */
 /* Responsive                                                             */
 /* ---------------------------------------------------------------------- */
 
@@ -820,5 +911,19 @@ ul.log li:first-child {
   .question-nav button {
     width: 38px;
     height: 38px;
+  }
+
+  .certificate {
+    padding: 22px 16px;
+  }
+
+  .certificate-name {
+    font-size: 1.3rem;
+  }
+
+  .verify-hero {
+    flex-direction: column;
+    align-items: flex-start;
+    text-align: left;
   }
 }

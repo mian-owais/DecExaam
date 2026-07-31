@@ -89,6 +89,13 @@ export function submissionPda(testSession: PublicKey, candidate: PublicKey): Pub
   )[0];
 }
 
+export function certificatePda(testSession: PublicKey, candidate: PublicKey): PublicKey {
+  return PublicKey.findProgramAddressSync(
+    [Buffer.from("certificate"), testSession.toBuffer(), candidate.toBuffer()],
+    PROGRAM_ID
+  )[0];
+}
+
 export async function chainTime(): Promise<number> {
   const slot = await connection.getSlot();
   const blockTime = await connection.getBlockTime(slot);

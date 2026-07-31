@@ -91,6 +91,14 @@ pub struct TestSession {
     /// `answer_key_commitment`.
     pub key_revealed: bool,
 
+    /// The salt used in `answer_key_commitment = sha256(borsh(revealed_answer_key)
+    /// || salt)`, persisted once reveal completes and the hash check passes.
+    /// Zeroed/meaningless before `key_revealed`. Stored so anyone can
+    /// independently recompute and verify the commitment afterward without
+    /// digging through transaction history for the `reveal_answer_key` call
+    /// that originally carried it.
+    pub salt: [u8; 32],
+
     /// Current lifecycle stage of the exam.
     pub status: TestStatus,
 
@@ -175,6 +183,36 @@ pub struct CandidateSubmission {
 
     /// Whether this submission has already been scored.
     pub scored: bool,
+
+    /// PDA bump.
+    pub bump: u8,
+}
+
+/// A lightweight, non-transferable on-chain completion record -- not an SPL
+/// token/NFT, just a PDA an authority issues once a candidate's submission
+/// is scored. One per (test_session, candidate); the PDA's `init` makes
+/// double-issuance for the same candidate impossible by construction.
+/// Deliberately doesn't duplicate the candidate's name/roll number (already
+/// on `StudentRegistration`, keyed by roll number) or the answer key -- it
+/// only records the fact and result of completion.
+#[account]
+#[derive(InitSpace)]
+pub struct Certificate {
+    pub test_session: Pubkey,
+
+    pub candidate: Pubkey,
+
+    /// Copied from `CandidateSubmission.score` at issuance time.
+    pub score: u16,
+
+    /// Copied from `TestSession.question_count` at issuance time, so the
+    /// certificate is self-contained (doesn't require re-fetching the
+    /// session to know the denominator, e.g. after the session is pruned
+    /// or in an offline verification context).
+    pub question_count: u8,
+
+    /// On-chain timestamp when the certificate was issued.
+    pub issued_at: i64,
 
     /// PDA bump.
     pub bump: u8,

@@ -61,6 +61,9 @@ fn full_exam_lifecycle_scores_correctly() {
     let session = ctx.session();
     assert!(session.key_revealed);
     assert_eq!(session.status, TestStatus::Completed);
+    // The salt is persisted on reveal so anyone can independently
+    // recompute and verify the commitment afterward.
+    assert_eq!(session.salt, ctx.salt);
 
     // --- score the submission ---
     let res = ctx.score(&candidate.pubkey());
@@ -68,6 +71,16 @@ fn full_exam_lifecycle_scores_correctly() {
     let submission = ctx.submission(&candidate.pubkey());
     assert!(submission.scored);
     assert_eq!(submission.score, 2, "expected 2 correct answers out of 3");
+
+    // --- authority issues a certificate for the scored candidate ---
+    let res = ctx.issue_certificate(&candidate.pubkey());
+    assert!(res.is_ok(), "issue_certificate failed: {res:?}");
+    let certificate = ctx.certificate(&candidate.pubkey());
+    assert_eq!(certificate.test_session, ctx.test_session);
+    assert_eq!(certificate.candidate, candidate.pubkey());
+    assert_eq!(certificate.score, 2);
+    assert_eq!(certificate.question_count, 3);
+    assert!(certificate.issued_at > 0);
 }
 
 /// A signer who never approves shouldn't prevent unlock once enough other

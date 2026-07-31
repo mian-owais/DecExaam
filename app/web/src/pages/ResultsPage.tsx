@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useParams, useSearchParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { PublicKey } from "@solana/web3.js";
 import { useTestSessionState } from "../hooks";
 import Badge from "../components/Badge";
@@ -157,6 +157,13 @@ export default function ResultsPage() {
                   {Math.round((submission.score / questions.length) * 100)}%
                 </Badge>
               </div>
+              {rollNumber !== null && (
+                <p>
+                  <Link to={`/session/${sessionPda.toBase58()}/certificate?roll=${rollNumber}`}>
+                    View certificate
+                  </Link>
+                </p>
+              )}
               <div className="table-scroll">
                 <table>
                   <tbody>

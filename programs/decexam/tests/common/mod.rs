@@ -6,7 +6,7 @@ use anchor_lang::{
 };
 use decexam::{
     errors::DecExamError,
-    state::{CandidateSubmission, QuestionAnswerKey, StudentRegistration, TestSession},
+    state::{Certificate, CandidateSubmission, QuestionAnswerKey, StudentRegistration, TestSession},
 };
 use litesvm::{types::TransactionResult, LiteSVM};
 use solana_clock::Clock;
@@ -514,6 +514,54 @@ impl TestCtx {
         );
         let authority = self.authority.insecure_clone();
         send(&mut self.svm, &authority, &[ix], &[])
+    }
+
+    pub fn certificate_pda(&self, candidate: &Pubkey) -> Pubkey {
+        Pubkey::find_program_address(
+            &[
+                b"certificate",
+                self.test_session.as_ref(),
+                candidate.as_ref(),
+            ],
+            &self.program_id,
+        )
+        .0
+    }
+
+    pub fn certificate(&self, candidate: &Pubkey) -> Certificate {
+        let pda = self.certificate_pda(candidate);
+        let account = self.svm.get_account(&pda).unwrap();
+        let mut data: &[u8] = &account.data;
+        Certificate::try_deserialize(&mut data).unwrap()
+    }
+
+    pub fn issue_certificate(&mut self, candidate: &Pubkey) -> TransactionResult {
+        let authority = self.authority.insecure_clone();
+        self.issue_certificate_as(&authority, candidate)
+    }
+
+    /// Same as `issue_certificate` but signed by an arbitrary keypair, for
+    /// testing the authority check.
+    pub fn issue_certificate_as(
+        &mut self,
+        signer: &Keypair,
+        candidate: &Pubkey,
+    ) -> TransactionResult {
+        let submission = self.submission_pda(candidate);
+        let certificate = self.certificate_pda(candidate);
+        let ix = Instruction::new_with_bytes(
+            self.program_id,
+            &decexam::instruction::IssueCertificate {}.data(),
+            decexam::accounts::IssueCertificate {
+                authority: signer.pubkey(),
+                test_session: self.test_session,
+                submission,
+                certificate,
+                system_program: system_program::ID,
+            }
+            .to_account_metas(None),
+        );
+        send(&mut self.svm, signer, &[ix], &[])
     }
 
     /// Drives the session from `Created` all the way to `Unlocked`,

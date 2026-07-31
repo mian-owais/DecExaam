@@ -22,6 +22,8 @@ export type TestSessionAccount = {
   answerKeyCommitment: number[];
   revealedAnswerKey: QuestionAnswerKeyAccount[];
   keyRevealed: boolean;
+  /** Persisted once revealed -- zeroed/meaningless before `keyRevealed`. */
+  salt: number[];
   status: Record<string, unknown>;
   bump: number;
 };
@@ -34,6 +36,15 @@ export type CandidateSubmissionAccount = {
   locked: boolean;
   score: number;
   scored: boolean;
+  bump: number;
+};
+
+export type CertificateAccount = {
+  testSession: PublicKey;
+  candidate: PublicKey;
+  score: number;
+  questionCount: number;
+  issuedAt: anchor.BN;
   bump: number;
 };
 
