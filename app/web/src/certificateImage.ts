@@ -181,3 +181,99 @@ export function downloadBlob(blob: Blob, filename: string) {
   a.remove();
   URL.revokeObjectURL(url);
 }
+
+/**
+ * Embedding the certificate PDA in the PNG itself (rather than relying on
+ * whatever page URL it was downloaded from) is what makes "upload this file
+ * to verify it" possible -- the image is self-describing. Uses a standard
+ * PNG tEXt chunk (see the PNG spec: a keyword, a null separator, then
+ * Latin-1 text), inserted right before IEND. No image-processing library
+ * needed -- PNG chunk framing is simple enough to hand-roll: [4-byte
+ * length][4-byte type][data][4-byte CRC32 of type+data].
+ */
+const TEXT_KEYWORD = "decexam-certificate";
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) crc = CRC_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function findChunkOffset(buf: Uint8Array, view: DataView, type: string): number {
+  let offset = 8;
+  while (offset + 8 <= buf.length) {
+    const len = view.getUint32(offset, false);
+    const chunkType = String.fromCharCode(buf[offset + 4], buf[offset + 5], buf[offset + 6], buf[offset + 7]);
+    if (chunkType === type) return offset;
+    offset += 8 + len + 4;
+  }
+  return -1;
+}
+
+/** Returns a new PNG blob with `certificatePda` embedded as a tEXt chunk. */
+export async function embedCertificatePda(pngBlob: Blob, certificatePda: string): Promise<Blob> {
+  const buf = new Uint8Array(await pngBlob.arrayBuffer());
+  const view = new DataView(buf.buffer);
+  const iendOffset = findChunkOffset(buf, view, "IEND");
+  if (iendOffset === -1) throw new Error("not a valid PNG (no IEND chunk)");
+
+  const keywordBytes = new TextEncoder().encode(TEXT_KEYWORD);
+  const textBytes = new TextEncoder().encode(certificatePda);
+  const data = new Uint8Array(keywordBytes.length + 1 + textBytes.length);
+  data.set(keywordBytes, 0);
+  data.set(textBytes, keywordBytes.length + 1);
+
+  const typeBytes = new TextEncoder().encode("tEXt");
+  const crcInput = new Uint8Array(typeBytes.length + data.length);
+  crcInput.set(typeBytes, 0);
+  crcInput.set(data, typeBytes.length);
+  const crc = crc32(crcInput);
+
+  const chunk = new Uint8Array(8 + data.length + 4);
+  const chunkView = new DataView(chunk.buffer);
+  chunkView.setUint32(0, data.length, false);
+  chunk.set(typeBytes, 4);
+  chunk.set(data, 8);
+  chunkView.setUint32(8 + data.length, crc, false);
+
+  const result = new Uint8Array(buf.length + chunk.length);
+  result.set(buf.subarray(0, iendOffset), 0);
+  result.set(chunk, iendOffset);
+  result.set(buf.subarray(iendOffset), iendOffset + chunk.length);
+  return new Blob([result], { type: "image/png" });
+}
+
+/** Reads back the certificate PDA embedded by `embedCertificatePda`, or null if this isn't a DecExam certificate PNG. */
+export async function extractCertificatePda(file: Blob): Promise<string | null> {
+  const buf = new Uint8Array(await file.arrayBuffer());
+  if (buf.length < 8 || !PNG_SIGNATURE.every((b, i) => buf[i] === b)) return null;
+  const view = new DataView(buf.buffer);
+
+  let offset = 8;
+  while (offset + 8 <= buf.length) {
+    const len = view.getUint32(offset, false);
+    const type = String.fromCharCode(buf[offset + 4], buf[offset + 5], buf[offset + 6], buf[offset + 7]);
+    const dataStart = offset + 8;
+    if (type === "tEXt") {
+      const data = buf.subarray(dataStart, dataStart + len);
+      const nullIndex = data.indexOf(0);
+      if (nullIndex !== -1 && new TextDecoder().decode(data.subarray(0, nullIndex)) === TEXT_KEYWORD) {
+        return new TextDecoder().decode(data.subarray(nullIndex + 1));
+      }
+    }
+    if (type === "IEND") break;
+    offset = dataStart + len + 4;
+  }
+  return null;
+}

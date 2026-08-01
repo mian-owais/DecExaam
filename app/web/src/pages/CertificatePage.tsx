@@ -5,9 +5,22 @@ import Badge from "../components/Badge";
 import { KeyValueList, KeyValueRow } from "../components/KeyValue";
 import { useLog } from "../log";
 import { describeError, certificatePda, readOnlyProgram } from "../solana";
-import { deriveStudentKeypair, fetchRegistration, type StudentRegistrationAccount } from "../rollNumber";
-import { downloadBlob, renderCertificatePng } from "../certificateImage";
+import { deriveStudentKeypair, fetchRegistration, listRegistrations, type StudentRegistrationAccount } from "../rollNumber";
+import { downloadBlob, embedCertificatePda, extractCertificatePda, renderCertificatePng } from "../certificateImage";
 import type { CertificateAccount } from "../hooks";
+
+type VerifyState =
+  | { status: "idle" }
+  | { status: "checking" }
+  | { status: "no-metadata" }
+  | { status: "invalid-pda" }
+  | { status: "not-found"; pdaText: string }
+  | {
+      status: "verified";
+      certificate: CertificateAccount;
+      resolvedName: string | null;
+      resolvedRoll: number | null;
+    };
 
 function parseRoll(value: string): number | null {
   const n = parseInt(value, 10);
@@ -35,6 +48,7 @@ export default function CertificatePage() {
   const [certificate, setCertificate] = useState<CertificateAccount | null>(null);
   const [checked, setChecked] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [verify, setVerify] = useState<VerifyState>({ status: "idle" });
 
   useEffect(() => {
     setRegistration(null);
@@ -74,12 +88,66 @@ export default function CertificatePage() {
         candidatePda: candidatePubkey.toBase58(),
         issuedAt: new Date(certificate.issuedAt.toNumber() * 1000),
       });
+      const embedded = await embedCertificatePda(blob, certificatePda(sessionPda, candidatePubkey).toBase58());
       const safeName = registration.name.trim().replace(/[^a-z0-9]+/gi, "-").toLowerCase() || "certificate";
-      downloadBlob(blob, `decexam-certificate-${safeName}-roll${registration.rollNumber}.png`);
+      downloadBlob(embedded, `decexam-certificate-${safeName}-roll${registration.rollNumber}.png`);
     } catch (err) {
       log(`error: ${describeError(err)}`);
     } finally {
       setDownloading(false);
+    }
+  };
+
+  const handleVerifyFile = async (file: File) => {
+    setVerify({ status: "checking" });
+    try {
+      const pdaText = await extractCertificatePda(file);
+      if (!pdaText) {
+        setVerify({ status: "no-metadata" });
+        return;
+      }
+      let certPda: PublicKey;
+      try {
+        certPda = new PublicKey(pdaText);
+      } catch {
+        setVerify({ status: "invalid-pda" });
+        return;
+      }
+
+      let cert: CertificateAccount;
+      try {
+        cert = (await readOnlyProgram.account.certificate.fetch(certPda)) as unknown as CertificateAccount;
+      } catch {
+        setVerify({ status: "not-found", pdaText });
+        return;
+      }
+
+      // Best-effort: re-derive every registered student's identity for this
+      // certificate's session and see which one matches the certificate's
+      // candidate pubkey, so the result can show a name instead of just a
+      // pubkey -- this is the same derivation used everywhere else in the
+      // app, so a match here is as strong a proof of identity as the
+      // roll-number flow itself.
+      let resolvedName: string | null = null;
+      let resolvedRoll: number | null = null;
+      try {
+        const roster = await listRegistrations(cert.testSession);
+        for (const entry of roster) {
+          const kp = await deriveStudentKeypair(cert.testSession, entry.rollNumber);
+          if (kp.publicKey.equals(cert.candidate)) {
+            resolvedName = entry.name;
+            resolvedRoll = entry.rollNumber;
+            break;
+          }
+        }
+      } catch {
+        // Roster resolution is a bonus, not required for verification itself.
+      }
+
+      setVerify({ status: "verified", certificate: cert, resolvedName, resolvedRoll });
+    } catch (err) {
+      log(`error: ${describeError(err)}`);
+      setVerify({ status: "idle" });
     }
   };
 
@@ -155,6 +223,86 @@ export default function CertificatePage() {
           </button>
         </section>
       )}
+
+      <section className="card">
+        <h2>Verify a certificate</h2>
+        <p className="hint">
+          Upload a certificate PNG downloaded from this app. The on-chain certificate address is embedded in the
+          file itself, so this works for any candidate's certificate from any session -- not just the one above --
+          and verification re-fetches the account directly from the chain rather than trusting the image.
+        </p>
+        <input
+          type="file"
+          accept="image/png"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) handleVerifyFile(file);
+            e.target.value = "";
+          }}
+        />
+
+        {verify.status === "checking" && (
+          <p className="hint" style={{ marginTop: 12 }}>
+            Checking...
+          </p>
+        )}
+        {verify.status === "no-metadata" && (
+          <p className="hint error" style={{ marginTop: 12 }}>
+            This doesn't look like a DecExam certificate -- no embedded verification data was found in the file.
+          </p>
+        )}
+        {verify.status === "invalid-pda" && (
+          <p className="hint error" style={{ marginTop: 12 }}>
+            The embedded data in this file isn't a valid Solana address.
+          </p>
+        )}
+        {verify.status === "not-found" && (
+          <div className="verify-hero verify-hero-bad" style={{ marginTop: 12 }}>
+            <span className="verify-hero-icon">✗</span>
+            <div>
+              <p className="verify-hero-title">Not found on-chain</p>
+              <p className="hint" style={{ margin: 0 }}>
+                No certificate account exists at <span className="mono">{verify.pdaText}</span> -- this file may
+                have been altered, forged, or issued on a different cluster.
+              </p>
+            </div>
+          </div>
+        )}
+        {verify.status === "verified" && (
+          <div style={{ marginTop: 12 }}>
+            <div className="verify-hero verify-hero-ok">
+              <span className="verify-hero-icon">✓</span>
+              <div>
+                <p className="verify-hero-title">Verified</p>
+                <p className="hint" style={{ margin: 0 }}>
+                  This certificate account exists on-chain with exactly this data.
+                </p>
+              </div>
+            </div>
+            <KeyValueList>
+              {verify.resolvedName && (
+                <KeyValueRow label="Student">
+                  {verify.resolvedName}
+                  {verify.resolvedRoll !== null ? ` (Roll No. ${verify.resolvedRoll})` : ""}
+                </KeyValueRow>
+              )}
+              <KeyValueRow label="Score">
+                {verify.certificate.score}/{verify.certificate.questionCount} (
+                {Math.round((verify.certificate.score / verify.certificate.questionCount) * 100)}%)
+              </KeyValueRow>
+              <KeyValueRow label="Test session">
+                <span className="mono">{verify.certificate.testSession.toBase58()}</span>
+              </KeyValueRow>
+              <KeyValueRow label="Candidate">
+                <span className="mono">{verify.certificate.candidate.toBase58()}</span>
+              </KeyValueRow>
+              <KeyValueRow label="Issued">
+                {new Date(verify.certificate.issuedAt.toNumber() * 1000).toLocaleString()}
+              </KeyValueRow>
+            </KeyValueList>
+          </div>
+        )}
+      </section>
     </>
   );
 }

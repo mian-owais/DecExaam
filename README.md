@@ -56,7 +56,10 @@ it needs to: commitments, roll calls, and final scores.
 7. **Certificate** — once a student is scored, the teacher can issue a
    completion certificate (batched across the whole class, same as
    scoring). It's a lightweight on-chain record, not a tradeable
-   token — see the design note below.
+   token — see the design note below. The downloadable PNG embeds its own
+   on-chain certificate address, so anyone can later upload that same file
+   back into the certificate page to re-verify it against the chain — no
+   need to know the session or roll number.
 
 ## Repo layout
 

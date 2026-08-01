@@ -100,7 +100,13 @@ that flag from the script if you want it.
    lightweight on-chain record (score, question count, timestamp) -- not
    an SPL token or NFT, so it won't show up in a wallet's NFT tab, but
    it's free of Metaplex/mint complexity and anyone can verify it by
-   fetching the account directly.
+   fetching the account directly. The "Download certificate (PNG)" button
+   embeds the certificate's on-chain address in the PNG itself (a standard
+   `tEXt` chunk, no image library needed) -- the "Verify a certificate"
+   uploader on the same page reads it back out of any such file, re-fetches
+   the account from the chain, and re-derives the student's roll number
+   from the roster, so a certificate can be verified from the image alone,
+   independent of which session's page it's uploaded on.
 
 The dashboard polls the program every 2s via a read-only connection, so it
 works even with no wallet connected -- and shows live status, approvals,
