@@ -86,15 +86,15 @@ that flag from the script if you want it.
    on-chain against the commitment from step 1, and only available in the
    browser that ran step 1 -- the plaintext key never touches the chain
    until reveal), then *Score submission* for any candidate pubkey.
-6. **Results** (`/session/:pda/results`) -- once revealed, a student looks
-   up their own result with just their roll number: a per-question
-   correct/incorrect breakdown and total score.
-7. **Verify** (`/session/:pda/verify`, no wallet, works for anyone) --
+6. **Results** (`/session/:pda/results`, no wallet, works for anyone) --
    shows the answer-key commitment and, once revealed, recomputes
    `sha256(revealed key || salt)` in the browser and checks it against
-   that commitment. A green "Verified" means the key really is what was
-   committed before the exam started, with nothing swapped in between.
-8. **Certificate** (dashboard: *Issue certificates*, batched like scoring;
+   that commitment (a green "Verified" means the key really is what was
+   committed before the exam started, with nothing swapped in between) --
+   this part needs no roll number and is visible to anyone. Below it, a
+   student looks up their own result with just their roll number: a
+   per-question correct/incorrect breakdown and total score.
+7. **Certificate** (dashboard: *Issue certificates*, batched like scoring;
    student view: `/session/:pda/certificate`, no wallet) -- once a student
    is scored, the authority can issue a completion certificate. It's a
    lightweight on-chain record (score, question count, timestamp) -- not

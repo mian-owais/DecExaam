@@ -47,13 +47,13 @@ it needs to: commitments, roll calls, and final scores.
    the answer key (verified on-chain against the commitment from step 1),
    and scores students — again batched into as few wallet approvals as
    possible, skipping anyone who never submitted.
-6. **Results** — a student looks up their own per-question breakdown and
-   total score with just their roll number.
-7. **Verify** — anyone (no wallet, no lookup needed) can open a session's
-   verify page to see the pre-test commitment, then, once revealed,
-   watch the app recompute `sha256(revealed key || salt)` client-side and
-   confirm it matches — proof the key wasn't swapped after the exam.
-8. **Certificate** — once a student is scored, the teacher can issue a
+6. **Results** — the results page shows the pre-test commitment to anyone
+   (no wallet, no lookup needed), then, once revealed, recomputes
+   `sha256(revealed key || salt)` client-side and confirms it matches —
+   proof the key wasn't swapped after the exam. Below that, a student
+   looks up their own per-question breakdown and total score with just
+   their roll number.
+7. **Certificate** — once a student is scored, the teacher can issue a
    completion certificate (batched across the whole class, same as
    scoring). It's a lightweight on-chain record, not a tradeable
    token — see the design note below.
@@ -155,7 +155,7 @@ page, or [app/README.md](app/README.md) for the scripted CLI demo.
   add new cryptography.** The salt used in
   `sha256(borsh(revealed_answer_key) || salt)` is persisted on
   `TestSession` once reveal succeeds (previously it only ever existed as
-  transient instruction data), so the verify page can fetch the revealed
+  transient instruction data), so the results page can fetch the revealed
   key + salt + commitment and recompute the same hash client-side with
   the same `answerKeyCommitment()` helper the teacher's browser used to
   create it — no server, no trusted third party.

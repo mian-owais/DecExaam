@@ -6,7 +6,6 @@ import SessionDashboard from "./pages/SessionDashboard";
 import RegisterStudents from "./pages/RegisterStudents";
 import TakeTest from "./pages/TakeTest";
 import ResultsPage from "./pages/ResultsPage";
-import VerifyAnswerKey from "./pages/VerifyAnswerKey";
 import CertificatePage from "./pages/CertificatePage";
 
 export default function App() {
@@ -19,7 +18,6 @@ export default function App() {
         <Route path="/session/:pda/register" element={<RegisterStudents />} />
         <Route path="/session/:pda/take" element={<TakeTest />} />
         <Route path="/session/:pda/results" element={<ResultsPage />} />
-        <Route path="/session/:pda/verify" element={<VerifyAnswerKey />} />
         <Route path="/session/:pda/certificate" element={<CertificatePage />} />
       </Route>
     </Routes>

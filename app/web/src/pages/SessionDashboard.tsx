@@ -317,7 +317,6 @@ export default function SessionDashboard() {
           <Link to={`/session/${sessionPda.toBase58()}/register`}>Register students</Link>
           <Link to={`/session/${sessionPda.toBase58()}/take`}>Go to student view</Link>
           <Link to={`/session/${sessionPda.toBase58()}/results`}>View results</Link>
-          <Link to={`/session/${sessionPda.toBase58()}/verify`}>Verify answer key</Link>
           <Link to={`/session/${sessionPda.toBase58()}/certificate`}>View certificate</Link>
         </div>
       </section>

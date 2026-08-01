@@ -25,7 +25,6 @@ export default function Layout() {
           {currentSession && <Link to={`/session/${currentSession}/register`}>Register students</Link>}
           {currentSession && <Link to={`/session/${currentSession}/take`}>Take test</Link>}
           {currentSession && <Link to={`/session/${currentSession}/results`}>Results</Link>}
-          {currentSession && <Link to={`/session/${currentSession}/verify`}>Verify key</Link>}
           {currentSession && <Link to={`/session/${currentSession}/certificate`}>Certificate</Link>}
         </nav>
         <div className="row wrap">
