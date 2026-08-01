@@ -31,7 +31,7 @@ export default function AnswerInput({
 
   if (question.type === "trueFalse" && answer.type === "trueFalse") {
     return (
-      <div className="row">
+      <div className="row wrap">
         <label>
           <input
             type="radio"
@@ -69,7 +69,7 @@ export default function AnswerInput({
     return (
       <div>
         {question.left.map((l, i) => (
-          <div className="row" key={i} style={{ marginBottom: 6 }}>
+          <div className="row wrap" key={i} style={{ marginBottom: 6 }}>
             <span style={{ minWidth: 120 }}>{l}</span>
             <span>matches</span>
             <select

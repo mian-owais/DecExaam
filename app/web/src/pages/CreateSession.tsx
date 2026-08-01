@@ -3,7 +3,6 @@ import { useNavigate } from "react-router-dom";
 import * as anchor from "@coral-xyz/anchor";
 import { PublicKey } from "@solana/web3.js";
 import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
-import WalletCard from "../components/WalletCard";
 import QuestionEditor, { Draft, newDraft } from "../components/QuestionEditor";
 import { useLog } from "../log";
 import { saveAnswerKey } from "../answerKeyStore";
@@ -142,7 +141,6 @@ export default function CreateSession() {
 
   return (
     <>
-      <WalletCard />
       <section className="card">
         <h2>Create test session</h2>
         <p className="hint">Your connected wallet becomes the authority once this succeeds.</p>

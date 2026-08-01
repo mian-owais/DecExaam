@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useParams } from "react-router-dom";
 import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
 import Icon from "./components/Icon";
+import WalletCard from "./components/WalletCard";
 import { useValidatorHealth } from "./hooks";
 import { useLog } from "./log";
 import { loadRecentSession } from "./recentSession";
@@ -91,6 +92,7 @@ export default function Layout() {
             validator: {healthy === null ? "checking..." : healthy ? "connected" : "unreachable"}
           </span>
           <WalletMultiButton />
+          <WalletCard />
         </div>
       </aside>
       <div className={`sidebar-backdrop ${navOpen ? "open" : ""}`} onClick={closeNav} />

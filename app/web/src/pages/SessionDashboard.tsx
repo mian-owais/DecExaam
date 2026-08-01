@@ -4,7 +4,6 @@ import { PublicKey } from "@solana/web3.js";
 import type { Program } from "@coral-xyz/anchor";
 import type { Decexam } from "../../../../target/types/decexam";
 import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
-import WalletCard from "../components/WalletCard";
 import Badge from "../components/Badge";
 import { KeyValueList, KeyValueRow } from "../components/KeyValue";
 import { TileGrid, TileLink } from "../components/Tile";
@@ -286,8 +285,6 @@ export default function SessionDashboard() {
 
   return (
     <>
-      <WalletCard />
-
       <section className="card">
         <h2>Session dashboard</h2>
         <p className="mono">{sessionPda.toBase58()}</p>
@@ -341,7 +338,7 @@ export default function SessionDashboard() {
 
         {actionTab === "unlock" && (
           <div className="tab-panel">
-            <div className="row wrap">
+            <div className="row wrap action-row">
               <button disabled={busy || !connected || !!session?.isUnlocked} onClick={handleApprove}>
                 Approve unlock
               </button>

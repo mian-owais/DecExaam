@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { PublicKey } from "@solana/web3.js";
 import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
-import WalletCard from "../components/WalletCard";
 import { useLog } from "../log";
 import { describeError, programFor, sendInBatches } from "../solana";
 import { listRegistrations, MAX_STUDENT_NAME_LEN, type StudentRegistrationAccount } from "../rollNumber";
@@ -98,8 +97,6 @@ export default function RegisterStudents() {
 
   return (
     <>
-      <WalletCard />
-
       <section className="card">
         <h2>Register students</h2>
         <p className="hint">

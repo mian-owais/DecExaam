@@ -221,6 +221,42 @@ h1 a {
   border-top: 1px solid var(--border);
 }
 
+.sidebar-wallet {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.sidebar-wallet-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.74rem;
+}
+
+.sidebar-wallet-row .mono {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.sidebar-wallet-balance {
+  color: var(--text);
+  font-weight: 650;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.sidebar-wallet button[type="button"] {
+  width: 100%;
+  font-size: 0.78rem;
+  padding: 7px 10px;
+}
+
 .shell-main {
   flex: 1;
   min-width: 0;
@@ -443,9 +479,14 @@ a {
 
 .tile-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  /* auto-fit (not auto-fill): collapses any trailing empty tracks so the
+     existing tiles stretch to fill the row -- otherwise, with fewer tiles
+     than fit at this width, the row reads visibly narrower than the
+     full-width cards above/below it. */
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
   gap: 10px;
   margin-top: 4px;
+  margin-bottom: 18px;
 }
 
 .tile {
@@ -480,6 +521,22 @@ a {
 .tile:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+.home-top-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.home-top-row > .tile {
+  flex: 1 1 220px;
+}
+
+.home-top-row > .card {
+  flex: 2 1 360px;
+  margin-bottom: 0;
 }
 
 .tile-icon {
@@ -521,6 +578,7 @@ a {
 }
 
 .tab-button {
+  flex: 1 1 0;
   background: transparent;
   color: var(--text-muted);
   border: 1px solid transparent;
@@ -532,6 +590,7 @@ a {
   white-space: nowrap;
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   transition: background-color 0.15s var(--ease), color 0.15s var(--ease);
 }
@@ -737,12 +796,58 @@ a {
 
 .hero {
   position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 28px;
   padding: 34px 28px;
   border-radius: var(--radius-lg);
   border: 1px solid var(--border);
   background: linear-gradient(160deg, var(--accent-soft) 0%, var(--surface) 55%);
   overflow: hidden;
   margin-bottom: 18px;
+}
+
+.hero-copy {
+  flex: 2 1 380px;
+  min-width: 0;
+}
+
+.hero-flow {
+  flex: 1 1 260px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.hero-flow-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 6px;
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  text-align: center;
+  transition: border-color 0.15s var(--ease), color 0.15s var(--ease), transform 0.15s var(--ease);
+}
+
+.hero-flow-item:hover {
+  border-color: var(--accent-border);
+  color: var(--text);
+  transform: translateY(-2px);
+}
+
+.hero-flow-item svg {
+  color: var(--accent-2);
+}
+
+.hero-flow-item span {
+  font-size: 0.7rem;
+  font-weight: 650;
+  white-space: nowrap;
 }
 
 .hero-eyebrow {
@@ -861,6 +966,23 @@ ul {
 
 .table-scroll {
   overflow-x: auto;
+  /* "Scroll shadow" trick: two background-attachment: local gradients ride
+     along with the scrolled content and cancel out once you've scrolled
+     past them, while two background-attachment: scroll gradients stay
+     pinned to the container edges -- net effect is a left/right fade that
+     only shows up on whichever side still has hidden content, so a table
+     that needs horizontal scrolling on narrow screens doesn't just look
+     like its text got cut off. No JS/scroll-listener needed.
+  */
+  background: linear-gradient(to right, var(--surface) 30%, rgba(0, 0, 0, 0)) 0 0,
+    linear-gradient(to left, var(--surface) 30%, rgba(0, 0, 0, 0)) 100% 0,
+    radial-gradient(farthest-side at 0% 50%, rgba(0, 0, 0, 0.4), rgba(0, 0, 0, 0)) 0 0,
+    radial-gradient(farthest-side at 100% 50%, rgba(0, 0, 0, 0.4), rgba(0, 0, 0, 0)) 100% 0;
+  background-repeat: no-repeat;
+  background-color: var(--surface);
+  background-size: 32px 100%, 32px 100%, 12px 100%, 12px 100%;
+  background-position: 0 0, 100% 0, 0 0, 100% 0;
+  background-attachment: local, local, scroll, scroll;
 }
 
 .table-scroll table {
@@ -1015,6 +1137,20 @@ label.row {
 
 .row.wrap {
   flex-wrap: wrap;
+}
+
+/* A row of same-weight action buttons (dashboard's unlock/lifecycle
+   controls) -- stretches them to evenly fill the row instead of hugging
+   left and leaving the rest of the row visually empty, while still
+   wrapping to their natural width on narrow screens. */
+.action-row > button {
+  flex: 1 1 160px;
+}
+
+@media (max-width: 560px) {
+  .action-row > button {
+    flex: 1 1 100%;
+  }
 }
 
 /* ---------------------------------------------------------------------- */
@@ -1397,12 +1533,21 @@ ul.log li:first-child {
     font-size: 1.35rem;
   }
 
+  .hero-flow {
+    grid-template-columns: repeat(6, 1fr);
+    width: 100%;
+  }
+
+  .hero-flow-item span {
+    display: none;
+  }
+
   .stepper-label {
     display: none;
   }
 
   .tile-grid {
-    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
   }
 
   input,

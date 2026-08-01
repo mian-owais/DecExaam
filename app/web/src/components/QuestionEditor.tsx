@@ -42,7 +42,7 @@ export default function QuestionEditor({
     <div className="card">
       <div className="row wrap" style={{ justifyContent: "space-between" }}>
         <strong>Question {index + 1}</strong>
-        <div className="row">
+        <div className="row wrap">
           <select value={question.type} onChange={(e) => setType(e.target.value as QuestionType)}>
             {(Object.keys(TYPE_LABELS) as QuestionType[]).map((t) => (
               <option key={t} value={t}>
@@ -75,7 +75,7 @@ export default function QuestionEditor({
       )}
 
       {question.type === "trueFalse" && answerKey.type === "trueFalse" && (
-        <div className="row">
+        <div className="row wrap">
           <label>
             <input
               type="radio"
@@ -143,7 +143,7 @@ function McqEditor({
   return (
     <div>
       {options.map((opt, i) => (
-        <div className="row" key={i} style={{ marginBottom: 6 }}>
+        <div className="row wrap" key={i} style={{ marginBottom: 6 }}>
           <input
             type="radio"
             checked={correctOptionIndex === i}
@@ -192,7 +192,7 @@ function MatchingEditor({
   return (
     <div>
       {left.map((l, i) => (
-        <div className="row" key={i} style={{ marginBottom: 6 }}>
+        <div className="row wrap" key={i} style={{ marginBottom: 6 }}>
           <input
             value={l}
             onChange={(e) => {
@@ -234,7 +234,7 @@ function MatchingEditor({
       ))}
       <p className="hint">Right-hand items (what students match against):</p>
       {right.map((r, i) => (
-        <div className="row" key={i} style={{ marginBottom: 6 }}>
+        <div className="row wrap" key={i} style={{ marginBottom: 6 }}>
           <input
             value={r}
             onChange={(e) => {
