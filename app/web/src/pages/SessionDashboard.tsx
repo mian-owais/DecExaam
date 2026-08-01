@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import { PublicKey } from "@solana/web3.js";
 import type { Program } from "@coral-xyz/anchor";
 import type { Decexam } from "../../../../target/types/decexam";
 import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
 import WalletCard from "../components/WalletCard";
-import Badge, { type BadgeTone } from "../components/Badge";
+import Badge from "../components/Badge";
 import { KeyValueList, KeyValueRow } from "../components/KeyValue";
+import { TileGrid, TileLink } from "../components/Tile";
+import Stepper from "../components/Stepper";
+import Tabs from "../components/Tabs";
 import { useTestSessionState } from "../hooks";
 import { useLog } from "../log";
 import { loadAnswerKey } from "../answerKeyStore";
@@ -25,18 +28,12 @@ import {
 
 const REVEAL_CHUNK_SIZE = 10;
 
-function statusTone(status: string | null): BadgeTone {
-  switch (status) {
-    case "unlocked":
-      return "accent";
-    case "ended":
-      return "warning";
-    case "completed":
-      return "success";
-    default:
-      return "neutral";
-  }
-}
+const LIFECYCLE_STEPS = [
+  { key: "created", label: "Created" },
+  { key: "unlocked", label: "Unlocked" },
+  { key: "ended", label: "Ended" },
+  { key: "completed", label: "Completed" },
+];
 
 export default function SessionDashboard() {
   const { pda } = useParams<{ pda: string }>();
@@ -56,6 +53,7 @@ export default function SessionDashboard() {
   const [scoreRoll, setScoreRoll] = useState("");
   const [rawPubkeyTarget, setRawPubkeyTarget] = useState("");
   const [roster, setRoster] = useState<StudentRegistrationAccount[]>([]);
+  const [actionTab, setActionTab] = useState("unlock");
 
   useEffect(() => {
     if (sessionPda) saveRecentSession(sessionPda.toBase58());
@@ -280,6 +278,11 @@ export default function SessionDashboard() {
     startTimeNum !== null && durationNum !== null && now !== null
       ? startTimeNum + durationNum - now
       : null;
+  const stepIndex = Math.max(
+    LIFECYCLE_STEPS.findIndex((s) => s.key === status),
+    0
+  );
+  const base = `/session/${sessionPda.toBase58()}`;
 
   return (
     <>
@@ -289,37 +292,35 @@ export default function SessionDashboard() {
         <h2>Session dashboard</h2>
         <p className="mono">{sessionPda.toBase58()}</p>
         {session ? (
-          <KeyValueList>
-            <KeyValueRow label="Status">
-              <Badge tone={statusTone(status)}>{status}</Badge>
-            </KeyValueRow>
-            <KeyValueRow label="Approvals">
-              {approvalsCount} / {session.threshold}
-            </KeyValueRow>
-            <KeyValueRow label="Unlocked">
-              <Badge tone={session.isUnlocked ? "success" : "neutral"}>{String(session.isUnlocked)}</Badge>
-            </KeyValueRow>
-            <KeyValueRow label="Questions">{session.questionCount}</KeyValueRow>
-            {secondsUntilStart !== null && secondsUntilStart > 0 && (
-              <KeyValueRow label="Starts in">{secondsUntilStart}s</KeyValueRow>
-            )}
-            {session.isUnlocked && secondsLeftInExam !== null && (
-              <KeyValueRow label="Exam window">{Math.max(secondsLeftInExam, 0)}s left</KeyValueRow>
-            )}
-            <KeyValueRow label="Key revealed">
-              <Badge tone={session.keyRevealed ? "success" : "neutral"}>{String(session.keyRevealed)}</Badge>
-            </KeyValueRow>
-          </KeyValueList>
+          <>
+            <Stepper steps={LIFECYCLE_STEPS} activeIndex={stepIndex} />
+            <KeyValueList>
+              <KeyValueRow label="Approvals">
+                {approvalsCount} / {session.threshold}
+              </KeyValueRow>
+              <KeyValueRow label="Questions">{session.questionCount}</KeyValueRow>
+              {secondsUntilStart !== null && secondsUntilStart > 0 && (
+                <KeyValueRow label="Starts in">{secondsUntilStart}s</KeyValueRow>
+              )}
+              {session.isUnlocked && secondsLeftInExam !== null && (
+                <KeyValueRow label="Exam window">{Math.max(secondsLeftInExam, 0)}s left</KeyValueRow>
+              )}
+              <KeyValueRow label="Key revealed">
+                <Badge tone={session.keyRevealed ? "success" : "neutral"}>{String(session.keyRevealed)}</Badge>
+              </KeyValueRow>
+            </KeyValueList>
+          </>
         ) : (
           <p>loading (or this session doesn't exist)...</p>
         )}
-        <div className="row wrap">
-          <Link to={`/session/${sessionPda.toBase58()}/register`}>Register students</Link>
-          <Link to={`/session/${sessionPda.toBase58()}/take`}>Go to student view</Link>
-          <Link to={`/session/${sessionPda.toBase58()}/results`}>View results</Link>
-          <Link to={`/session/${sessionPda.toBase58()}/certificate`}>View certificate</Link>
-        </div>
       </section>
+
+      <TileGrid>
+        <TileLink to={`${base}/register`} icon="users" title="Register students" description="Allot roll numbers" />
+        <TileLink to={`${base}/take`} icon="edit" title="Student view" description="Take the test" />
+        <TileLink to={`${base}/results`} icon="bar" title="Results" description="Scores + key verification" />
+        <TileLink to={`${base}/certificate`} icon="award" title="Certificate" description="Completion record" />
+      </TileGrid>
 
       <section className="card">
         <h2>Actions (as your connected wallet)</h2>
@@ -327,68 +328,93 @@ export default function SessionDashboard() {
           Different roles need different wallets connected -- disconnect and switch accounts/extensions between
           steps if you're testing a multi-party approval.
         </p>
-        <div className="row wrap">
-          <button disabled={busy || !connected || !!session?.isUnlocked} onClick={handleApprove}>
-            Approve unlock
-          </button>
-          <button disabled={busy || !connected || !!session?.isUnlocked} onClick={handleUnlock}>
-            Unlock session
-          </button>
-          <button
-            disabled={
-              busy || !connected || status !== "unlocked" || secondsLeftInExam === null || secondsLeftInExam > 0
-            }
-            onClick={handleEndTest}
-          >
-            End test
-          </button>
-          <button disabled={busy || !connected || status !== "ended"} onClick={handleReveal}>
-            Reveal answer key
-          </button>
-        </div>
-        <div className="row wrap" style={{ marginTop: 10 }}>
-          <span>Score by roll number:</span>
-          <input
-            value={scoreRoll}
-            onChange={(e) => setScoreRoll(e.target.value)}
-            placeholder="roll number"
-            type="number"
-            min={1}
-          />
-          <button disabled={busy || !connected || !session?.keyRevealed || !scoreRoll} onClick={handleScoreRoll}>
-            Score
-          </button>
-          <button
-            disabled={busy || !connected || !session?.keyRevealed || roster.length === 0}
-            onClick={handleScoreAllRegistered}
-          >
-            Score all registered ({roster.length})
-          </button>
-        </div>
-        <div className="row wrap" style={{ marginTop: 10 }}>
-          <button
-            disabled={busy || !connected || !session?.keyRevealed || roster.length === 0}
-            onClick={handleIssueCertificatesAllRegistered}
-          >
-            Issue certificates ({roster.length})
-          </button>
-        </div>
-        <details style={{ marginTop: 8 }}>
-          <summary className="hint">Or score by raw candidate pubkey</summary>
-          <div className="row" style={{ marginTop: 6 }}>
-            <input
-              value={rawPubkeyTarget}
-              onChange={(e) => setRawPubkeyTarget(e.target.value)}
-              placeholder="candidate pubkey"
-            />
-            <button
-              disabled={busy || !connected || !session?.keyRevealed || !rawPubkeyTarget}
-              onClick={handleScoreRawPubkey}
-            >
-              Score
-            </button>
+
+        <Tabs
+          tabs={[
+            { key: "unlock", label: "Unlock & lifecycle" },
+            { key: "score", label: "Scoring" },
+            { key: "certs", label: "Certificates" },
+          ]}
+          active={actionTab}
+          onChange={setActionTab}
+        />
+
+        {actionTab === "unlock" && (
+          <div className="tab-panel">
+            <div className="row wrap">
+              <button disabled={busy || !connected || !!session?.isUnlocked} onClick={handleApprove}>
+                Approve unlock
+              </button>
+              <button disabled={busy || !connected || !!session?.isUnlocked} onClick={handleUnlock}>
+                Unlock session
+              </button>
+              <button
+                disabled={
+                  busy || !connected || status !== "unlocked" || secondsLeftInExam === null || secondsLeftInExam > 0
+                }
+                onClick={handleEndTest}
+              >
+                End test
+              </button>
+              <button disabled={busy || !connected || status !== "ended"} onClick={handleReveal}>
+                Reveal answer key
+              </button>
+            </div>
           </div>
-        </details>
+        )}
+
+        {actionTab === "score" && (
+          <div className="tab-panel">
+            <div className="row wrap">
+              <span>Score by roll number:</span>
+              <input
+                value={scoreRoll}
+                onChange={(e) => setScoreRoll(e.target.value)}
+                placeholder="roll number"
+                type="number"
+                min={1}
+              />
+              <button disabled={busy || !connected || !session?.keyRevealed || !scoreRoll} onClick={handleScoreRoll}>
+                Score
+              </button>
+              <button
+                disabled={busy || !connected || !session?.keyRevealed || roster.length === 0}
+                onClick={handleScoreAllRegistered}
+              >
+                Score all registered ({roster.length})
+              </button>
+            </div>
+            <details style={{ marginTop: 12 }}>
+              <summary className="hint">Or score by raw candidate pubkey</summary>
+              <div className="row" style={{ marginTop: 6 }}>
+                <input
+                  value={rawPubkeyTarget}
+                  onChange={(e) => setRawPubkeyTarget(e.target.value)}
+                  placeholder="candidate pubkey"
+                />
+                <button
+                  disabled={busy || !connected || !session?.keyRevealed || !rawPubkeyTarget}
+                  onClick={handleScoreRawPubkey}
+                >
+                  Score
+                </button>
+              </div>
+            </details>
+          </div>
+        )}
+
+        {actionTab === "certs" && (
+          <div className="tab-panel">
+            <div className="row wrap">
+              <button
+                disabled={busy || !connected || !session?.keyRevealed || roster.length === 0}
+                onClick={handleIssueCertificatesAllRegistered}
+              >
+                Issue certificates ({roster.length})
+              </button>
+            </div>
+          </div>
+        )}
       </section>
     </>
   );

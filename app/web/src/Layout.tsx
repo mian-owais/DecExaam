@@ -1,56 +1,139 @@
-import { useState } from "react";
-import { Link, Outlet, useParams } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, NavLink, Outlet, useParams } from "react-router-dom";
 import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
+import Icon from "./components/Icon";
 import { useValidatorHealth } from "./hooks";
 import { useLog } from "./log";
 import { loadRecentSession } from "./recentSession";
+
+function SidebarLink({
+  to,
+  icon,
+  children,
+  onNavigate,
+  end = false,
+}: {
+  to: string;
+  icon: Parameters<typeof Icon>[0]["name"];
+  children: string;
+  onNavigate: () => void;
+  end?: boolean;
+}) {
+  return (
+    <NavLink to={to} end={end} className={({ isActive }) => `sidebar-link ${isActive ? "active" : ""}`} onClick={onNavigate}>
+      <Icon name={icon} size={17} />
+      {children}
+    </NavLink>
+  );
+}
 
 export default function Layout() {
   const healthy = useValidatorHealth();
   const { entries } = useLog();
   const { pda } = useParams();
   const currentSession = pda ?? loadRecentSession();
-  const [logOpen, setLogOpen] = useState(true);
+  const [navOpen, setNavOpen] = useState(false);
+  const [logOpen, setLogOpen] = useState(false);
+  const closeNav = () => setNavOpen(false);
+
+  // Auto-open the log drawer the first time an error lands, so failures aren't silently missed behind a closed panel.
+  useEffect(() => {
+    if (entries.length > 0 && entries[0].startsWith("error:")) setLogOpen(true);
+  }, [entries]);
+
+  const nav = (
+    <nav className="sidebar-nav">
+      <div className="sidebar-group-label">General</div>
+      <SidebarLink to="/" icon="home" end onNavigate={closeNav}>
+        Home
+      </SidebarLink>
+      <SidebarLink to="/create" icon="plus" onNavigate={closeNav}>
+        Create session
+      </SidebarLink>
+
+      {currentSession && (
+        <>
+          <div className="sidebar-group-label">Session</div>
+          <SidebarLink to={`/session/${currentSession}`} icon="grid" end onNavigate={closeNav}>
+            Dashboard
+          </SidebarLink>
+          <SidebarLink to={`/session/${currentSession}/register`} icon="users" onNavigate={closeNav}>
+            Register students
+          </SidebarLink>
+          <SidebarLink to={`/session/${currentSession}/take`} icon="edit" onNavigate={closeNav}>
+            Take test
+          </SidebarLink>
+          <SidebarLink to={`/session/${currentSession}/results`} icon="bar" onNavigate={closeNav}>
+            Results
+          </SidebarLink>
+          <SidebarLink to={`/session/${currentSession}/certificate`} icon="award" onNavigate={closeNav}>
+            Certificate
+          </SidebarLink>
+        </>
+      )}
+    </nav>
+  );
 
   return (
-    <div className="app">
-      <header>
-        <h1>
-          <Link to="/">DecExam</Link>
-        </h1>
-        <nav className="row wrap">
-          <Link to="/">Home</Link>
-          <Link to="/create">Create session</Link>
-          {currentSession && <Link to={`/session/${currentSession}`}>Dashboard</Link>}
-          {currentSession && <Link to={`/session/${currentSession}/register`}>Register students</Link>}
-          {currentSession && <Link to={`/session/${currentSession}/take`}>Take test</Link>}
-          {currentSession && <Link to={`/session/${currentSession}/results`}>Results</Link>}
-          {currentSession && <Link to={`/session/${currentSession}/certificate`}>Certificate</Link>}
-        </nav>
-        <div className="row wrap">
+    <div className="shell">
+      <aside className={`sidebar ${navOpen ? "open" : ""}`}>
+        <div className="sidebar-brand">
+          <span className="sidebar-brand-mark">D</span>
+          <h1>
+            <Link to="/" onClick={closeNav}>
+              DecExam
+            </Link>
+          </h1>
+        </div>
+        {nav}
+        <div className="sidebar-footer">
           <span className={`pill ${healthy ? "ok" : "bad"}`}>
             validator: {healthy === null ? "checking..." : healthy ? "connected" : "unreachable"}
           </span>
           <WalletMultiButton />
         </div>
-      </header>
+      </aside>
+      <div className={`sidebar-backdrop ${navOpen ? "open" : ""}`} onClick={closeNav} />
 
-      <main>
-        <Outlet />
-      </main>
+      <div className="shell-main">
+        <div className="topbar">
+          <button type="button" className="topbar-burger" aria-label="Open menu" onClick={() => setNavOpen(true)}>
+            <Icon name="menu" size={18} />
+          </button>
+          <h1>
+            <Link to="/">DecExam</Link>
+          </h1>
+          <WalletMultiButton />
+        </div>
 
-      <section className="card">
-        <h2 onClick={() => setLogOpen((v) => !v)} style={{ cursor: "pointer" }}>
-          Activity log {logOpen ? "▾" : "▸"}
-        </h2>
-        {logOpen && (
-          <ul className="log">
-            {entries.map((line, i) => (
-              <li key={i}>{line}</li>
-            ))}
-          </ul>
-        )}
-      </section>
+        <main className="app">
+          <Outlet />
+        </main>
+      </div>
+
+      <button
+        type="button"
+        className="log-fab"
+        aria-label="Toggle activity log"
+        onClick={() => setLogOpen((v) => !v)}
+      >
+        <Icon name="activity" size={19} />
+        {entries.length > 0 && <span className="log-fab-dot" />}
+      </button>
+      <div className={`log-drawer-backdrop ${logOpen ? "open" : ""}`} onClick={() => setLogOpen(false)} />
+      <aside className={`log-drawer ${logOpen ? "open" : ""}`}>
+        <div className="log-drawer-head">
+          <h2 style={{ margin: 0 }}>Activity log</h2>
+          <button type="button" className="log-drawer-close" aria-label="Close activity log" onClick={() => setLogOpen(false)}>
+            <Icon name="x" size={16} />
+          </button>
+        </div>
+        <ul className="log">
+          {entries.map((line, i) => (
+            <li key={i}>{line}</li>
+          ))}
+        </ul>
+      </aside>
     </div>
   );
 }
