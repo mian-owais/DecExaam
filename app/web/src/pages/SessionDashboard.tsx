@@ -326,16 +326,6 @@ export default function SessionDashboard() {
           steps if you're testing a multi-party approval.
         </p>
 
-        <Tabs
-          tabs={[
-            { key: "unlock", label: "Unlock & lifecycle" },
-            { key: "score", label: "Scoring" },
-            { key: "certs", label: "Certificates" },
-          ]}
-          active={actionTab}
-          onChange={setActionTab}
-        />
-
         {actionTab === "unlock" && (
           <div className="tab-panel">
             <div className="row wrap action-row">
@@ -412,6 +402,16 @@ export default function SessionDashboard() {
             </div>
           </div>
         )}
+
+        <Tabs
+          tabs={[
+            { key: "unlock", label: "Unlock & lifecycle" },
+            { key: "score", label: "Scoring" },
+            { key: "certs", label: "Certificates" },
+          ]}
+          active={actionTab}
+          onChange={setActionTab}
+        />
       </section>
     </>
   );

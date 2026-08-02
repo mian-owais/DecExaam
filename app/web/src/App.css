@@ -570,7 +570,6 @@ a {
   display: flex;
   gap: 4px;
   padding: 4px;
-  margin-bottom: 16px;
   border-radius: var(--radius-md);
   background: var(--surface-2);
   border: 1px solid var(--border);
@@ -621,6 +620,7 @@ a {
 }
 
 .tab-panel {
+  margin-bottom: 16px;
   animation: fade-up 0.25s var(--ease) both;
 }
 
