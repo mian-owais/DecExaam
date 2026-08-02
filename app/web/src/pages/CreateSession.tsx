@@ -72,7 +72,7 @@ export default function CreateSession() {
 
   const [signersText, setSignersText] = useState("");
   const [threshold, setThreshold] = useState(1);
-  const [durationSeconds, setDurationSeconds] = useState(1800);
+  const [durationMinutes, setDurationMinutes] = useState(30);
   const [saltHex, setSaltHex] = useState(() => randomHex(32));
   const [drafts, setDrafts] = useState<Draft[]>([newDraft("mcq")]);
 
@@ -115,7 +115,7 @@ export default function CreateSession() {
           threshold,
           new anchor.BN(startTime),
           drafts.length,
-          new anchor.BN(durationSeconds),
+          new anchor.BN(durationMinutes * 60),
           Array.from(questionsContentHash),
           questionsUri,
           Array.from(commitment)
@@ -167,12 +167,12 @@ export default function CreateSession() {
           <input type="number" min={1} value={threshold} onChange={(e) => setThreshold(Number(e.target.value))} />
         </label>
         <label>
-          Exam duration (seconds)
+          Exam duration (minutes)
           <input
             type="number"
             min={1}
-            value={durationSeconds}
-            onChange={(e) => setDurationSeconds(Number(e.target.value))}
+            value={durationMinutes}
+            onChange={(e) => setDurationMinutes(Number(e.target.value))}
           />
         </label>
         <label>
