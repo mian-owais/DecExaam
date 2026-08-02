@@ -11,7 +11,20 @@ import {
 import type { Decexam } from "../../../target/types/decexam";
 import idl from "../../../target/idl/decexam.json";
 
-export const PROGRAM_ID = new PublicKey("8W5feCqCqMr1FhRerwXNEENcwGP8ZniEUEXLTwxtLg9q");
+/**
+ * Read from the IDL rather than hardcoded separately -- `target/` (including
+ * the program's deploy keypair) is gitignored, so every fresh clone that
+ * runs `anchor build` gets its own randomly generated program keypair and
+ * therefore its own actual on-chain program ID. A hardcoded literal here
+ * would silently drift from that, and PDAs derived from the wrong program
+ * ID point at accounts that don't exist (`AccountNotInitialized`) even
+ * though the program itself is invoked correctly, since Anchor's own
+ * client-side account auto-resolution (e.g. in `initializeTestSession`)
+ * already reads the program ID from this same IDL. Reading it once here
+ * keeps every PDA helper in this file consistent with that, regardless of
+ * which keypair actually got deployed locally.
+ */
+export const PROGRAM_ID = new PublicKey(idl.address);
 
 export const RPC_ENDPOINT = "http://127.0.0.1:8899";
 

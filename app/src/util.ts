@@ -10,9 +10,10 @@ import { createHash } from "crypto";
 import type { Decexam } from "../../target/types/decexam";
 import idl from "../../target/idl/decexam.json";
 
-export const PROGRAM_ID = new PublicKey(
-  "8W5feCqCqMr1FhRerwXNEENcwGP8ZniEUEXLTwxtLg9q"
-);
+// Read from the IDL rather than hardcoded separately -- see the identical
+// comment in app/web/src/solana.ts for why a literal here drifts out of
+// sync with whatever program ID actually gets deployed locally.
+export const PROGRAM_ID = new PublicKey(idl.address);
 
 export const connection = new Connection("http://127.0.0.1:8899", "confirmed");
 
