@@ -8,7 +8,7 @@ resolution = true
 skip-lint = false
 
 [programs.localnet]
-decexam = "8W5feCqCqMr1FhRerwXNEENcwGP8ZniEUEXLTwxtLg9q"
+decexam = "DExzNgkZctaxHEcCFL1haLD6QLR46pic38Uq3nwpcGJc"
 
 [provider]
 cluster = "localnet"

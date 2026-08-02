@@ -7,7 +7,7 @@ pub mod state;
 use instructions::*;
 use state::QuestionAnswerKey;
 
-declare_id!("8W5feCqCqMr1FhRerwXNEENcwGP8ZniEUEXLTwxtLg9q");
+declare_id!("DExzNgkZctaxHEcCFL1haLD6QLR46pic38Uq3nwpcGJc");
 
 #[program]
 pub mod decexam {
