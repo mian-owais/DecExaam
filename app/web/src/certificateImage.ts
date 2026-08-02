@@ -1,5 +1,5 @@
 /**
- * Renders a certificate to a downloadable PNG via the Canvas API -- no
+ * Renders a certificate to a downloadable image via the Canvas API -- no
  * html-to-image library needed since the layout is simple and fixed.
  * Colors are hardcoded to match the `--accent`/`--text`/etc. tokens in
  * App.css (canvas can't read CSS custom properties).
@@ -50,7 +50,7 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
   ctx.closePath();
 }
 
-export async function renderCertificatePng(data: CertificateImageData): Promise<Blob> {
+async function renderCertificateCanvas(data: CertificateImageData): Promise<HTMLCanvasElement> {
   await ensureFontsLoaded();
 
   const W = 1600;
@@ -166,9 +166,24 @@ export async function renderCertificatePng(data: CertificateImageData): Promise<
   ctx.font = "400 18px Inter, sans-serif";
   ctx.fillText("Decentralized exams, verified on-chain.", W / 2, H - 85);
 
+  return canvas;
+}
+
+function canvasToBlob(canvas: HTMLCanvasElement, type: string, quality?: number): Promise<Blob> {
   return new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("canvas toBlob failed"))), "image/png");
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("canvas toBlob failed"))), type, quality);
   });
+}
+
+export async function renderCertificatePng(data: CertificateImageData): Promise<Blob> {
+  const canvas = await renderCertificateCanvas(data);
+  return canvasToBlob(canvas, "image/png");
+}
+
+/** Same layout as the PNG, re-encoded as JPEG -- lossy, but ~5-10x smaller and easier to email/attach. */
+export async function renderCertificateJpeg(data: CertificateImageData, quality = 0.92): Promise<Blob> {
+  const canvas = await renderCertificateCanvas(data);
+  return canvasToBlob(canvas, "image/jpeg", quality);
 }
 
 export function downloadBlob(blob: Blob, filename: string) {
@@ -183,16 +198,21 @@ export function downloadBlob(blob: Blob, filename: string) {
 }
 
 /**
- * Embedding the certificate PDA in the PNG itself (rather than relying on
- * whatever page URL it was downloaded from) is what makes "upload this file
- * to verify it" possible -- the image is self-describing. Uses a standard
- * PNG tEXt chunk (see the PNG spec: a keyword, a null separator, then
- * Latin-1 text), inserted right before IEND. No image-processing library
- * needed -- PNG chunk framing is simple enough to hand-roll: [4-byte
- * length][4-byte type][data][4-byte CRC32 of type+data].
+ * Embedding the certificate PDA in the image file itself (rather than
+ * relying on whatever page URL it was downloaded from) is what makes
+ * "upload this file to verify it" possible -- the image is self-describing.
+ * Supports both formats this app can generate:
+ *  - PNG: a standard tEXt chunk (keyword + null separator + Latin-1 text),
+ *    inserted right before IEND.
+ *  - JPEG: a standard COM (comment) marker segment, inserted right before
+ *    the SOS (start-of-scan) marker -- anywhere before SOS is valid per the
+ *    JPEG spec, and COM segments are ignored by every decoder that doesn't
+ *    recognize them.
+ * Both are simple enough to hand-roll without an image-processing library.
  */
 const TEXT_KEYWORD = "decexam-certificate";
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const JPEG_COM_PREFIX = "decexam-certificate:";
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -210,7 +230,15 @@ function crc32(bytes: Uint8Array): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-function findChunkOffset(buf: Uint8Array, view: DataView, type: string): number {
+function isPng(buf: Uint8Array): boolean {
+  return buf.length >= 8 && PNG_SIGNATURE.every((b, i) => buf[i] === b);
+}
+
+function isJpeg(buf: Uint8Array): boolean {
+  return buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xd8;
+}
+
+function findPngChunkOffset(buf: Uint8Array, view: DataView, type: string): number {
   let offset = 8;
   while (offset + 8 <= buf.length) {
     const len = view.getUint32(offset, false);
@@ -221,11 +249,9 @@ function findChunkOffset(buf: Uint8Array, view: DataView, type: string): number 
   return -1;
 }
 
-/** Returns a new PNG blob with `certificatePda` embedded as a tEXt chunk. */
-export async function embedCertificatePda(pngBlob: Blob, certificatePda: string): Promise<Blob> {
-  const buf = new Uint8Array(await pngBlob.arrayBuffer());
-  const view = new DataView(buf.buffer);
-  const iendOffset = findChunkOffset(buf, view, "IEND");
+function embedPng(buf: Uint8Array, certificatePda: string): Uint8Array {
+  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  const iendOffset = findPngChunkOffset(buf, view, "IEND");
   if (iendOffset === -1) throw new Error("not a valid PNG (no IEND chunk)");
 
   const keywordBytes = new TextEncoder().encode(TEXT_KEYWORD);
@@ -251,15 +277,53 @@ export async function embedCertificatePda(pngBlob: Blob, certificatePda: string)
   result.set(buf.subarray(0, iendOffset), 0);
   result.set(chunk, iendOffset);
   result.set(buf.subarray(iendOffset), iendOffset + chunk.length);
-  return new Blob([result], { type: "image/png" });
+  return result;
 }
 
-/** Reads back the certificate PDA embedded by `embedCertificatePda`, or null if this isn't a DecExam certificate PNG. */
-export async function extractCertificatePda(file: Blob): Promise<string | null> {
-  const buf = new Uint8Array(await file.arrayBuffer());
-  if (buf.length < 8 || !PNG_SIGNATURE.every((b, i) => buf[i] === b)) return null;
-  const view = new DataView(buf.buffer);
+/** Walks JPEG marker segments from just after SOI, stopping at SOS/EOI (where the entropy-coded scan data begins). */
+function findJpegInsertionOffset(buf: Uint8Array, view: DataView): number {
+  let offset = 2;
+  while (offset + 4 <= buf.length) {
+    if (buf[offset] !== 0xff) break;
+    const marker = buf[offset + 1];
+    if (marker === 0xd8 || marker === 0xd9) break; // stray SOI/EOI
+    if (marker === 0xda) return offset; // SOS -- insert right before this
+    const len = view.getUint16(offset + 2, false);
+    offset += 2 + len;
+  }
+  return offset;
+}
 
+function embedJpeg(buf: Uint8Array, certificatePda: string): Uint8Array {
+  if (!isJpeg(buf)) throw new Error("not a valid JPEG (no SOI marker)");
+  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  const insertAt = findJpegInsertionOffset(buf, view);
+
+  const payload = new TextEncoder().encode(`${JPEG_COM_PREFIX}${certificatePda}`);
+  const segment = new Uint8Array(4 + payload.length);
+  const segmentView = new DataView(segment.buffer);
+  segment[0] = 0xff;
+  segment[1] = 0xfe; // COM marker
+  segmentView.setUint16(2, payload.length + 2, false); // length field includes itself, not the marker
+  segment.set(payload, 4);
+
+  const result = new Uint8Array(buf.length + segment.length);
+  result.set(buf.subarray(0, insertAt), 0);
+  result.set(segment, insertAt);
+  result.set(buf.subarray(insertAt), insertAt + segment.length);
+  return result;
+}
+
+/** Returns a new image blob (same format as the input) with `certificatePda` embedded. Supports PNG and JPEG. */
+export async function embedCertificatePda(imageBlob: Blob, certificatePda: string): Promise<Blob> {
+  const buf = new Uint8Array(await imageBlob.arrayBuffer());
+  if (isPng(buf)) return new Blob([embedPng(buf, certificatePda) as BlobPart], { type: "image/png" });
+  if (isJpeg(buf)) return new Blob([embedJpeg(buf, certificatePda) as BlobPart], { type: "image/jpeg" });
+  throw new Error("unsupported image format (expected PNG or JPEG)");
+}
+
+function extractFromPng(buf: Uint8Array): string | null {
+  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
   let offset = 8;
   while (offset + 8 <= buf.length) {
     const len = view.getUint32(offset, false);
@@ -275,5 +339,31 @@ export async function extractCertificatePda(file: Blob): Promise<string | null> 
     if (type === "IEND") break;
     offset = dataStart + len + 4;
   }
+  return null;
+}
+
+function extractFromJpeg(buf: Uint8Array): string | null {
+  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  let offset = 2;
+  while (offset + 4 <= buf.length) {
+    if (buf[offset] !== 0xff) break;
+    const marker = buf[offset + 1];
+    if (marker === 0xda || marker === 0xd9) break; // SOS/EOI -- no more marker segments beyond this
+    const len = view.getUint16(offset + 2, false);
+    if (marker === 0xfe) {
+      const payload = buf.subarray(offset + 4, offset + 2 + len);
+      const text = new TextDecoder().decode(payload);
+      if (text.startsWith(JPEG_COM_PREFIX)) return text.slice(JPEG_COM_PREFIX.length);
+    }
+    offset += 2 + len;
+  }
+  return null;
+}
+
+/** Reads back the certificate PDA embedded by `embedCertificatePda`, or null if this isn't a DecExam certificate (PNG or JPEG). */
+export async function extractCertificatePda(file: Blob): Promise<string | null> {
+  const buf = new Uint8Array(await file.arrayBuffer());
+  if (isPng(buf)) return extractFromPng(buf);
+  if (isJpeg(buf)) return extractFromJpeg(buf);
   return null;
 }

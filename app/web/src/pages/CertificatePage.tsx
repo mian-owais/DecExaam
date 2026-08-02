@@ -6,7 +6,13 @@ import { KeyValueList, KeyValueRow } from "../components/KeyValue";
 import { useLog } from "../log";
 import { describeError, certificatePda, readOnlyProgram } from "../solana";
 import { deriveStudentKeypair, fetchRegistration, listRegistrations, type StudentRegistrationAccount } from "../rollNumber";
-import { downloadBlob, embedCertificatePda, extractCertificatePda, renderCertificatePng } from "../certificateImage";
+import {
+  downloadBlob,
+  embedCertificatePda,
+  extractCertificatePda,
+  renderCertificateJpeg,
+  renderCertificatePng,
+} from "../certificateImage";
 import type { CertificateAccount } from "../hooks";
 
 type VerifyState =
@@ -47,7 +53,7 @@ export default function CertificatePage() {
   const [candidatePubkey, setCandidatePubkey] = useState<PublicKey | null>(null);
   const [certificate, setCertificate] = useState<CertificateAccount | null>(null);
   const [checked, setChecked] = useState(false);
-  const [downloading, setDownloading] = useState(false);
+  const [downloading, setDownloading] = useState<"png" | "jpeg" | null>(null);
   const [verify, setVerify] = useState<VerifyState>({ status: "idle" });
 
   useEffect(() => {
@@ -75,11 +81,11 @@ export default function CertificatePage() {
       .finally(() => setResolving(false));
   }, [sessionPda, rollNumber, log]);
 
-  const handleDownload = async () => {
+  const handleDownload = async (format: "png" | "jpeg") => {
     if (!certificate || !registration || !candidatePubkey || !sessionPda) return;
-    setDownloading(true);
+    setDownloading(format);
     try {
-      const blob = await renderCertificatePng({
+      const data = {
         studentName: registration.name,
         rollNumber: registration.rollNumber,
         score: certificate.score,
@@ -87,14 +93,16 @@ export default function CertificatePage() {
         sessionPda: sessionPda.toBase58(),
         candidatePda: candidatePubkey.toBase58(),
         issuedAt: new Date(certificate.issuedAt.toNumber() * 1000),
-      });
+      };
+      const blob = format === "png" ? await renderCertificatePng(data) : await renderCertificateJpeg(data);
       const embedded = await embedCertificatePda(blob, certificatePda(sessionPda, candidatePubkey).toBase58());
       const safeName = registration.name.trim().replace(/[^a-z0-9]+/gi, "-").toLowerCase() || "certificate";
-      downloadBlob(embedded, `decexam-certificate-${safeName}-roll${registration.rollNumber}.png`);
+      const ext = format === "png" ? "png" : "jpg";
+      downloadBlob(embedded, `decexam-certificate-${safeName}-roll${registration.rollNumber}.${ext}`);
     } catch (err) {
       log(`error: ${describeError(err)}`);
     } finally {
-      setDownloading(false);
+      setDownloading(null);
     }
   };
 
@@ -218,22 +226,27 @@ export default function CertificatePage() {
             <p className="certificate-brand-name">DecExam</p>
             <p className="certificate-brand-tagline">Decentralized exams, verified on-chain.</p>
           </div>
-          <button type="button" disabled={downloading} onClick={handleDownload} style={{ marginTop: 12 }}>
-            {downloading ? "Rendering..." : "Download certificate (PNG)"}
-          </button>
+          <div className="row wrap" style={{ marginTop: 12 }}>
+            <button type="button" disabled={!!downloading} onClick={() => handleDownload("png")}>
+              {downloading === "png" ? "Rendering..." : "Download certificate (PNG)"}
+            </button>
+            <button type="button" disabled={!!downloading} onClick={() => handleDownload("jpeg")}>
+              {downloading === "jpeg" ? "Rendering..." : "Download certificate (JPEG)"}
+            </button>
+          </div>
         </section>
       )}
 
       <section className="card">
         <h2>Verify a certificate</h2>
         <p className="hint">
-          Upload a certificate PNG downloaded from this app. The on-chain certificate address is embedded in the
-          file itself, so this works for any candidate's certificate from any session -- not just the one above --
-          and verification re-fetches the account directly from the chain rather than trusting the image.
+          Upload a certificate downloaded from this app (PNG or JPEG). The on-chain certificate address is embedded
+          in the file itself, so this works for any candidate's certificate from any session -- not just the one
+          above -- and verification re-fetches the account directly from the chain rather than trusting the image.
         </p>
         <input
           type="file"
-          accept="image/png"
+          accept="image/png,image/jpeg"
           onChange={(e) => {
             const file = e.target.files?.[0];
             if (file) handleVerifyFile(file);
