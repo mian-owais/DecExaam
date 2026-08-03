@@ -1119,6 +1119,7 @@ textarea.answer-input {
   font-family: var(--font-sans);
   font-size: 0.85rem;
   min-height: 38px;
+  max-width: 50%;
   field-sizing: content;
 }
 
