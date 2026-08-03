@@ -1100,6 +1100,28 @@ textarea {
   resize: vertical;
 }
 
+/* Question prompts are natural language, not code/pubkeys -- override the
+   default monospace textarea styling so long questions wrap and read
+   normally instead of needing to scroll right to see the full text. */
+textarea.prompt-input {
+  font-family: var(--font-sans);
+  font-size: 0.85rem;
+}
+
+/* Answer options / matching items / accepted answers: same overflow
+   problem as the prompt field, but these sit inline next to a radio
+   button or remove button, so they stay compact (one row tall) by
+   default and grow only as needed. `field-sizing: content` auto-grows
+   the box to fit wrapped text in browsers that support it; `resize:
+   vertical` (already the default for all textareas) is the fallback
+   everywhere else -- drag the corner if a long answer still looks clipped. */
+textarea.answer-input {
+  font-family: var(--font-sans);
+  font-size: 0.85rem;
+  min-height: 38px;
+  field-sizing: content;
+}
+
 details {
   font-size: 0.85rem;
 }

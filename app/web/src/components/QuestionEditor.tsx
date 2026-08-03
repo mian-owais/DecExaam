@@ -58,7 +58,13 @@ export default function QuestionEditor({
 
       <label>
         Prompt
-        <input value={question.prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Question text" />
+        <textarea
+          rows={2}
+          className="prompt-input"
+          value={question.prompt}
+          onChange={(e) => setPrompt(e.target.value)}
+          placeholder="Question text"
+        />
       </label>
 
       {question.type === "mcq" && answerKey.type === "mcq" && (
@@ -98,7 +104,9 @@ export default function QuestionEditor({
       {question.type === "blank" && answerKey.type === "blank" && (
         <label>
           Accepted answers (comma-separated, up to {MAX_ACCEPTED_PER_QUESTION})
-          <input
+          <textarea
+            rows={1}
+            className="answer-input"
             value={answerKey.accepted.join(", ")}
             onChange={(e) =>
               onChange({
@@ -150,7 +158,9 @@ function McqEditor({
             onChange={() => onChange(options, i)}
             title="correct answer"
           />
-          <input
+          <textarea
+            rows={1}
+            className="answer-input"
             value={opt}
             onChange={(e) => {
               const next = [...options];
@@ -193,7 +203,9 @@ function MatchingEditor({
     <div>
       {left.map((l, i) => (
         <div className="row wrap" key={i} style={{ marginBottom: 6 }}>
-          <input
+          <textarea
+            rows={1}
+            className="answer-input"
             value={l}
             onChange={(e) => {
               const next = [...left];
@@ -235,7 +247,9 @@ function MatchingEditor({
       <p className="hint">Right-hand items (what students match against):</p>
       {right.map((r, i) => (
         <div className="row wrap" key={i} style={{ marginBottom: 6 }}>
-          <input
+          <textarea
+            rows={1}
+            className="answer-input"
             value={r}
             onChange={(e) => {
               const next = [...right];
