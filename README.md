@@ -115,7 +115,7 @@ programs/decexam/         Anchor program (Rust) — all on-chain logic
   src/errors.rs           program error codes
   tests/                  litesvm-based integration tests (33 tests)
 
-app/                      TypeScript CLI demo client (see app/README.md)
+app/                      local surfpool validator launcher (`npm run validator`)
 app/web/                  React + wallet-adapter browser app (see app/web/README.md)
 ```
 
@@ -147,7 +147,6 @@ cargo test --tests
 
 # Terminal 1 — local surfpool surfnet preloaded with the program, leave running
 cd app
-npm install
 npm run validator
 
 # Terminal 2 — the browser app
@@ -159,16 +158,11 @@ npm run dev
 Then open the printed local URL and follow the flow above. See
 [app/web/README.md](app/web/README.md) for wallet setup (your extension
 needs to be pointed at the local surfnet) and a full walkthrough of each
-page, or [app/README.md](app/README.md) for the scripted CLI demo.
+page.
 
 > Surfpool deploys the program via a real transaction, so it needs a funded
 > payer keypair at `~/.config/solana/id.json` (`solana-keygen new` if you
 > don't have one yet) — it airdrops that key SOL automatically at startup.
-
-> **Note:** the CLI demo (`app/`) predates the multi-type-question rewrite
-> and still drives the older sequential-question-release flow, so it's out
-> of sync with the current program's instruction set. The browser app
-> (`app/web`) is the actively maintained client.
 
 ## Design notes
 

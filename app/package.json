@@ -1,20 +1,9 @@
 {
-  "name": "decexam-client",
+  "name": "decexam-validator",
   "version": "0.1.0",
   "private": true,
-  "description": "TypeScript CLI client that drives the decexam program through its full instruction set against a local surfpool surfnet.",
+  "description": "Launches a local surfpool surfnet preloaded with the decexam program, for app/web to run against.",
   "scripts": {
-    "validator": "cd .. && surfpool start --offline --legacy-anchor-compatibility --no-tui --no-studio --yes",
-    "demo": "ts-node src/full-lifecycle.ts",
-    "build": "tsc -p ."
-  },
-  "dependencies": {
-    "@coral-xyz/anchor": "^0.32.1",
-    "@solana/web3.js": "^1.98.4"
-  },
-  "devDependencies": {
-    "@types/node": "^24.0.0",
-    "ts-node": "^10.9.2",
-    "typescript": "^5.9.0"
+    "validator": "cd .. && surfpool start --offline --legacy-anchor-compatibility --no-tui --no-studio --yes"
   }
 }
