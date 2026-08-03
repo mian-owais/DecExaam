@@ -1,9 +1,12 @@
 # decexam web
 
-A browser UI for the `decexam` program: teachers create rich, multi-type
-tests and run them against a local [surfpool](https://surfpool.run) surfnet
-with a real Solana wallet; students register with just a name and take the
-test with a roll number -- **no wallet at all**.
+A browser UI for the `decexam` program -- see the [top-level README](../../README.md)
+for *why* this exists (replacing centralized testing agencies like NTS/ETEA
+with something independently auditable); this doc is the practical
+walkthrough. Teachers create rich, multi-type tests and run them against a
+local [surfpool](https://surfpool.run) surfnet with a real Solana wallet;
+students register with just a name and take the test with a roll number --
+**no wallet at all**.
 
 ## Roles
 

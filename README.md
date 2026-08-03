@@ -1,24 +1,69 @@
 # DecExam
 
-A decentralized exam platform on Solana. Teachers author multi-type tests
-(MCQ, true/false, fill-in-the-blank, matching) with an answer key that's
-hash-committed on-chain; students take the exam with nothing but a roll
-number — no wallet, no popups, no gas to manage; scoring is immediate,
-deterministic, and fully on-chain once the answer key is revealed. Anyone
-can independently verify the revealed answer key against its pre-test
-commitment, and scored students get a lightweight on-chain completion
-certificate.
+DecExam's primary aim is to replace the centralized, opaque exam pipeline
+run by testing agencies like Pakistan's NTS (National Testing Service) and
+ETEA (Educational Testing and Evaluation Agency) with one that anyone can
+independently audit — a decentralized exam platform on Solana. An exam
+authority (a testing agency, a university admissions office, or just a
+teacher) authors multi-type tests (MCQ, true/false, fill-in-the-blank,
+matching) with an answer key that's hash-committed on-chain *before* the
+exam opens; candidates take the exam with nothing but a roll number — no
+wallet, no popups, no gas to manage; scoring is immediate, deterministic,
+and fully on-chain once the answer key is revealed. Anyone can
+independently verify the revealed answer key against its pre-exam
+commitment, and scored candidates get a lightweight on-chain completion
+certificate that can be verified without ever trusting the issuing
+authority's own servers.
 
 ## Why
 
-Traditional exam software puts a school's academic record in one
-administrator's database. DecExam moves the parts that matter — *who
-took what test, what did they answer, what did they score* — onto a
-program anyone can audit, while keeping question content and per-answer
-detail off-chain (swappable to IPFS/Arweave) so the chain only stores what
-it needs to: commitments, roll calls, and final scores.
+Centralized testing agencies concentrate every part of an exam's
+integrity — the question paper, the answer key, the scoring, the results,
+the certificates — inside one organization's private systems, and
+candidates are simply expected to trust the outcome. That model has real,
+recurring failure modes: question papers leaking before the exam, answer
+keys quietly "corrected" after results are already published with no way
+to prove what the original key actually said, opaque or delayed result
+compilation with no audit trail, and a single point of control that
+concentrates a lot of power — and a lot of room for error or misconduct —
+in one place, with an appeals process candidates have to trust rather than
+verify.
+
+DecExam's answer to each of those is a specific piece of the design, not a
+vague promise:
+
+- **Can't leak the key early, can't change it later.** The answer key is
+  committed as a `sha256` hash before the exam opens and only revealed
+  after it closes — the commit-reveal scheme makes both a pre-exam leak
+  and a post-exam "correction" cryptographically detectable, not just
+  procedurally forbidden.
+- **Scoring isn't something you take the agency's word for.** Once the key
+  is revealed, scoring runs as a deterministic on-chain program
+  instruction — the same rules apply to every candidate, and the logic is
+  public, not a black box inside someone's backend.
+- **Results and certificates verify independently of the issuer.** Anyone
+  can recompute the commitment hash themselves and confirm it matches, or
+  fetch a certificate's on-chain account directly — no need to trust that
+  the agency's own portal is still up, unaltered, or honest.
+- **No single database to lose, tamper with, or play favorites in.** The
+  system of record is a program anyone can audit, not one administrator's
+  private records.
+
+This repo is a working reference implementation of that model at
+classroom scale — the same primitives (commit-reveal answer keys, on-chain
+deterministic scoring, independently verifiable certificates) are exactly
+what a larger, multi-institution testing body would need too. What's out
+of scope *here* is the operational scale-up — a real storage backend
+instead of the local mock standing in for IPFS/Arweave, a funded relayer
+for candidate identities instead of auto-airdrop, a production security
+review — not the core trust model itself.
 
 ## How it works
+
+This walkthrough uses "teacher" and "student" since that's what the app's
+own UI calls the two roles, but the same steps apply whether the authority
+running it is a single teacher or a testing agency administering a
+national exam — nothing here is classroom-specific except the labels.
 
 1. **Create** — a teacher builds the test in the browser (any question
    type, mixed freely), sets a signer threshold, a scheduled start time,
@@ -59,8 +104,7 @@ it needs to: commitments, roll calls, and final scores.
    token — see the design note below. The downloadable file (PNG or JPEG)
    embeds its own on-chain certificate address, so anyone can later upload
    that same file back into the certificate page to re-verify it against
-   the chain — no
-   need to know the session or roll number.
+   the chain — no need to know the session or roll number.
 
 ## Repo layout
 
