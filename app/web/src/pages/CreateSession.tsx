@@ -4,13 +4,14 @@ import * as anchor from "@coral-xyz/anchor";
 import { PublicKey } from "@solana/web3.js";
 import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
 import QuestionEditor, { Draft, newDraft } from "../components/QuestionEditor";
+import AiQuestionPanel from "../components/AiQuestionPanel";
 import { useLog } from "../log";
 import { saveAnswerKey } from "../answerKeyStore";
 import { saveRecentSession } from "../recentSession";
 import { answerKeyCommitment, canonicalizeAnswerKeyEntry } from "../answerKey";
 import { storage } from "../storage";
 import { chainTime, describeError, programFor, testSessionPda } from "../solana";
-import type { Question, QuestionType } from "../questionTypes";
+import { MAX_QUESTIONS, type Question, type QuestionType } from "../questionTypes";
 
 function randomHex(bytes: number): string {
   const buf = new Uint8Array(bytes);
@@ -86,6 +87,7 @@ export default function CreateSession() {
     try {
       if (!anchorWallet || !publicKey) throw new Error("connect a wallet first");
       if (drafts.length === 0) throw new Error("add at least one question");
+      if (drafts.length > MAX_QUESTIONS) throw new Error(`too many questions -- max is ${MAX_QUESTIONS}`);
       drafts.forEach((d, i) => validateDraft(i, d));
 
       const program = programFor(anchorWallet);
@@ -187,6 +189,7 @@ export default function CreateSession() {
       </section>
 
       <h2>Questions</h2>
+      <AiQuestionPanel existingCount={drafts.length} onGenerated={(gen) => setDrafts((ds) => [...ds, ...gen])} />
       {drafts.map((draft, i) => (
         <QuestionEditor
           key={i}

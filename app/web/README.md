@@ -62,7 +62,15 @@ that flag from the script if you want it.
 
 1. **Create test session** (`/create`, wallet required) -- build the test
    question by question: multiple choice, true/false, fill-in-the-blank
-   (accepts several spelled variants), or matching. Set the signer
+   (accepts several spelled variants), or matching. Optionally, the
+   "Generate questions with AI" panel can suggest a batch of multiple-choice
+   questions given a topic, difficulty, and count -- give it your own free
+   Gemini API key (from [aistudio.google.com/apikey](https://aistudio.google.com/apikey),
+   stored only in your browser's `localStorage` and sent directly to
+   Google, never through any DecExam infrastructure, since there isn't
+   any) and it drops the suggestions straight into the same question list
+   below, fully editable -- review, edit, or delete any of them, same as a
+   manually-authored question, before creating the session. Set the signer
    threshold, exam duration, and a salt. On submit, the question paper
    (no answers) is uploaded to a local mock storage backend standing in
    for IPFS/Arweave, and only a commitment hash of the answer key goes
