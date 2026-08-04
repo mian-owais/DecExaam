@@ -148,6 +148,36 @@ pub struct StudentRegistration {
     #[max_len(MAX_STUDENT_NAME_LEN)]
     pub name: String,
 
+    /// sha256 of a normalized government ID (CNIC or equivalent), hashed
+    /// client-side -- the raw ID never touches the chain, only this fixed-
+    /// size commitment. Paired with `CnicMarker`'s `init` constraint below
+    /// to reject a second registration under the same ID within this
+    /// session, without exposing the ID itself on a public, permanent
+    /// ledger. The plaintext is kept only in the registering browser's
+    /// local storage, for the teacher's own physical ID check at exam time.
+    pub cnic_hash: [u8; 32],
+
+    /// PDA bump.
+    pub bump: u8,
+}
+
+/// A marker account whose only purpose is to make "this CNIC hash is
+/// already registered for this session" a PDA-uniqueness violation, the
+/// same trick `StudentRegistration` itself uses for roll numbers. Seeded on
+/// `(test_session, cnic_hash)`, so `init` alone rejects a duplicate ID --
+/// no extra bookkeeping or lookup needed. The same ID *can* register again
+/// in a *different* session (a student sitting multiple exams), since the
+/// seed includes `test_session`.
+#[account]
+#[derive(InitSpace)]
+pub struct CnicMarker {
+    pub test_session: Pubkey,
+
+    /// The roll number this ID was registered under, so the marker is
+    /// independently useful as a hash -> roll-number lookup, not just an
+    /// existence check.
+    pub roll_number: u32,
+
     /// PDA bump.
     pub bump: u8,
 }

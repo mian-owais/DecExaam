@@ -4,7 +4,52 @@ import { PublicKey } from "@solana/web3.js";
 import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
 import { useLog } from "../log";
 import { describeError, programFor, sendInBatches } from "../solana";
-import { listRegistrations, MAX_STUDENT_NAME_LEN, type StudentRegistrationAccount } from "../rollNumber";
+import {
+  hashCnic,
+  listRegistrations,
+  normalizeCnic,
+  MAX_STUDENT_NAME_LEN,
+  type StudentRegistrationAccount,
+} from "../rollNumber";
+import { loadAllCnics, saveCnic } from "../cnicStore";
+import { buildCsv, parseCsv } from "../csv";
+import { downloadBlob } from "../certificateImage";
+
+type StudentEntry = { name: string; cnic: string };
+
+const EMPTY_ENTRY: StudentEntry = { name: "", cnic: "" };
+
+/** The uploaded file's header row, if present -- either wording is accepted so a re-downloaded template always round-trips. */
+const NAME_HEADER_ALIASES = ["name", "student name"];
+
+function studentsFromCsv(text: string): { entries: StudentEntry[]; skipped: string[] } {
+  const rows = parseCsv(text);
+  if (rows.length === 0) return { entries: [], skipped: [] };
+  const firstCell = rows[0][0]?.trim().toLowerCase();
+  const dataRows = NAME_HEADER_ALIASES.includes(firstCell) ? rows.slice(1) : rows;
+
+  const entries: StudentEntry[] = [];
+  const skipped: string[] = [];
+  for (const row of dataRows) {
+    const name = row[0]?.trim();
+    const cnic = row[1]?.trim();
+    if (!name && !cnic) continue;
+    if (!name || !cnic) {
+      skipped.push(name || cnic || "(blank)");
+      continue;
+    }
+    if (name.length > MAX_STUDENT_NAME_LEN) {
+      skipped.push(name);
+      continue;
+    }
+    entries.push({ name, cnic });
+  }
+  return { entries, skipped };
+}
+
+function toHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 export default function RegisterStudents() {
   const { pda } = useParams<{ pda: string }>();
@@ -20,14 +65,16 @@ export default function RegisterStudents() {
   const anchorWallet = useAnchorWallet();
   const { log } = useLog();
   const [busy, setBusy] = useState(false);
-  const [names, setNames] = useState<string[]>([""]);
+  const [students, setStudents] = useState<StudentEntry[]>([EMPTY_ENTRY]);
   const [roster, setRoster] = useState<StudentRegistrationAccount[]>([]);
+  const [localCnics, setLocalCnics] = useState<Record<number, string>>({});
 
   const refresh = useCallback(() => {
     if (!sessionPda) return;
     listRegistrations(sessionPda)
       .then(setRoster)
       .catch((err) => log(`failed to load roster: ${describeError(err)}`));
+    setLocalCnics(loadAllCnics(sessionPda));
   }, [sessionPda, log]);
 
   useEffect(() => {
@@ -47,35 +94,79 @@ export default function RegisterStudents() {
 
   const nextRollNumber = roster.length > 0 ? Math.max(...roster.map((r) => r.rollNumber)) + 1 : 1;
 
-  const updateName = (i: number, value: string) =>
-    setNames((ns) => ns.map((n, ni) => (ni === i ? value : n)));
-  const addRow = () => setNames((ns) => [...ns, ""]);
-  const removeRow = (i: number) => setNames((ns) => ns.filter((_, ni) => ni !== i));
+  const updateEntry = (i: number, patch: Partial<StudentEntry>) =>
+    setStudents((ss) => ss.map((s, si) => (si === i ? { ...s, ...patch } : s)));
+  const addRow = () => setStudents((ss) => [...ss, EMPTY_ENTRY]);
+  const removeRow = (i: number) => setStudents((ss) => ss.filter((_, si) => si !== i));
+
+  const handleDownloadTemplate = () => {
+    const csv = buildCsv([["Name", "CNIC"]]);
+    downloadBlob(new Blob([csv], { type: "text/csv;charset=utf-8;" }), "decexam-student-names.csv");
+  };
+
+  const handleUploadCsv = async (file: File) => {
+    try {
+      const { entries, skipped } = studentsFromCsv(await file.text());
+      if (entries.length === 0 && skipped.length === 0) {
+        log("error: no rows found in that file");
+        return;
+      }
+      // Keep anything already typed manually, drop the blank placeholder rows, append the upload.
+      setStudents((ss) => [...ss.filter((s) => s.name.trim() || s.cnic.trim()), ...entries]);
+      log(`loaded ${entries.length} student(s) from file -- review below, then click Register`);
+      if (skipped.length > 0) {
+        log(`error: skipped ${skipped.length} row(s) missing a name/CNIC or over ${MAX_STUDENT_NAME_LEN} characters: ${skipped.join(", ")}`);
+      }
+    } catch (err) {
+      log(`error: ${describeError(err)}`);
+    }
+  };
 
   const handleRegister = async () => {
     if (!anchorWallet || !publicKey) {
       log("error: connect a wallet first");
       return;
     }
-    const toRegister = names.map((n) => n.trim()).filter(Boolean);
+    const toRegister = students
+      .map((s) => ({ name: s.name.trim(), cnic: s.cnic.trim() }))
+      .filter((s) => s.name || s.cnic);
     if (toRegister.length === 0) {
-      log("error: add at least one student name");
+      log("error: add at least one student");
       return;
     }
-    const tooLong = toRegister.find((n) => n.length > MAX_STUDENT_NAME_LEN);
-    if (tooLong) {
-      log(`error: "${tooLong}" exceeds ${MAX_STUDENT_NAME_LEN} characters`);
+    const incomplete = toRegister.find((s) => !s.name || !s.cnic);
+    if (incomplete) {
+      log(`error: "${incomplete.name || incomplete.cnic}" is missing a name or CNIC`);
       return;
+    }
+    const tooLong = toRegister.find((s) => s.name.length > MAX_STUDENT_NAME_LEN);
+    if (tooLong) {
+      log(`error: "${tooLong.name}" exceeds ${MAX_STUDENT_NAME_LEN} characters`);
+      return;
+    }
+    // Catch an obvious mistake before it wastes a transaction: the program
+    // rejects a duplicate CNIC anyway (CnicMarker's PDA uniqueness), but
+    // that fails the whole batch it's in -- easy to spot client-side first.
+    const seenCnics = new Map<string, string>();
+    for (const s of toRegister) {
+      const normalized = normalizeCnic(s.cnic);
+      const dupe = seenCnics.get(normalized);
+      if (dupe) {
+        log(`error: "${dupe}" and "${s.name}" have the same CNIC -- each student needs a unique one`);
+        return;
+      }
+      seenCnics.set(normalized, s.name);
     }
 
     setBusy(true);
     try {
       const program = programFor(anchorWallet);
       const startRoll = nextRollNumber;
+      const cnicHashes = await Promise.all(toRegister.map((s) => hashCnic(s.cnic)));
       const instructions = await Promise.all(
-        toRegister.map((name, i) =>
+        toRegister.map((s, i) =>
           program.methods
-            .registerStudent(startRoll + i, name)
+            .registerStudent(startRoll + i, s.name, Array.from(cnicHashes[i]))
             .accounts({ testSession: sessionPda })
             .instruction()
         )
@@ -83,10 +174,11 @@ export default function RegisterStudents() {
       // Batched into as few transactions as possible: one wallet approval
       // covers every batch, not one per student.
       const batches = await sendInBatches(anchorWallet, instructions);
+      toRegister.forEach((s, i) => saveCnic(sessionPda, startRoll + i, s.cnic));
       log(
         `registered ${toRegister.length} student(s) as roll ${startRoll}-${startRoll + toRegister.length - 1} in ${batches} signature${batches === 1 ? "" : "s"}`
       );
-      setNames([""]);
+      setStudents([EMPTY_ENTRY]);
       refresh();
     } catch (err) {
       log(`error: ${describeError(err)}`);
@@ -107,11 +199,50 @@ export default function RegisterStudents() {
           Anyone who knows a registered roll number can act as that student (submit answers, see their result) --
           there's no separate password. Fine for a classroom setting; don't rely on this for anything higher-stakes.
         </p>
-        {names.map((name, i) => (
-          <div className="row" key={i} style={{ marginBottom: 6 }}>
+        <p className="hint">
+          The CNIC (or equivalent government ID) is never stored on-chain -- only its hash is, so the program can
+          reject the same ID registering twice for this session without exposing the ID itself on a public ledger.
+          The plaintext stays only in this browser, for your own physical ID check at exam time.
+        </p>
+
+        <div className="row wrap" style={{ marginBottom: 12 }}>
+          <button type="button" onClick={handleDownloadTemplate}>
+            Download name template (CSV)
+          </button>
+          <label className="row" style={{ marginBottom: 0 }}>
+            <span className="hint" style={{ margin: 0 }}>
+              or upload a filled-in one:
+            </span>
+            <input
+              type="file"
+              accept=".csv,text/csv"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) handleUploadCsv(file);
+                e.target.value = "";
+              }}
+            />
+          </label>
+        </div>
+        <p className="hint">
+          Download the template, add one student's name and CNIC per row in a spreadsheet app, save, then upload it
+          here -- rows load into the list below for a final check before you click Register.
+        </p>
+
+        {students.map((s, i) => (
+          <div className="row wrap" key={i} style={{ marginBottom: 6 }}>
             <span style={{ minWidth: 90 }}>Roll {nextRollNumber + i}</span>
-            <input value={name} onChange={(e) => updateName(i, e.target.value)} placeholder="student name" />
-            <button type="button" disabled={names.length <= 1} onClick={() => removeRow(i)}>
+            <input
+              value={s.name}
+              onChange={(e) => updateEntry(i, { name: e.target.value })}
+              placeholder="student name"
+            />
+            <input
+              value={s.cnic}
+              onChange={(e) => updateEntry(i, { cnic: e.target.value })}
+              placeholder="CNIC (e.g. 42101-1234567-1)"
+            />
+            <button type="button" disabled={students.length <= 1} onClick={() => removeRow(i)}>
               x
             </button>
           </div>
@@ -138,6 +269,9 @@ export default function RegisterStudents() {
                   <tr key={r.rollNumber}>
                     <td>{r.rollNumber}</td>
                     <td>{r.name}</td>
+                    <td className="mono">
+                      {localCnics[r.rollNumber] ?? `hash ${toHex(new Uint8Array(r.cnicHash)).slice(0, 10)}...`}
+                    </td>
                     <td className="mono">
                       <Link to={`/session/${sessionPda.toBase58()}/take?roll=${r.rollNumber}`}>take test</Link>
                     </td>

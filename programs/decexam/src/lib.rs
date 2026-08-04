@@ -57,13 +57,16 @@ pub mod decexam {
 
     /// Authority allots a unique roll number to a student ahead of the
     /// exam. The roll number's PDA seeding means a duplicate simply fails
-    /// to register -- no separate uniqueness check needed.
+    /// to register -- no separate uniqueness check needed. Same trick for
+    /// `cnic_hash`: a sha256 of the student's government ID, hashed
+    /// client-side so the raw ID never touches the chain.
     pub fn register_student(
         ctx: Context<RegisterStudent>,
         roll_number: u32,
         name: String,
+        cnic_hash: [u8; 32],
     ) -> Result<()> {
-        instructions::register_student::handler(ctx, roll_number, name)
+        instructions::register_student::handler(ctx, roll_number, name, cnic_hash)
     }
 
     /// Permissionless: flips the session to `Ended` once the shared exam

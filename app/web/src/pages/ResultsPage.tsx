@@ -7,10 +7,36 @@ import Badge from "../components/Badge";
 import { KeyValueList, KeyValueRow } from "../components/KeyValue";
 import { useLog } from "../log";
 import { answerKeyCommitment, bytesEqual, decodeAnswer } from "../answerKey";
-import { describeError, statusLabel } from "../solana";
+import { describeError, readOnlyProgram, statusLabel, submissionPda } from "../solana";
 import { storage } from "../storage";
-import { deriveStudentKeypair, fetchRegistration, type StudentRegistrationAccount } from "../rollNumber";
+import { downloadBlob } from "../certificateImage";
+import { deriveStudentKeypair, fetchRegistration, listRegistrations, type StudentRegistrationAccount } from "../rollNumber";
+import { buildCsv } from "../csv";
 import type { Question, RawAnswer } from "../questionTypes";
+
+type ClassResultRow = {
+  rollNumber: number;
+  name: string;
+  score: number | null;
+  questionCount: number;
+  scored: boolean;
+};
+
+function toCsv(rows: ClassResultRow[]): string {
+  const header = ["Roll Number", "Name", "Score", "Total", "Percentage", "Status"];
+  const body = rows.map((r) => {
+    const pct = r.scored && r.questionCount > 0 ? `${Math.round(((r.score ?? 0) / r.questionCount) * 100)}%` : "";
+    return [
+      String(r.rollNumber),
+      r.name,
+      r.scored ? String(r.score) : "",
+      String(r.questionCount),
+      pct,
+      r.scored ? "scored" : "not scored yet",
+    ];
+  });
+  return buildCsv([header, ...body]);
+}
 
 function toHex(bytes: number[] | Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
@@ -125,6 +151,51 @@ export default function ResultsPage() {
       setVerified(bytesEqual(computed, new Uint8Array(session.answerKeyCommitment)));
     });
   }, [session]);
+
+  const [classResults, setClassResults] = useState<ClassResultRow[] | null>(null);
+  const [classResultsLoading, setClassResultsLoading] = useState(false);
+
+  useEffect(() => {
+    setClassResults(null);
+    if (!sessionPda || !session || statusLabel(session.status) !== "completed") return;
+    setClassResultsLoading(true);
+    listRegistrations(sessionPda)
+      .then(async (roster) => {
+        const candidates = await Promise.all(
+          roster.map(async (entry) => {
+            const kp = await deriveStudentKeypair(sessionPda, entry.rollNumber);
+            return { rollNumber: entry.rollNumber, name: entry.name, submission: submissionPda(sessionPda, kp.publicKey) };
+          })
+        );
+        const submissions = await readOnlyProgram.account.candidateSubmission.fetchMultiple(
+          candidates.map((c) => c.submission)
+        );
+        const rows: ClassResultRow[] = candidates
+          .map((c, i) => {
+            const sub = submissions[i] as { score: number; scored: boolean } | null;
+            return {
+              rollNumber: c.rollNumber,
+              name: c.name,
+              score: sub?.scored ? sub.score : null,
+              questionCount: session.questionCount,
+              scored: !!sub?.scored,
+            };
+          })
+          .sort((a, b) => a.rollNumber - b.rollNumber);
+        setClassResults(rows);
+      })
+      .catch((err) => log(`error: ${describeError(err)}`))
+      .finally(() => setClassResultsLoading(false));
+  }, [sessionPda, session, log]);
+
+  const handleDownloadClassResults = () => {
+    if (!classResults || !sessionPda) return;
+    const csv = toCsv(classResults);
+    downloadBlob(
+      new Blob([csv], { type: "text/csv;charset=utf-8;" }),
+      `decexam-results-${sessionPda.toBase58().slice(0, 8)}.csv`
+    );
+  };
 
   if (!sessionPda) {
     return (
@@ -308,6 +379,54 @@ export default function ResultsPage() {
                         </tr>
                       );
                     })}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </section>
+      )}
+
+      {status === "completed" && (
+        <section className="card">
+          <h2>Class results</h2>
+          <p className="hint">
+            Every registered student's score in one place -- no roll number needed, visible to anyone with this
+            link. Download it as a single file to publish or archive.
+          </p>
+          {classResultsLoading && <p className="hint">loading...</p>}
+          {!classResultsLoading && classResults && classResults.length === 0 && (
+            <p className="hint">no students registered for this session.</p>
+          )}
+          {!classResultsLoading && classResults && classResults.length > 0 && (
+            <>
+              <button type="button" onClick={handleDownloadClassResults} style={{ marginBottom: 12 }}>
+                Download results (CSV)
+              </button>
+              <div className="table-scroll">
+                <table>
+                  <tbody>
+                    {classResults.map((r) => (
+                      <tr key={r.rollNumber}>
+                        <td>{r.rollNumber}</td>
+                        <td>{r.name}</td>
+                        <td>
+                          {r.scored ? (
+                            <>
+                              {r.score}/{r.questionCount}{" "}
+                              <span className="hint" style={{ margin: 0 }}>
+                                ({Math.round(((r.score ?? 0) / r.questionCount) * 100)}%)
+                              </span>
+                            </>
+                          ) : (
+                            <Badge tone="neutral">not scored yet</Badge>
+                          )}
+                        </td>
+                        <td>
+                          <Link to={`/session/${sessionPda.toBase58()}/results?roll=${r.rollNumber}`}>details</Link>
+                        </td>
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
               </div>

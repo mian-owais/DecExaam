@@ -71,11 +71,20 @@ national exam — nothing here is classroom-specific except the labels.
    only a `sha256` commitment of the answer key and a content hash of the
    paper go on-chain. The plaintext answer key never touches the chain
    until reveal.
-2. **Register** — the teacher registers students by name; each gets the
-   next unique roll number (PDA-seeded, so duplicates are impossible by
-   construction). Registering a whole class takes **one wallet approval**,
-   not one per student — instructions are batched into as few transactions
-   as Solana's size limit allows.
+2. **Register** — the teacher registers students by name and CNIC (or
+   equivalent government ID); each gets the next unique roll number
+   (PDA-seeded, so duplicate roll numbers are impossible by construction).
+   Only a hash of the ID goes on-chain, and that hash is itself
+   PDA-seeded per session — a second registration under the same ID is
+   rejected the same way a duplicate roll number is, without ever putting
+   the ID itself on a public, permanent ledger. The plaintext ID stays in
+   the registering browser's own storage, for the teacher's own physical
+   check at exam time. Registering a whole class takes **one wallet
+   approval**, not one per student — instructions are batched into as few
+   transactions as Solana's size limit allows. For larger classes, a
+   downloadable CSV template (name + CNIC) can be filled in offline in any
+   spreadsheet app and re-uploaded — rows load into the same review list as
+   manual entry, so nothing reaches the chain without a final check.
 3. **Unlock** — enough of the configured multi-sig signers approve, and
    once the scheduled start time arrives, unlocking is permissionless:
    anyone can trigger it once both conditions are met. This opens one
@@ -97,7 +106,11 @@ national exam — nothing here is classroom-specific except the labels.
    `sha256(revealed key || salt)` client-side and confirms it matches —
    proof the key wasn't swapped after the exam. Below that, a student
    looks up their own per-question breakdown and total score with just
-   their roll number.
+   their roll number. Further down, a "Class results" table lists every
+   registered student's score at once — no roll number needed, public to
+   anyone with the link, and downloadable as a single CSV file for
+   publishing or archiving, the same way a testing agency would post a
+   results gazette.
 7. **Certificate** — once a student is scored, the teacher can issue a
    completion certificate (batched across the whole class, same as
    scoring). It's a lightweight on-chain record, not a tradeable
@@ -126,7 +139,7 @@ app/web/                  React + wallet-adapter browser app (see app/web/README
 | `initialize_test_session` | authority | Create a session: signer set, threshold, schedule, content hash, answer-key commitment |
 | `approve_unlock` | any configured signer | Cast one multi-sig approval |
 | `unlock_session` | anyone (permissionless) | Opens the exam window once threshold + start time are both met |
-| `register_student` | authority | Allot a unique roll number to a student |
+| `register_student` | authority | Allot a unique roll number to a student, rejecting a duplicate CNIC hash for this session |
 | `submit_answer` | student (derived key) | Upsert an answer for any question, any order, until locked |
 | `submit_test` | student (derived key) | Lock a submission early |
 | `end_test` | anyone (permissionless) | Close the session once the exam window has elapsed |
@@ -201,3 +214,12 @@ page.
   key + salt + commitment and recompute the same hash client-side with
   the same `answerKeyCommitment()` helper the teacher's browser used to
   create it — no server, no trusted third party.
+- **CNIC anti-fraud, same hash-not-plaintext philosophy as everything
+  else here.** `register_student` takes `sha256(normalized CNIC)`, never
+  the ID itself. A `CnicMarker` PDA seeded on `(test_session, cnic_hash)`
+  makes a duplicate ID within one session an `init`-constraint violation —
+  the same trick `StudentRegistration` already uses for roll numbers, no
+  extra bookkeeping instruction needed. The same ID *can* register again
+  in a *different* session (a student sitting multiple exams), since the
+  seed includes which session it is. The plaintext ID never leaves the
+  registering browser's own storage.

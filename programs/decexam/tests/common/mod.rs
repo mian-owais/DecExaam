@@ -349,6 +349,22 @@ impl TestCtx {
         .0
     }
 
+    /// Test-only CNIC hashing -- doesn't need to match the frontend's exact
+    /// normalization scheme (the program treats the hash as opaque bytes
+    /// either way), just needs to be deterministic per input string so
+    /// "same CNIC" and "different CNIC" are distinguishable in tests.
+    pub fn cnic_hash(cnic: &str) -> [u8; 32] {
+        hash(cnic.as_bytes()).to_bytes()
+    }
+
+    pub fn cnic_marker_pda(&self, cnic: &str) -> Pubkey {
+        Pubkey::find_program_address(
+            &[b"cnic", self.test_session.as_ref(), &Self::cnic_hash(cnic)],
+            &self.program_id,
+        )
+        .0
+    }
+
     pub fn registration(&self, roll_number: u32) -> StudentRegistration {
         let pda = self.roster_pda(roll_number);
         let account = self.svm.get_account(&pda).unwrap();
@@ -356,9 +372,9 @@ impl TestCtx {
         StudentRegistration::try_deserialize(&mut data).unwrap()
     }
 
-    pub fn register_student(&mut self, roll_number: u32, name: &str) -> TransactionResult {
+    pub fn register_student(&mut self, roll_number: u32, name: &str, cnic: &str) -> TransactionResult {
         let authority = self.authority.insecure_clone();
-        self.register_student_as(&authority, roll_number, name)
+        self.register_student_as(&authority, roll_number, name, cnic)
     }
 
     /// Same as `register_student` but signed by an arbitrary keypair, for
@@ -368,19 +384,24 @@ impl TestCtx {
         signer: &Keypair,
         roll_number: u32,
         name: &str,
+        cnic: &str,
     ) -> TransactionResult {
         let registration = self.roster_pda(roll_number);
+        let cnic_hash = Self::cnic_hash(cnic);
+        let cnic_marker = self.cnic_marker_pda(cnic);
         let ix = Instruction::new_with_bytes(
             self.program_id,
             &decexam::instruction::RegisterStudent {
                 roll_number,
                 name: name.to_string(),
+                cnic_hash,
             }
             .data(),
             decexam::accounts::RegisterStudent {
                 authority: signer.pubkey(),
                 test_session: self.test_session,
                 registration,
+                cnic_marker,
                 system_program: system_program::ID,
             }
             .to_account_metas(None),

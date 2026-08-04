@@ -76,11 +76,24 @@ that flag from the script if you want it.
    for IPFS/Arweave, and only a commitment hash of the answer key goes
    on-chain -- your connected wallet becomes the authority.
 2. **Register students** (`/session/:pda/register`, wallet required) --
-   enter names; each gets the next available roll number, recorded
-   on-chain as an authority-controlled allow-list (a duplicate roll number
-   simply fails to register, so numbers are guaranteed unique). Share each
-   student's roll number with them however you'd normally hand out exam
-   credentials.
+   enter a name and CNIC (or equivalent government ID) per student; each
+   gets the next available roll number, recorded on-chain as an
+   authority-controlled allow-list (a duplicate roll number simply fails to
+   register, so numbers are guaranteed unique). The CNIC itself never
+   touches the chain -- only `sha256(normalized CNIC)` does, and a second
+   registration under the same ID for this session is rejected the same
+   way a duplicate roll number is (see the design note in the root
+   README). The plaintext ID is saved only in this browser's local storage
+   (`cnicStore.ts`), for your own physical ID check at exam time -- a
+   different browser has no way to recover it. Share each student's roll
+   number with them however you'd normally hand out exam credentials. For
+   bulk registration, click "Download name template (CSV)" (now a
+   Name+CNIC template), fill it in offline in Excel/Sheets/etc., then
+   upload it back -- the parsed rows load into the same entry list used
+   for manual typing (incomplete or over-length rows are skipped with a
+   warning rather than silently dropped/truncated, and an obvious
+   duplicate CNIC *within* the upload is caught before it wastes a
+   transaction), so there's still a visual check before clicking Register.
 3. **Unlock** (dashboard, wallet required) -- *Approve unlock* as enough
    distinct connected wallets to hit the threshold, then *Unlock session*
    (enabled once the threshold is met and the scheduled start time has
@@ -104,7 +117,12 @@ that flag from the script if you want it.
    committed before the exam started, with nothing swapped in between) --
    this part needs no roll number and is visible to anyone. Below it, a
    student looks up their own result with just their roll number: a
-   per-question correct/incorrect breakdown and total score.
+   per-question correct/incorrect breakdown and total score. Further down,
+   a "Class results" table lists every registered student's score at
+   once, again with no roll number needed -- fetched by batch-reading each
+   registered student's `CandidateSubmission` account (derived the same
+   way every other page derives student identities). A "Download results
+   (CSV)" button exports the whole table as one file.
 7. **Certificate** (dashboard: *Issue certificates*, batched like scoring;
    student view: `/session/:pda/certificate`, no wallet) -- once a student
    is scored, the authority can issue a completion certificate. It's a

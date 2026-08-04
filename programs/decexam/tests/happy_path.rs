@@ -143,9 +143,9 @@ fn multi_chunk_reveal_scores_correctly() {
 fn student_registration_allots_unique_roll_numbers() {
     let mut ctx = common::new_session(3, 2, 1, 60, 0);
 
-    let res = ctx.register_student(1, "Alice");
+    let res = ctx.register_student(1, "Alice", "11111-1111111-1");
     assert!(res.is_ok(), "register_student(1) failed: {res:?}");
-    let res = ctx.register_student(2, "Bob");
+    let res = ctx.register_student(2, "Bob", "22222-2222222-2");
     assert!(res.is_ok(), "register_student(2) failed: {res:?}");
 
     assert_eq!(ctx.registration(1).name, "Alice");
@@ -154,7 +154,7 @@ fn student_registration_allots_unique_roll_numbers() {
 
     // Registration still works after unlock, up until the test ends.
     ctx.unlock_fully();
-    let res = ctx.register_student(3, "Carol");
+    let res = ctx.register_student(3, "Carol", "33333-3333333-3");
     assert!(res.is_ok(), "register_student(3) after unlock failed: {res:?}");
 }
 
