@@ -105,7 +105,13 @@ export default function AiQuestionPanel({
       </label>
       <label>
         Topic{pdfFile ? " (optional -- narrows focus within the PDF)" : ""}
-        <input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="e.g. photosynthesis" />
+        <textarea
+          rows={1}
+          className="answer-input full-width"
+          value={topic}
+          onChange={(e) => setTopic(e.target.value)}
+          placeholder="e.g. photosynthesis"
+        />
       </label>
       <label>
         Source PDF (optional)

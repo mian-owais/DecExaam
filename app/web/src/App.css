@@ -1123,6 +1123,12 @@ textarea.answer-input {
   field-sizing: content;
 }
 
+/* Same field, but standing alone (not next to a radio/remove button) --
+   e.g. the AI panel's topic field -- so it can use the full row width. */
+textarea.answer-input.full-width {
+  max-width: 100%;
+}
+
 details {
   font-size: 0.85rem;
 }
