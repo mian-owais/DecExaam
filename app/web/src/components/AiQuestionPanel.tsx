@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { generateMcqDrafts, type Difficulty } from "../aiQuestionGen";
+import { generateMcqDrafts, MAX_PDF_BYTES, type Difficulty } from "../aiQuestionGen";
 import { getGeminiApiKey, saveGeminiApiKey } from "../aiSettings";
 import { useLog } from "../log";
 import { describeError } from "../solana";
@@ -18,6 +18,7 @@ export default function AiQuestionPanel({
   const [topic, setTopic] = useState("");
   const [difficulty, setDifficulty] = useState<Difficulty>("medium");
   const [count, setCount] = useState(5);
+  const [pdfFile, setPdfFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
 
   const remaining = Math.max(MAX_QUESTIONS - existingCount, 0);
@@ -27,13 +28,29 @@ export default function AiQuestionPanel({
     saveGeminiApiKey(value);
   };
 
+  const handlePdfChange = (file: File | null) => {
+    if (!file) {
+      setPdfFile(null);
+      return;
+    }
+    if (file.type !== "application/pdf") {
+      log("error: that's not a PDF file");
+      return;
+    }
+    if (file.size > MAX_PDF_BYTES) {
+      log(`error: PDF is too large (max ${Math.floor(MAX_PDF_BYTES / (1024 * 1024))}MB)`);
+      return;
+    }
+    setPdfFile(file);
+  };
+
   const handleGenerate = async () => {
     if (!apiKey.trim()) {
       log("error: paste a Gemini API key first");
       return;
     }
-    if (!topic.trim()) {
-      log("error: enter a topic first");
+    if (!topic.trim() && !pdfFile) {
+      log("error: enter a topic or upload a PDF first");
       return;
     }
     const requested = Math.min(Math.max(count, 1), remaining);
@@ -46,6 +63,7 @@ export default function AiQuestionPanel({
         topic: topic.trim(),
         difficulty,
         count: requested,
+        pdfFile,
       });
       if (drafts.length === 0) {
         log("error: the AI didn't return any usable questions -- try a different topic or fewer questions");
@@ -86,9 +104,38 @@ export default function AiQuestionPanel({
         />
       </label>
       <label>
-        Topic
+        Topic{pdfFile ? " (optional -- narrows focus within the PDF)" : ""}
         <input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="e.g. photosynthesis" />
       </label>
+      <label>
+        Source PDF (optional)
+        <div className="row wrap">
+          <input
+            type="file"
+            accept="application/pdf"
+            onChange={(e) => {
+              handlePdfChange(e.target.files?.[0] ?? null);
+              e.target.value = "";
+            }}
+          />
+          {pdfFile && (
+            <span className="row" style={{ gap: 6 }}>
+              <span className="mono" style={{ fontSize: "0.78rem" }}>
+                {pdfFile.name}
+              </span>
+              <button type="button" onClick={() => setPdfFile(null)}>
+                x
+              </button>
+            </span>
+          )}
+        </div>
+      </label>
+      {pdfFile && (
+        <p className="hint" style={{ marginTop: -8 }}>
+          Questions will be grounded in this document's actual content instead of a generic topic (max{" "}
+          {Math.floor(MAX_PDF_BYTES / (1024 * 1024))}MB).
+        </p>
+      )}
       <label>
         Difficulty
         <select value={difficulty} onChange={(e) => setDifficulty(e.target.value as Difficulty)}>

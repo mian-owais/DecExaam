@@ -10,6 +10,15 @@ import type { Draft } from "./components/QuestionEditor";
 const MODEL = "gemini-3.6-flash";
 const API_URL = "https://generativelanguage.googleapis.com/v1beta/interactions";
 
+/**
+ * The Interactions API caps inline document data at 50MB, but that's the
+ * *base64* size -- base64 inflates raw bytes by ~33%, and a free-tier key
+ * plus a browser `fetch` call both get uncomfortable well before that limit
+ * anyway (slow upload, more to go wrong). Capped well under the API's own
+ * ceiling for a snappier, more reliable generate step.
+ */
+export const MAX_PDF_BYTES = 15 * 1024 * 1024;
+
 export type Difficulty = "easy" | "medium" | "hard";
 
 export type GenerateMcqParams = {
@@ -17,6 +26,8 @@ export type GenerateMcqParams = {
   topic: string;
   difficulty: Difficulty;
   count: number;
+  /** Optional -- when provided, questions are grounded in this document's actual content instead of (or in addition to) `topic`. */
+  pdfFile?: File | null;
 };
 
 export type GenerateMcqResult = {
@@ -54,12 +65,32 @@ const RESPONSE_SCHEMA = {
   required: ["questions"],
 };
 
-function buildPrompt(topic: string, difficulty: Difficulty, count: number): string {
+function buildPrompt(topic: string, difficulty: Difficulty, count: number, hasPdf: boolean): string {
+  const source = hasPdf
+    ? topic.trim()
+      ? `the attached PDF document, focusing on "${topic.trim()}"`
+      : "the attached PDF document"
+    : `"${topic}"`;
+  const grounding = hasPdf
+    ? "Base every question strictly on content actually present in the attached document -- don't invent facts it doesn't contain. "
+    : "";
   return (
-    `Generate ${count} multiple-choice quiz questions about "${topic}" at ${difficulty} difficulty. ` +
+    `Generate ${count} multiple-choice quiz questions based on ${source} at ${difficulty} difficulty. ` +
     `Each question must have exactly 4 short, distinct answer options and exactly one correct option. ` +
+    grounding +
     `Keep prompts and options concise. Return only the structured data requested.`
   );
+}
+
+/** Chunked to avoid blowing the call-stack/argument-count limit `String.fromCharCode(...bytes)` hits on large files. */
+async function fileToBase64(file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const chunkSize = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
 }
 
 /**
@@ -110,8 +141,36 @@ function validateItem(raw: RawGenerated): { prompt: string; options: string[]; c
   return { prompt, options, correctOptionIndex };
 }
 
-/** Requests `count` MCQ questions in a single call (never one call per question -- stays well inside free-tier rate limits). Invalid items are dropped, not coerced -- a silently-wrong answer key is worse than one fewer question. */
-export async function generateMcqDrafts({ apiKey, topic, difficulty, count }: GenerateMcqParams): Promise<GenerateMcqResult> {
+/**
+ * Requests `count` MCQ questions in a single call (never one call per
+ * question -- stays well inside free-tier rate limits). Invalid items are
+ * dropped, not coerced -- a silently-wrong answer key is worse than one
+ * fewer question. When `pdfFile` is given, `input` becomes the Interactions
+ * API's typed-parts array (text + a base64 `document` part) instead of a
+ * bare string, per https://ai.google.dev/gemini-api/docs/interactions/file-input-methods
+ * -- the model reads the PDF's actual content (text, tables, even
+ * diagrams) rather than us extracting text ourselves, so no PDF-parsing
+ * library is needed client-side.
+ */
+export async function generateMcqDrafts({
+  apiKey,
+  topic,
+  difficulty,
+  count,
+  pdfFile,
+}: GenerateMcqParams): Promise<GenerateMcqResult> {
+  if (pdfFile && pdfFile.size > MAX_PDF_BYTES) {
+    throw new Error(`PDF is too large (max ${Math.floor(MAX_PDF_BYTES / (1024 * 1024))}MB)`);
+  }
+
+  const promptText = buildPrompt(topic, difficulty, count, !!pdfFile);
+  const input = pdfFile
+    ? [
+        { type: "text", text: promptText },
+        { type: "document", data: await fileToBase64(pdfFile), mime_type: "application/pdf" },
+      ]
+    : promptText;
+
   const res = await fetch(API_URL, {
     method: "POST",
     headers: {
@@ -120,7 +179,7 @@ export async function generateMcqDrafts({ apiKey, topic, difficulty, count }: Ge
     },
     body: JSON.stringify({
       model: MODEL,
-      input: buildPrompt(topic, difficulty, count),
+      input,
       response_format: {
         type: "text",
         mime_type: "application/json",

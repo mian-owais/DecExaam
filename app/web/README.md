@@ -70,8 +70,14 @@ that flag from the script if you want it.
    Google, never through any DecExam infrastructure, since there isn't
    any) and it drops the suggestions straight into the same question list
    below, fully editable -- review, edit, or delete any of them, same as a
-   manually-authored question, before creating the session. Set the signer
-   threshold, exam duration, and a salt. On submit, the question paper
+   manually-authored question, before creating the session. A topic is
+   optional if you attach a source PDF instead (up to 15MB, e.g. a
+   textbook chapter or lecture notes) -- the model reads the PDF's actual
+   content directly (no PDF-parsing library needed client-side; the file
+   goes straight to Gemini as part of the request), and questions are
+   grounded in what the document actually says rather than general
+   knowledge about a topic name. Set the signer threshold, exam duration,
+   and a salt. On submit, the question paper
    (no answers) is uploaded to a local mock storage backend standing in
    for IPFS/Arweave, and only a commitment hash of the answer key goes
    on-chain -- your connected wallet becomes the authority.
