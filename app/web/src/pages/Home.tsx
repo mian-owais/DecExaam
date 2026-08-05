@@ -35,7 +35,7 @@ export default function Home() {
     <>
       <section className="hero">
         <div className="hero-copy">
-          <p className="hero-eyebrow">Solana / Anchor</p>
+          <p className="hero-eyebrow">Decentralized Examination</p>
           <h2>Exams, run on-chain.</h2>
           <p>
             Author multi-type tests with a hash-committed answer key, run them with zero wallet friction for
