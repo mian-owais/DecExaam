@@ -10,7 +10,7 @@ import { saveAnswerKey } from "../answerKeyStore";
 import { saveRecentSession } from "../recentSession";
 import { answerKeyCommitment, canonicalizeAnswerKeyEntry } from "../answerKey";
 import { storage } from "../storage";
-import { chainTime, describeError, programFor, testSessionPda } from "../solana";
+import { describeError, programFor, testSessionPda } from "../solana";
 import { MAX_QUESTIONS, type Question, type QuestionType } from "../questionTypes";
 
 function randomHex(bytes: number): string {
@@ -33,6 +33,20 @@ function splitTokens(text: string): string[] {
     .map((s) => s.trim())
     .filter(Boolean);
 }
+
+/** Formats a Date for an `<input type="datetime-local">` value, in the
+ *  browser's local time (that input has no timezone of its own). */
+function toDatetimeLocalValue(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(
+    date.getMinutes()
+  )}`;
+}
+
+const DATE_PREVIEW_FORMAT: Intl.DateTimeFormatOptions = {
+  dateStyle: "full",
+  timeStyle: "short",
+};
 
 function validateDraft(index: number, draft: Draft) {
   const label = `Question ${index + 1}`;
@@ -74,8 +88,12 @@ export default function CreateSession() {
   const [signersText, setSignersText] = useState("");
   const [threshold, setThreshold] = useState(1);
   const [durationMinutes, setDurationMinutes] = useState(30);
+  const [startDateTime, setStartDateTime] = useState(() => toDatetimeLocalValue(new Date(Date.now() + 5 * 60 * 1000)));
   const [saltHex, setSaltHex] = useState(() => randomHex(32));
   const [drafts, setDrafts] = useState<Draft[]>([newDraft("mcq")]);
+
+  const startDate = startDateTime ? new Date(startDateTime) : null;
+  const startDateValid = !!startDate && !Number.isNaN(startDate.getTime());
 
   const updateDraft = (i: number, draft: Draft) =>
     setDrafts((ds) => ds.map((d, di) => (di === i ? draft : d)));
@@ -108,7 +126,11 @@ export default function CreateSession() {
       const salt = hexToBytes(saltHex);
       const commitment = await answerKeyCommitment(table, salt);
 
-      const startTime = (await chainTime()) + 3;
+      if (!startDateValid || !startDate) throw new Error("pick a valid scheduled start date and time");
+      const startTime = Math.floor(startDate.getTime() / 1000);
+      if (startTime <= Math.floor(Date.now() / 1000)) {
+        throw new Error("scheduled start must be in the future");
+      }
 
       await program.methods
         .initializeTestSession(
@@ -169,6 +191,20 @@ export default function CreateSession() {
           <input type="number" min={1} value={threshold} onChange={(e) => setThreshold(Number(e.target.value))} />
         </label>
         <label>
+          Scheduled start
+          <input
+            type="datetime-local"
+            value={startDateTime}
+            min={toDatetimeLocalValue(new Date())}
+            onChange={(e) => setStartDateTime(e.target.value)}
+          />
+        </label>
+        <p className="hint">
+          {startDateValid && startDate
+            ? `Exam opens ${startDate.toLocaleString(undefined, DATE_PREVIEW_FORMAT)}`
+            : "pick a valid date and time"}
+        </p>
+        <label>
           Exam duration (minutes)
           <input
             type="number"
@@ -218,7 +254,7 @@ export default function CreateSession() {
       </section>
 
       <section className="card">
-        <button disabled={busy || !publicKey} onClick={handleInitialize}>
+        <button disabled={busy || !publicKey || !startDateValid} onClick={handleInitialize}>
           Initialize session
         </button>
       </section>
