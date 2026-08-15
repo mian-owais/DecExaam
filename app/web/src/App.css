@@ -169,6 +169,16 @@ h1 a {
   gap: 2px;
 }
 
+/* Unlike the topbar (creator-only), this is visible for both roles -- the
+   one action a test taker always needs a way back to. */
+.sidebar-logout {
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.sidebar-logout .sidebar-switch-role {
+  width: 100%;
+}
+
 .sidebar-group-label {
   font-size: 0.68rem;
   font-weight: 700;
@@ -213,42 +223,39 @@ h1 a {
   box-shadow: inset 3px 0 0 var(--accent);
 }
 
-.sidebar-footer {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
+.sidebar-switch-role {
+  background: transparent;
+  border: 1px dashed var(--border-strong);
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  padding: 7px 10px;
+  text-transform: capitalize;
+}
+.sidebar-switch-role:hover {
+  color: var(--text);
+  border-color: var(--text-muted);
 }
 
-/* This wallet button sits at the bottom of a full-height sidebar --
-   wallet-adapter-react-ui's dropdown defaults to opening *downward*
-   (`top: 100%`), which runs the list (including "Disconnect", the last
-   item) straight off the bottom of the viewport with no way to scroll to
-   it. Flip it to open upward instead, since there's no room below. */
-.sidebar-footer .wallet-adapter-dropdown-list {
-  top: auto;
-  bottom: 100%;
-}
-
-.sidebar-footer .wallet-adapter-dropdown-list-active {
-  transform: translateY(-10px);
-}
+/* Lives in the topbar now (top of the screen), not the bottom of a
+   sidebar -- opening downward (wallet-adapter-react-ui's default) is
+   correct here, nothing to flip. The mobile `position: fixed` override
+   further down still applies on top of this and is what actually keeps it
+   on-screen on narrow viewports. */
 
 .sidebar-wallet {
   display: flex;
-  flex-direction: column;
+  align-items: center;
   gap: 8px;
-  padding: 10px;
+  padding: 6px 10px;
   border-radius: var(--radius-sm);
   background: var(--surface-2);
   border: 1px solid var(--border);
+  flex-shrink: 0;
 }
 
 .sidebar-wallet-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
   font-size: 0.74rem;
 }
@@ -266,7 +273,7 @@ h1 a {
 }
 
 .sidebar-wallet button[type="button"] {
-  width: 100%;
+  white-space: nowrap;
   font-size: 0.78rem;
   padding: 7px 10px;
 }
@@ -278,10 +285,12 @@ h1 a {
   flex-direction: column;
 }
 
+/* Always visible (not just mobile) -- validator/wallet/role status lives
+   here now, at the top of the screen, instead of stacked at the bottom of
+   the sidebar. */
 .topbar {
-  display: none;
+  display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
   padding: 12px 16px;
   border-bottom: 1px solid var(--border);
@@ -291,6 +300,9 @@ h1 a {
   z-index: 25;
 }
 
+/* Only meaningful when the sidebar is off-canvas (see the mobile media
+   query below, which turns it back on) -- on desktop the sidebar is
+   always visible, so there's nothing for this button to toggle. */
 .topbar-burger {
   background: var(--surface-2);
   color: var(--text);
@@ -298,7 +310,35 @@ h1 a {
   box-shadow: none;
   padding: 8px;
   border-radius: var(--radius-sm);
+  display: none;
+  flex-shrink: 0;
+}
+
+/* A test taker's topbar exists purely to hold the menu button on mobile
+   (nothing else renders into it -- see Layout.tsx) -- with the burger
+   itself hidden by the rule above until the mobile breakpoint, there's
+   nothing left to show on desktop, where the sidebar is visible anyway. */
+.topbar-minimal {
+  display: none;
+}
+
+/* A genuine single row: everything sits inline and the row scrolls
+   horizontally rather than wrapping, so it stays one line even when it
+   doesn't all fit (narrow phone screens especially). */
+.topbar-status-row {
   display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.topbar-status-row::-webkit-scrollbar {
+  display: none;
+}
+.topbar-status-row > * {
+  flex-shrink: 0;
 }
 
 .sidebar-backdrop {
@@ -1543,7 +1583,11 @@ ul.log li:first-child {
     pointer-events: auto;
   }
 
-  .topbar {
+  .topbar-burger {
+    display: flex;
+  }
+
+  .topbar-minimal {
     display: flex;
   }
 

@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { Link, NavLink, Outlet, useLocation, useParams } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
 import Icon from "./components/Icon";
 import WalletCard from "./components/WalletCard";
 import { useValidatorHealth } from "./hooks";
 import { useLog } from "./log";
 import { loadRecentSession } from "./recentSession";
+import { useRole } from "./role";
 
 function SidebarLink({
   to,
@@ -40,45 +41,75 @@ export default function Layout() {
   const { entries } = useLog();
   const { pda } = useParams();
   const { pathname } = useLocation();
+  const { role, setRole } = useRole();
+  const navigate = useNavigate();
   const currentSession = pda ?? loadRecentSession();
   const [navOpen, setNavOpen] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
   const closeNav = () => setNavOpen(false);
   const showWallet = !NO_WALLET_ROUTE.test(pathname);
+  const isCreator = role === "creator";
+
+  // Available to both roles, unlike the rest of the topbar -- clears the
+  // stored role and sends whoever's looking (creator or taker) back to
+  // the login/role picker.
+  const logout = () => {
+    setRole(null);
+    closeNav();
+    navigate("/login");
+  };
 
   // Auto-open the log drawer the first time an error lands, so failures aren't silently missed behind a closed panel.
   useEffect(() => {
     if (entries.length > 0 && entries[0].startsWith("error:")) setLogOpen(true);
   }, [entries]);
 
+  // Test creator and test taker see disjoint sets of session actions:
+  // create/dashboard/register-students are creator-only (hidden here,
+  // blocked outright by RequireCreator in App.tsx); self-register/take-test
+  // are taker-only, the same way in reverse (hidden here, blocked by
+  // RequireTaker). Results/certificate are the one thing both roles want
+  // to see, so those stay shared.
   const nav = (
     <nav className="sidebar-nav">
       <div className="sidebar-group-label">General</div>
       <SidebarLink to="/" icon="home" end onNavigate={closeNav}>
         Home
       </SidebarLink>
-      <SidebarLink to="/create" icon="plus" onNavigate={closeNav}>
-        Create session
-      </SidebarLink>
-      <SidebarLink to="/join" icon="users" onNavigate={closeNav}>
-        Join a test
-      </SidebarLink>
+      {isCreator && (
+        <SidebarLink to="/create" icon="plus" onNavigate={closeNav}>
+          Create session
+        </SidebarLink>
+      )}
+      {!isCreator && (
+        <SidebarLink to="/join" icon="users" onNavigate={closeNav}>
+          Join a test
+        </SidebarLink>
+      )}
 
       {currentSession && (
         <>
           <div className="sidebar-group-label">Session</div>
-          <SidebarLink to={`/session/${currentSession}`} icon="grid" end onNavigate={closeNav}>
-            Dashboard
-          </SidebarLink>
-          <SidebarLink to={`/session/${currentSession}/register`} icon="users" onNavigate={closeNav}>
-            Register students
-          </SidebarLink>
-          <SidebarLink to={`/session/${currentSession}/join`} icon="users" onNavigate={closeNav}>
-            Self-register
-          </SidebarLink>
-          <SidebarLink to={`/session/${currentSession}/take`} icon="edit" onNavigate={closeNav}>
-            Take test
-          </SidebarLink>
+          {isCreator && (
+            <>
+              <SidebarLink to={`/session/${currentSession}`} icon="grid" end onNavigate={closeNav}>
+                Dashboard
+              </SidebarLink>
+              <SidebarLink to={`/session/${currentSession}/register`} icon="users" onNavigate={closeNav}>
+                Register students
+              </SidebarLink>
+            </>
+          )}
+          {!isCreator && (
+            <>
+              <SidebarLink to={`/session/${currentSession}/join`} icon="users" onNavigate={closeNav}>
+                Self-register
+              </SidebarLink>
+              <SidebarLink to={`/session/${currentSession}/take`} icon="edit" onNavigate={closeNav}>
+                Take test
+              </SidebarLink>
+            </>
+          )}
           <SidebarLink to={`/session/${currentSession}/results`} icon="bar" onNavigate={closeNav}>
             Results
           </SidebarLink>
@@ -102,25 +133,32 @@ export default function Layout() {
           </h1>
         </div>
         {nav}
-        <div className="sidebar-footer">
-          <span className={`pill ${healthy ? "ok" : "bad"}`}>
-            validator: {healthy === null ? "checking..." : healthy ? "connected" : "unreachable"}
-          </span>
-          {showWallet && <WalletMultiButton />}
-          {showWallet && <WalletCard />}
+        <div className="sidebar-logout">
+          <button type="button" onClick={logout} className="sidebar-switch-role">
+            Logout ({role})
+          </button>
         </div>
       </aside>
       <div className={`sidebar-backdrop ${navOpen ? "open" : ""}`} onClick={closeNav} />
 
       <div className="shell-main">
-        <div className="topbar">
+        {/* A taker still gets the bare bar with just the menu button --
+            without it, there'd be no way to open the off-canvas sidebar
+            (and reach Logout) on mobile. The validator/wallet status row
+            stays creator-only. */}
+        <div className={`topbar ${isCreator ? "" : "topbar-minimal"}`}>
           <button type="button" className="topbar-burger" aria-label="Open menu" onClick={() => setNavOpen(true)}>
             <Icon name="menu" size={18} />
           </button>
-          <h1>
-            <Link to="/">DecExam</Link>
-          </h1>
-          {showWallet && <WalletMultiButton />}
+          {isCreator && (
+            <div className="topbar-status-row">
+              <span className={`pill ${healthy ? "ok" : "bad"}`}>
+                validator: {healthy === null ? "checking..." : healthy ? "connected" : "unreachable"}
+              </span>
+              {showWallet && <WalletMultiButton />}
+              {showWallet && <WalletCard />}
+            </div>
+          )}
         </div>
 
         <main className="app">

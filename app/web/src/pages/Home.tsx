@@ -1,27 +1,22 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Navigate, useNavigate } from "react-router-dom";
 import { PublicKey } from "@solana/web3.js";
-import Badge from "../components/Badge";
 import Icon from "../components/Icon";
-import { TileButton } from "../components/Tile";
 import { loadRecentSession } from "../recentSession";
+import { useRole } from "../role";
 
-const FLOW: { icon: Parameters<typeof Icon>[0]["name"]; label: string }[] = [
-  { icon: "plus", label: "Create" },
-  { icon: "users", label: "Register" },
-  { icon: "edit", label: "Take test" },
-  { icon: "bar", label: "Score" },
-  { icon: "check", label: "Verify" },
-  { icon: "award", label: "Certify" },
-];
+function parseRoll(value: string): number | null {
+  const n = parseInt(value, 10);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
 
-export default function Home() {
+function CreatorHome() {
   const navigate = useNavigate();
+  const recent = loadRecentSession();
   const [pdaInput, setPdaInput] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const recent = loadRecentSession();
 
-  const openSession = () => {
+  const openExistingSession = () => {
     try {
       const pda = new PublicKey(pdaInput.trim());
       setError(null);
@@ -32,67 +27,93 @@ export default function Home() {
   };
 
   return (
-    <>
-      <section className="hero">
-        <div className="hero-copy">
-          <p className="hero-eyebrow">Decentralized Examination</p>
-          <h2>Exams, run on-chain.</h2>
-          <p>
-            Author multi-type tests with a hash-committed answer key, run them with zero wallet friction for
-            students, and score immediately and deterministically once the key is revealed.
-          </p>
-          <div className="hero-badges">
-            <Badge tone="accent">No wallet for students</Badge>
-            <Badge tone="success">Commit-reveal answer key</Badge>
-            <Badge tone="neutral">On-chain certificates</Badge>
-          </div>
-        </div>
-        <div className="hero-flow">
-          {FLOW.map((step) => (
-            <div className="hero-flow-item" key={step.label}>
-              <Icon name={step.icon} size={18} />
-              <span>{step.label}</span>
-            </div>
-          ))}
-        </div>
-      </section>
+    <section className="card">
+      <h2>
+        <Icon name="plus" size={18} /> Test Creator
+      </h2>
+      <p className="hint">Author sessions, manage the roster, and run the exam lifecycle. Needs a wallet.</p>
 
-      <div className="home-top-row">
-        <TileButton
-          icon="plus"
-          title="Create a new session"
-          description="Set signers, threshold, questions, and the answer-key commitment."
-          onClick={() => navigate("/create")}
-        />
-        <TileButton
-          icon="users"
-          title="I'm a student -- join a test"
-          description="Pick an open session and register yourself. No wallet needed."
-          onClick={() => navigate("/join")}
-        />
+      <button type="button" onClick={() => navigate("/create")} style={{ marginBottom: 14 }}>
+        + Create a new session
+      </button>
 
-        <section className="card">
-          <h2>Open an existing session</h2>
-          <p className="hint">
-            Paste a session pubkey to watch or act on it (e.g. as a signer or candidate on someone else's session).
-          </p>
-          <div className="row wrap">
-            <input
-              value={pdaInput}
-              onChange={(e) => setPdaInput(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && openSession()}
-              placeholder="session pubkey"
-            />
-            <button onClick={openSession}>Open</button>
-          </div>
-          {error && <p className="hint error">{error}</p>}
-          {recent && (
-            <p className="hint">
-              Last session: <code>{recent}</code>
-            </p>
-          )}
-        </section>
+      <h3 style={{ fontSize: "0.85rem", marginBottom: 6 }}>Open an existing session</h3>
+      <p className="hint">Paste a session pubkey to watch or act on it (e.g. as a signer or the authority).</p>
+      <div className="row wrap">
+        <input
+          value={pdaInput}
+          onChange={(e) => setPdaInput(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && openExistingSession()}
+          placeholder="session pubkey"
+        />
+        <button onClick={openExistingSession}>Open</button>
       </div>
-    </>
+      {error && <p className="hint error">{error}</p>}
+      {recent && (
+        <p className="hint">
+          Last session: <code>{recent}</code>
+        </p>
+      )}
+    </section>
   );
+}
+
+function TakerHome() {
+  const navigate = useNavigate();
+  const [pdaInput, setPdaInput] = useState("");
+  const [rollInput, setRollInput] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  const continueTest = () => {
+    let pda: PublicKey;
+    try {
+      pda = new PublicKey(pdaInput.trim());
+    } catch {
+      setError("that doesn't look like a valid session pubkey");
+      return;
+    }
+    const roll = parseRoll(rollInput);
+    if (roll === null) {
+      setError("enter a valid roll number");
+      return;
+    }
+    setError(null);
+    navigate(`/session/${pda.toBase58()}/take?roll=${roll}`);
+  };
+
+  return (
+    <section className="card">
+      <h2>
+        <Icon name="edit" size={18} /> Test Taker
+      </h2>
+      <p className="hint">Register for a test and answer questions. No wallet, no password -- just your name.</p>
+
+      <button type="button" onClick={() => navigate("/join")} style={{ marginBottom: 14 }}>
+        + Join a test
+      </button>
+
+      <h3 style={{ fontSize: "0.85rem", marginBottom: 6 }}>Continue a test you've already joined</h3>
+      <p className="hint">Enter the session and the roll number you were given when you registered.</p>
+      <div className="row wrap">
+        <input value={pdaInput} onChange={(e) => setPdaInput(e.target.value)} placeholder="session pubkey" />
+        <input
+          value={rollInput}
+          onChange={(e) => setRollInput(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && continueTest()}
+          placeholder="roll number"
+          type="number"
+          min={1}
+          style={{ maxWidth: 130 }}
+        />
+        <button onClick={continueTest}>Continue</button>
+      </div>
+      {error && <p className="hint error">{error}</p>}
+    </section>
+  );
+}
+
+export default function Home() {
+  const { role } = useRole();
+  if (role === null) return <Navigate to="/login" replace />;
+  return role === "creator" ? <CreatorHome /> : <TakerHome />;
 }

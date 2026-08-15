@@ -6,6 +6,7 @@ import { WalletModalProvider } from "@solana/wallet-adapter-react-ui";
 import { PhantomWalletAdapter, SolflareWalletAdapter } from "@solana/wallet-adapter-wallets";
 import App from "./App";
 import { LogProvider } from "./log";
+import { RoleProvider } from "./role";
 import { RPC_ENDPOINT } from "./solana";
 import "@solana/wallet-adapter-react-ui/styles.css";
 import "./App.css";
@@ -27,7 +28,9 @@ function Root() {
         <WalletProvider wallets={wallets} autoConnect>
           <WalletModalProvider>
             <LogProvider>
-              <App />
+              <RoleProvider>
+                <App />
+              </RoleProvider>
             </LogProvider>
           </WalletModalProvider>
         </WalletProvider>
