@@ -219,7 +219,7 @@ export default function SessionDashboard() {
   return (
     <>
       <section className="card">
-        <h2>Session dashboard</h2>
+        <h2>{session?.name || "Session dashboard"}</h2>
         <p className="mono">{sessionPda.toBase58()}</p>
         {session ? (
           <>

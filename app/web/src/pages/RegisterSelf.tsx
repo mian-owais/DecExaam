@@ -124,7 +124,7 @@ export default function RegisterSelf() {
 
   return (
     <section className="card">
-      <h2>Join a test</h2>
+      <h2>{session?.name || "Join a test"}</h2>
       <p className="mono">{sessionPda.toBase58()}</p>
       <p className="hint">
         No wallet needed -- just your name and CNIC. You'll be given a roll number to use for everything else.

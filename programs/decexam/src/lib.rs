@@ -20,6 +20,7 @@ pub mod decexam {
     pub fn initialize_test_session(
         ctx: Context<InitializeTestSession>,
         test_id: u64,
+        name: String,
         signers: Vec<Pubkey>,
         threshold: u8,
         start_time: i64,
@@ -32,6 +33,7 @@ pub mod decexam {
         instructions::initialize_test_session::handler(
             ctx,
             test_id,
+            name,
             signers,
             threshold,
             start_time,
@@ -53,6 +55,14 @@ pub mod decexam {
     /// exam window (`start_time..start_time+duration_seconds`).
     pub fn unlock_session(ctx: Context<UnlockSession>) -> Result<()> {
         instructions::unlock_session::handler(ctx)
+    }
+
+    /// Authority closes a TestSession it no longer wants (a mistaken or
+    /// test creation, an abandoned draft), refunding its rent. Cleanup
+    /// only -- doesn't cascade to any registrations/submissions/certificates
+    /// that reference it.
+    pub fn close_session(ctx: Context<CloseSession>) -> Result<()> {
+        instructions::close_session::handler(ctx)
     }
 
     /// Authority allots a unique roll number to a student ahead of the

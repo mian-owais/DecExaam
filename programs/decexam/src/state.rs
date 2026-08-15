@@ -29,11 +29,21 @@ pub const MAX_URI_LEN: usize = 200;
 /// Max bytes for a registered student's display name.
 pub const MAX_STUDENT_NAME_LEN: usize = 64;
 
+/// Max bytes for a session's human-readable display name.
+pub const MAX_SESSION_NAME_LEN: usize = 80;
+
 #[account]
 #[derive(InitSpace)]
 pub struct TestSession {
     /// The institution / teacher / test authority that created this session.
     pub authority: Pubkey,
+
+    /// Human-readable name the authority gives this session at creation
+    /// (e.g. "Grade 10 Midterm -- Physics"), so students picking a session
+    /// to join see something meaningful instead of a raw pubkey. Purely
+    /// cosmetic -- nothing on-chain keys off it.
+    #[max_len(MAX_SESSION_NAME_LEN)]
+    pub name: String,
 
     /// The set of pubkeys authorized to approve the multi-sig unlock
     /// (e.g. subject teacher, exam coordinator, district education office).

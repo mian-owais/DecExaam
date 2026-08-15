@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { PublicKey } from "@solana/web3.js";
 import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
 import { useLog } from "../log";
@@ -60,6 +60,7 @@ function toHex(bytes: Uint8Array): string {
 }
 
 export default function RegisterStudents() {
+  const navigate = useNavigate();
   const { pda } = useParams<{ pda: string }>();
   const sessionPda = useMemo(() => {
     try {
@@ -226,6 +227,31 @@ export default function RegisterStudents() {
     }
   };
 
+  const handleCloseSession = async () => {
+    if (!anchorWallet || !publicKey) {
+      log("error: connect a wallet first");
+      return;
+    }
+    if (
+      !window.confirm(
+        "Close this session permanently? This can't be undone -- the session account is deleted and its rent refunded to you. Any registered students/submissions/certificates are left orphaned, not deleted."
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const program = programFor(anchorWallet);
+      await program.methods.closeSession().accounts({ testSession: sessionPda }).rpc();
+      log("session closed");
+      navigate("/");
+    } catch (err) {
+      log(`error: ${describeError(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <>
       <section className="card">
@@ -328,6 +354,23 @@ export default function RegisterStudents() {
             </table>
           </div>
         )}
+      </section>
+
+      <section className="card">
+        <h2 style={{ color: "var(--danger)" }}>Danger zone</h2>
+        <p className="hint">
+          Close this session permanently if it was created by mistake or was only for testing. This deletes the
+          session account and refunds its rent to you -- it can't be undone. Any students already registered, or
+          submissions/certificates recorded against it, are left orphaned rather than deleted.
+        </p>
+        <button
+          type="button"
+          disabled={busy || !publicKey}
+          onClick={handleCloseSession}
+          style={{ borderColor: "var(--danger-border)", color: "var(--danger)" }}
+        >
+          Close this session
+        </button>
       </section>
     </>
   );

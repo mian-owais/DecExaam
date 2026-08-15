@@ -20,7 +20,9 @@ export default function JoinSession() {
 
   useEffect(() => {
     listTestSessions()
-      .then((all) => setSessions(all.filter((s) => ["created", "unlocked"].includes(statusLabel(s.account.status)))))
+      .then((all) =>
+        setSessions(all.filter((s) => ["created", "unlocked"].includes(statusLabel(s.account.status))))
+      )
       .catch((err) => log(`failed to load sessions: ${describeError(err)}`));
   }, [log]);
 
@@ -42,7 +44,7 @@ export default function JoinSession() {
             <tbody>
               {sessions.map((s) => (
                 <tr key={s.pubkey.toBase58()}>
-                  <td className="mono">{s.pubkey.toBase58().slice(0, 12)}...</td>
+                  <td>{s.account.name || <span className="hint">(unnamed session)</span>}</td>
                   <td>{s.account.questionCount} question(s)</td>
                   <td>{formatStart(s.account.startTime)}</td>
                   <td>

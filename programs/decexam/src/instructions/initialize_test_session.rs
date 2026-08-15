@@ -6,6 +6,7 @@ use crate::state::*;
 pub fn handler(
     ctx: Context<InitializeTestSession>,
     test_id: u64,
+    name: String,
     signers: Vec<Pubkey>,
     threshold: u8,
     start_time: i64,
@@ -15,6 +16,10 @@ pub fn handler(
     questions_uri: String,
     answer_key_commitment: [u8; 32],
 ) -> Result<()> {
+    require!(
+        name.len() <= MAX_SESSION_NAME_LEN,
+        DecExamError::SessionNameTooLong
+    );
     require!(signers.len() <= MAX_SIGNERS, DecExamError::TooManyItems);
     require!(
         threshold >= 1 && (threshold as usize) <= signers.len(),
@@ -32,6 +37,7 @@ pub fn handler(
 
     let test_session = &mut ctx.accounts.test_session;
     test_session.authority = ctx.accounts.authority.key();
+    test_session.name = name;
     test_session.signers = signers;
     test_session.threshold = threshold;
     test_session.approvals = Vec::new();

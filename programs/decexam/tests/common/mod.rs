@@ -181,6 +181,7 @@ pub fn new_session_with_answer_key(
         program_id,
         &decexam::instruction::InitializeTestSession {
             test_id,
+            name: "mock test session".to_string(),
             signers: signers.iter().map(|s| s.pubkey()).collect(),
             threshold,
             start_time,
@@ -249,6 +250,7 @@ pub fn try_new_session_with_invalid_params(threshold: u8, question_count: u8) ->
         program_id,
         &decexam::instruction::InitializeTestSession {
             test_id,
+            name: "mock test session".to_string(),
             signers: vec![signer.pubkey()],
             threshold,
             start_time: clock_now(&svm),

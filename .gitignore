@@ -8,3 +8,4 @@ dist
 *.tsbuildinfo
 .yarn
 .surfpool
+.storage-cache

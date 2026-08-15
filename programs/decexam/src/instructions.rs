@@ -1,6 +1,7 @@
 pub mod initialize_test_session;
 pub mod approve_unlock;
 pub mod unlock_session;
+pub mod close_session;
 pub mod register_student;
 pub mod self_register_student;
 pub mod remove_student;
@@ -14,6 +15,7 @@ pub mod issue_certificate;
 pub use initialize_test_session::*;
 pub use approve_unlock::*;
 pub use unlock_session::*;
+pub use close_session::*;
 pub use register_student::*;
 pub use self_register_student::*;
 pub use remove_student::*;

@@ -221,6 +221,20 @@ h1 a {
   border-top: 1px solid var(--border);
 }
 
+/* This wallet button sits at the bottom of a full-height sidebar --
+   wallet-adapter-react-ui's dropdown defaults to opening *downward*
+   (`top: 100%`), which runs the list (including "Disconnect", the last
+   item) straight off the bottom of the viewport with no way to scroll to
+   it. Flip it to open upward instead, since there's no room below. */
+.sidebar-footer .wallet-adapter-dropdown-list {
+  top: auto;
+  bottom: 100%;
+}
+
+.sidebar-footer .wallet-adapter-dropdown-list-active {
+  transform: translateY(-10px);
+}
+
 .sidebar-wallet {
   display: flex;
   flex-direction: column;

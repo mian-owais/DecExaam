@@ -10,6 +10,7 @@ export type QuestionAnswerKeyAccount = {
 
 export type TestSessionAccount = {
   authority: PublicKey;
+  name: string;
   signers: PublicKey[];
   threshold: number;
   approvals: PublicKey[];

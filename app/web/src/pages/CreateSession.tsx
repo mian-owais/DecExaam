@@ -13,6 +13,9 @@ import { storage } from "../storage";
 import { describeError, programFor, testSessionPda } from "../solana";
 import { MAX_QUESTIONS, type Question, type QuestionType } from "../questionTypes";
 
+// Mirrors MAX_SESSION_NAME_LEN in programs/decexam/src/state.rs.
+const MAX_SESSION_NAME_LEN = 80;
+
 function randomHex(bytes: number): string {
   const buf = new Uint8Array(bytes);
   crypto.getRandomValues(buf);
@@ -85,6 +88,7 @@ export default function CreateSession() {
   const { log } = useLog();
   const [busy, setBusy] = useState(false);
 
+  const [sessionName, setSessionName] = useState("");
   const [signersText, setSignersText] = useState("");
   const [threshold, setThreshold] = useState(1);
   const [durationMinutes, setDurationMinutes] = useState(30);
@@ -104,6 +108,11 @@ export default function CreateSession() {
     setBusy(true);
     try {
       if (!anchorWallet || !publicKey) throw new Error("connect a wallet first");
+      const trimmedName = sessionName.trim();
+      if (!trimmedName) throw new Error("give this session a name");
+      if (trimmedName.length > MAX_SESSION_NAME_LEN) {
+        throw new Error(`session name exceeds ${MAX_SESSION_NAME_LEN} characters`);
+      }
       if (drafts.length === 0) throw new Error("add at least one question");
       if (drafts.length > MAX_QUESTIONS) throw new Error(`too many questions -- max is ${MAX_QUESTIONS}`);
       drafts.forEach((d, i) => validateDraft(i, d));
@@ -135,6 +144,7 @@ export default function CreateSession() {
       await program.methods
         .initializeTestSession(
           testId,
+          trimmedName,
           signers,
           threshold,
           new anchor.BN(startTime),
@@ -168,6 +178,16 @@ export default function CreateSession() {
       <section className="card">
         <h2>Create test session</h2>
         <p className="hint">Your connected wallet becomes the authority once this succeeds.</p>
+        <label>
+          Session name
+          <input
+            value={sessionName}
+            onChange={(e) => setSessionName(e.target.value)}
+            placeholder="e.g. Grade 10 Midterm -- Physics"
+            maxLength={MAX_SESSION_NAME_LEN}
+          />
+        </label>
+        <p className="hint">Shown to students picking a session to join, instead of a raw pubkey.</p>
         <label>
           Signer pubkeys (space/comma/newline separated)
           <textarea
@@ -254,7 +274,7 @@ export default function CreateSession() {
       </section>
 
       <section className="card">
-        <button disabled={busy || !publicKey || !startDateValid} onClick={handleInitialize}>
+        <button disabled={busy || !publicKey || !startDateValid || !sessionName.trim()} onClick={handleInitialize}>
           Initialize session
         </button>
       </section>

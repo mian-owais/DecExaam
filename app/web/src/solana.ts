@@ -125,12 +125,56 @@ export function certificatePda(testSession: PublicKey, candidate: PublicKey): Pu
   )[0];
 }
 
-/** Every TestSession on-chain, newest first -- used by the student-facing "pick a session to join" list. */
+/**
+ * Every TestSession on-chain, newest first -- used by the student-facing
+ * "pick a session to join" list.
+ *
+ * Deliberately doesn't use `program.account.testSession.all()`: that
+ * decodes every matching account inline with no error handling, so a
+ * single account whose on-chain byte layout predates a program upgrade
+ * (a schema change like adding a field) breaks the *entire* list. Worse
+ * than a clean throw, too -- Borsh decoding a size-mismatched account can
+ * misread a length-prefixed field (a Vec/String) as a garbage huge number
+ * and hang trying to consume it, so a try/catch around decode alone isn't
+ * enough of a guard either.
+ *
+ * `init` allocates a TestSession's full declared space up front and never
+ * reallocates it, so every account created under a given program version
+ * has an identical byte size regardless of its actual content (number of
+ * signers, question count, etc.) -- filtering by `dataSize` server-side,
+ * before any decoding happens, is a cheap and exact way to only ever see
+ * accounts matching the *current* layout.
+ */
+// 8 (discriminator) + TestSession::INIT_SPACE in programs/decexam/src/state.rs
+// -- NOT the same as the Anchor JS coder's own `.size()`, which computes
+// each Vec/String field as if empty (ignoring `#[max_len(...)]` entirely)
+// and so undercounts by thousands of bytes. `init` allocates this exact
+// amount up front regardless of actual content, so every account under
+// the current program version has precisely this many bytes; keep this
+// number in sync by hand whenever TestSession's fields change.
+const TEST_SESSION_ACCOUNT_SIZE = 3778;
+
 export async function listTestSessions(): Promise<{ pubkey: PublicKey; account: TestSessionAccount }[]> {
-  const accounts = await readOnlyProgram.account.testSession.all();
-  return (accounts as unknown as { publicKey: PublicKey; account: TestSessionAccount }[])
-    .map((a) => ({ pubkey: a.publicKey, account: a.account }))
-    .sort((a, b) => b.account.startTime.toNumber() - a.account.startTime.toNumber());
+  const coder = readOnlyProgram.coder.accounts;
+  const filter = coder.memcmp("testSession");
+  const resp = await connection.getProgramAccounts(PROGRAM_ID, {
+    filters: [
+      ...(filter?.offset !== undefined && filter?.bytes !== undefined ? [{ memcmp: filter }] : []),
+      { dataSize: TEST_SESSION_ACCOUNT_SIZE },
+    ],
+  });
+
+  const sessions: { pubkey: PublicKey; account: TestSessionAccount }[] = [];
+  for (const { pubkey, account } of resp) {
+    try {
+      sessions.push({ pubkey, account: coder.decode("testSession", account.data) as unknown as TestSessionAccount });
+    } catch {
+      // Belt-and-suspenders: the dataSize filter above should already
+      // guarantee a decodable layout, but skip rather than fail the whole
+      // list if that assumption is ever wrong.
+    }
+  }
+  return sessions.sort((a, b) => b.account.startTime.toNumber() - a.account.startTime.toNumber());
 }
 
 export async function chainTime(): Promise<number> {
