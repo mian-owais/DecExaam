@@ -26,9 +26,24 @@ import idl from "../../../target/idl/decexam.json";
  */
 export const PROGRAM_ID = new PublicKey(idl.address);
 
-export const RPC_ENDPOINT = "http://127.0.0.1:8899";
+// wallet-standard's getChainForEndpoint() (called by StandardWalletAdapter
+// before every sign) picks the chain it declares to the wallet by regexing
+// literal "devnet"/"testnet"/"localhost"/"127.0.0.1" out of this URL string
+// -- it has no idea what the RPC actually serves. A cloudflared tunnel
+// hostname matches none of those on its own, so the query string below
+// exists purely to satisfy that regex; it's otherwise ignored by surfpool.
+// Must match whatever cluster surfpool itself is forked from (see project
+// notes) AND whatever network the connecting wallet has selected.
+export const RPC_ENDPOINT = "https://css-racial-len-rebate.trycloudflare.com/?network=devnet";
 
-export const connection = new Connection(RPC_ENDPOINT, "confirmed");
+// surfpool serves its pub/sub WebSocket (used by connection.confirmTransaction
+// to learn when a signature lands) on a *separate* port from the JSON-RPC
+// HTTP port -- Connection can't infer that through a tunnel on its own, so
+// without this it silently never learns of confirmation and always times
+// out at 30s even when the transaction actually landed.
+const WS_ENDPOINT = "wss://televisions-seemed-raid-position.trycloudflare.com/?network=devnet";
+
+export const connection = new Connection(RPC_ENDPOINT, { commitment: "confirmed", wsEndpoint: WS_ENDPOINT });
 
 /**
  * The minimal shape AnchorProvider actually needs to sign with -- matches

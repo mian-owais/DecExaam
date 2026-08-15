@@ -69,6 +69,25 @@ pub mod decexam {
         instructions::register_student::handler(ctx, roll_number, name, cnic_hash)
     }
 
+    /// Permissionless: a candidate registers themselves for an existing
+    /// session, no wallet or authority approval needed -- signed by their
+    /// own roll-number-derived keypair (see `studentIdentity.ts`). Same
+    /// on-chain uniqueness guarantees as `register_student`.
+    pub fn self_register_student(
+        ctx: Context<SelfRegisterStudent>,
+        roll_number: u32,
+        name: String,
+        cnic_hash: [u8; 32],
+    ) -> Result<()> {
+        instructions::self_register_student::handler(ctx, roll_number, name, cnic_hash)
+    }
+
+    /// Authority removes a student's registration, freeing their roll
+    /// number and CNIC hash to register again.
+    pub fn remove_student(ctx: Context<RemoveStudent>, _roll_number: u32) -> Result<()> {
+        instructions::remove_student::handler(ctx)
+    }
+
     /// Permissionless: flips the session to `Ended` once the shared exam
     /// window has closed. Every question has been available since unlock,
     /// so there is nothing left to release -- this is purely a time gate.

@@ -19,6 +19,12 @@ type StudentEntry = { name: string; cnic: string };
 
 const EMPTY_ENTRY: StudentEntry = { name: "", cnic: "" };
 
+/** Strips dashes from a CNIC as entered/uploaded, so what's stored and shown
+ *  is always plain digits (e.g. "42101-1234567-1" -> "4210112345671"). */
+function stripCnicDashes(cnic: string): string {
+  return cnic.replace(/-/g, "");
+}
+
 /** The uploaded file's header row, if present -- either wording is accepted so a re-downloaded template always round-trips. */
 const NAME_HEADER_ALIASES = ["name", "student name"];
 
@@ -32,7 +38,7 @@ function studentsFromCsv(text: string): { entries: StudentEntry[]; skipped: stri
   const skipped: string[] = [];
   for (const row of dataRows) {
     const name = row[0]?.trim();
-    const cnic = row[1]?.trim();
+    const cnic = stripCnicDashes(row[1]?.trim() ?? "");
     if (!name && !cnic) continue;
     if (!name || !cnic) {
       skipped.push(name || cnic || "(blank)");
@@ -128,7 +134,7 @@ export default function RegisterStudents() {
       return;
     }
     const toRegister = students
-      .map((s) => ({ name: s.name.trim(), cnic: s.cnic.trim() }))
+      .map((s) => ({ name: s.name.trim(), cnic: stripCnicDashes(s.cnic.trim()) }))
       .filter((s) => s.name || s.cnic);
     if (toRegister.length === 0) {
       log("error: add at least one student");
@@ -239,8 +245,8 @@ export default function RegisterStudents() {
             />
             <input
               value={s.cnic}
-              onChange={(e) => updateEntry(i, { cnic: e.target.value })}
-              placeholder="CNIC (e.g. 42101-1234567-1)"
+              onChange={(e) => updateEntry(i, { cnic: stripCnicDashes(e.target.value) })}
+              placeholder="CNIC (e.g. 4210112345671)"
             />
             <button type="button" disabled={students.length <= 1} onClick={() => removeRow(i)}>
               x

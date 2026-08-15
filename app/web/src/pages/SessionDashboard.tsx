@@ -1,14 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
-import { PublicKey } from "@solana/web3.js";
-import type { Program } from "@coral-xyz/anchor";
-import type { Decexam } from "../../../../target/types/decexam";
+import { PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
 import Badge from "../components/Badge";
 import { KeyValueList, KeyValueRow } from "../components/KeyValue";
 import { TileGrid, TileLink } from "../components/Tile";
 import Stepper from "../components/Stepper";
-import Tabs from "../components/Tabs";
 import { useTestSessionState } from "../hooks";
 import { useLog } from "../log";
 import { loadAnswerKey } from "../answerKeyStore";
@@ -49,10 +46,7 @@ export default function SessionDashboard() {
   const { session, now } = useTestSessionState(sessionPda, null);
   const { log } = useLog();
   const [busy, setBusy] = useState(false);
-  const [scoreRoll, setScoreRoll] = useState("");
-  const [rawPubkeyTarget, setRawPubkeyTarget] = useState("");
   const [roster, setRoster] = useState<StudentRegistrationAccount[]>([]);
-  const [actionTab, setActionTab] = useState("unlock");
 
   useEffect(() => {
     if (sessionPda) saveRecentSession(sessionPda.toBase58());
@@ -107,150 +101,89 @@ export default function SessionDashboard() {
       await program.methods.endTest().accounts({ testSession: sessionPda }).rpc();
     }, "test ended");
 
-  const handleReveal = () =>
-    run(async () => {
-      const { program } = requireProgram();
-      if (!sessionPda) throw new Error("invalid session");
-      const saved = loadAnswerKey(sessionPda);
-      if (!saved) throw new Error("answer key only known in the browser that created this session");
-
-      const table = saved.answerKey.map((entry) => ({
-        accepted: canonicalizeAnswerKeyEntry(entry).map((v) => Buffer.from(v)),
-      }));
-      const salt = Array.from(saved.salt);
-
-      for (let start = 0; start < table.length; start += REVEAL_CHUNK_SIZE) {
-        const chunk = table.slice(start, start + REVEAL_CHUNK_SIZE);
-        await program.methods
-          .revealAnswerKey(start, chunk, salt)
-          .accounts({ testSession: sessionPda })
-          .rpc();
-      }
-    }, "answer key revealed");
-
-  const scoreCandidate = async (program: Program<Decexam>, candidate: PublicKey) => {
-    if (!sessionPda) throw new Error("invalid session");
-    const subPda = submissionPda(sessionPda, candidate);
-    // accountsPartial (not accounts): the generated types assume
-    // `testSession` is always auto-resolvable via its "relations" link to
-    // `submission`, but that resolution isn't reliable at runtime here
-    // ("Reached maximum depth for account resolution") -- so it has to be
-    // supplied explicitly, which the stricter `accounts()` typing forbids.
-    await program.methods
-      .scoreSubmission()
-      .accountsPartial({ testSession: sessionPda, submission: subPda })
-      .rpc();
-  };
-
-  const handleScoreRoll = () =>
-    run(async () => {
-      const { program } = requireProgram();
-      if (!sessionPda) throw new Error("invalid session");
-      const roll = parseInt(scoreRoll, 10);
-      if (!Number.isFinite(roll) || roll < 1) throw new Error("enter a valid roll number");
-      const candidate = await deriveStudentKeypair(sessionPda, roll);
-      await scoreCandidate(program, candidate.publicKey);
-    }, `scored roll number ${scoreRoll}`);
-
-  const handleScoreRawPubkey = () =>
-    run(async () => {
-      const { program } = requireProgram();
-      const target = new PublicKey(rawPubkeyTarget);
-      await scoreCandidate(program, target);
-    }, `scored ${rawPubkeyTarget.slice(0, 6)}..`);
-
-  const handleScoreAllRegistered = async () => {
+  // Combines reveal + score + certify into one batched wallet approval,
+  // instead of three separate ones. Safe to pack in this order because
+  // Solana executes instructions within (and across, since sendInBatches
+  // awaits each transaction before sending the next) a batch strictly in
+  // sequence -- score_submission's `key_revealed` check and
+  // issue_certificate's `submission.scored` check both see the mutation
+  // from the instruction just before them, even when that's earlier in the
+  // very same transaction. Re-runnable: every step is skipped if already
+  // done, so retrying after a partial failure only sends what's left.
+  const handleFinalizeAll = async () => {
     setBusy(true);
     try {
       const { program, wallet } = requireProgram();
       if (!sessionPda) throw new Error("invalid session");
+      if (!session) throw new Error("session not loaded");
 
-      const candidates = await Promise.all(
-        roster.map(async (entry) => {
-          const kp = await deriveStudentKeypair(sessionPda, entry.rollNumber);
-          return { rollNumber: entry.rollNumber, submission: submissionPda(sessionPda, kp.publicKey) };
-        })
-      );
+      const instructions: TransactionInstruction[] = [];
+      const willReveal = !session.keyRevealed;
 
-      // Pre-check who actually has an unscored submission: a Solana
-      // transaction is all-or-nothing, so if we blindly batched every
-      // registered student, one with no submission (or already scored)
-      // would revert the whole batch instead of just being skipped.
-      const existing = await readOnlyProgram.account.candidateSubmission.fetchMultiple(
-        candidates.map((c) => c.submission)
-      );
-      const scorable = candidates.filter((_, i) => existing[i] && !(existing[i] as { scored: boolean }).scored);
-
-      if (scorable.length === 0) {
-        log("nothing to score -- no unscored submissions among registered students");
-        return;
+      if (willReveal) {
+        const saved = loadAnswerKey(sessionPda);
+        if (!saved) throw new Error("answer key only known in the browser that created this session");
+        const table = saved.answerKey.map((entry) => ({
+          accepted: canonicalizeAnswerKeyEntry(entry).map((v) => Buffer.from(v)),
+        }));
+        const salt = Array.from(saved.salt);
+        for (let start = 0; start < table.length; start += REVEAL_CHUNK_SIZE) {
+          const chunk = table.slice(start, start + REVEAL_CHUNK_SIZE);
+          instructions.push(
+            await program.methods.revealAnswerKey(start, chunk, salt).accounts({ testSession: sessionPda }).instruction()
+          );
+        }
       }
-
-      const instructions = await Promise.all(
-        scorable.map((c) =>
-          program.methods
-            .scoreSubmission()
-            .accountsPartial({ testSession: sessionPda, submission: c.submission })
-            .instruction()
-        )
-      );
-      const batches = await sendInBatches(wallet, instructions);
-      log(
-        `scored ${scorable.length} of ${roster.length} registered students in ${batches} signature${batches === 1 ? "" : "s"} (${roster.length - scorable.length} skipped: no submission or already scored)`
-      );
-    } catch (err) {
-      log(`error: ${describeError(err)}`);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleIssueCertificatesAllRegistered = async () => {
-    setBusy(true);
-    try {
-      const { program, wallet } = requireProgram();
-      if (!sessionPda) throw new Error("invalid session");
 
       const candidates = await Promise.all(
         roster.map(async (entry) => {
           const kp = await deriveStudentKeypair(sessionPda, entry.rollNumber);
           return {
             rollNumber: entry.rollNumber,
-            candidate: kp.publicKey,
             submission: submissionPda(sessionPda, kp.publicKey),
             certificate: certificatePda(sessionPda, kp.publicKey),
           };
         })
       );
-
-      // Pre-check who's scored and doesn't already have a certificate: a
-      // Solana transaction is all-or-nothing, so blindly batching every
-      // registered student would let one unscored/already-issued entry
-      // revert the whole batch instead of just being skipped.
       const [submissions, certificates] = await Promise.all([
         readOnlyProgram.account.candidateSubmission.fetchMultiple(candidates.map((c) => c.submission)),
         readOnlyProgram.account.certificate.fetchMultiple(candidates.map((c) => c.certificate)),
       ]);
-      const issuable = candidates.filter(
-        (_, i) => submissions[i] && (submissions[i] as { scored: boolean }).scored && !certificates[i]
-      );
 
-      if (issuable.length === 0) {
-        log("nothing to issue -- no scored, uncertified submissions among registered students");
-        return;
-      }
-
-      const instructions = await Promise.all(
-        issuable.map((c) =>
-          program.methods
+      let scoredCount = 0;
+      let issuedCount = 0;
+      for (let i = 0; i < candidates.length; i++) {
+        const c = candidates[i];
+        const sub = submissions[i] as { scored: boolean } | null;
+        // No submission (never sat the test) or already certified: nothing left to do.
+        if (!sub || certificates[i]) continue;
+        if (!sub.scored) {
+          instructions.push(
+            await program.methods
+              .scoreSubmission()
+              .accountsPartial({ testSession: sessionPda, submission: c.submission })
+              .instruction()
+          );
+          scoredCount++;
+        }
+        instructions.push(
+          await program.methods
             .issueCertificate()
             .accountsPartial({ testSession: sessionPda, submission: c.submission, certificate: c.certificate })
             .instruction()
-        )
-      );
+        );
+        issuedCount++;
+      }
+
+      if (instructions.length === 0) {
+        log("nothing to finalize -- answer key already revealed and every registered student already certified");
+        return;
+      }
+
       const batches = await sendInBatches(wallet, instructions);
       log(
-        `issued ${issuable.length} of ${roster.length} certificates in ${batches} signature${batches === 1 ? "" : "s"} (${roster.length - issuable.length} skipped: unscored or already issued)`
+        `finalized in ${batches} signature${batches === 1 ? "" : "s"}: ` +
+          `${willReveal ? "answer key revealed, " : ""}${scoredCount} scored, ${issuedCount} certificate${issuedCount === 1 ? "" : "s"} issued`
       );
     } catch (err) {
       log(`error: ${describeError(err)}`);
@@ -326,92 +259,33 @@ export default function SessionDashboard() {
           steps if you're testing a multi-party approval.
         </p>
 
-        {actionTab === "unlock" && (
-          <div className="tab-panel">
-            <div className="row wrap action-row">
-              <button disabled={busy || !connected || !!session?.isUnlocked} onClick={handleApprove}>
-                Approve unlock
-              </button>
-              <button disabled={busy || !connected || !!session?.isUnlocked} onClick={handleUnlock}>
-                Unlock session
-              </button>
-              <button
-                disabled={
-                  busy || !connected || status !== "unlocked" || secondsLeftInExam === null || secondsLeftInExam > 0
-                }
-                onClick={handleEndTest}
-              >
-                End test
-              </button>
-              <button disabled={busy || !connected || status !== "ended"} onClick={handleReveal}>
-                Reveal answer key
-              </button>
-            </div>
-          </div>
-        )}
-
-        {actionTab === "score" && (
-          <div className="tab-panel">
-            <div className="row wrap">
-              <span>Score by roll number:</span>
-              <input
-                value={scoreRoll}
-                onChange={(e) => setScoreRoll(e.target.value)}
-                placeholder="roll number"
-                type="number"
-                min={1}
-              />
-              <button disabled={busy || !connected || !session?.keyRevealed || !scoreRoll} onClick={handleScoreRoll}>
-                Score
-              </button>
-              <button
-                disabled={busy || !connected || !session?.keyRevealed || roster.length === 0}
-                onClick={handleScoreAllRegistered}
-              >
-                Score all registered ({roster.length})
-              </button>
-            </div>
-            <details style={{ marginTop: 12 }}>
-              <summary className="hint">Or score by raw candidate pubkey</summary>
-              <div className="row" style={{ marginTop: 6 }}>
-                <input
-                  value={rawPubkeyTarget}
-                  onChange={(e) => setRawPubkeyTarget(e.target.value)}
-                  placeholder="candidate pubkey"
-                />
-                <button
-                  disabled={busy || !connected || !session?.keyRevealed || !rawPubkeyTarget}
-                  onClick={handleScoreRawPubkey}
-                >
-                  Score
-                </button>
-              </div>
-            </details>
-          </div>
-        )}
-
-        {actionTab === "certs" && (
-          <div className="tab-panel">
-            <div className="row wrap">
-              <button
-                disabled={busy || !connected || !session?.keyRevealed || roster.length === 0}
-                onClick={handleIssueCertificatesAllRegistered}
-              >
-                Issue certificates ({roster.length})
-              </button>
-            </div>
-          </div>
-        )}
-
-        <Tabs
-          tabs={[
-            { key: "unlock", label: "Unlock & lifecycle" },
-            { key: "score", label: "Scoring" },
-            { key: "certs", label: "Certificates" },
-          ]}
-          active={actionTab}
-          onChange={setActionTab}
-        />
+        <div className="row wrap action-row">
+          <button disabled={busy || !connected || !!session?.isUnlocked} onClick={handleApprove}>
+            Approve unlock
+          </button>
+          <button disabled={busy || !connected || !!session?.isUnlocked} onClick={handleUnlock}>
+            Unlock session
+          </button>
+          <button
+            disabled={
+              busy || !connected || status !== "unlocked" || secondsLeftInExam === null || secondsLeftInExam > 0
+            }
+            onClick={handleEndTest}
+          >
+            End test
+          </button>
+          <button
+            disabled={busy || !connected || !(status === "ended" || status === "completed") || roster.length === 0}
+            onClick={handleFinalizeAll}
+          >
+            Finalize ({roster.length} registered)
+          </button>
+        </div>
+        <p className="hint" style={{ marginTop: 12 }}>
+          Finalize reveals the answer key (if not already revealed), scores every registered student who submitted,
+          and issues their certificates -- all batched into as few signatures as possible. Safe to re-run: anything
+          already done is skipped, so a partial failure just picks up where it left off.
+        </p>
       </section>
     </>
   );
