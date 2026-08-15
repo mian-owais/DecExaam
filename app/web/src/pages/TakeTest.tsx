@@ -178,6 +178,9 @@ export default function TakeTest() {
         .accounts({ candidate: studentKeypair.publicKey, testSession: sessionPda })
         .rpc();
       log(`saved answer for question ${index + 1}`);
+      if (questions && index < questions.length - 1) {
+        setCurrentIndex(index + 1);
+      }
     } catch (err) {
       log(`error: ${describeError(err)}`);
     } finally {

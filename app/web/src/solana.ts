@@ -27,22 +27,28 @@ import type { TestSessionAccount } from "./hooks";
  */
 export const PROGRAM_ID = new PublicKey(idl.address);
 
+// A cloudflared tunnel to the local surfpool instance -- reachable from
+// both this machine and a phone on the same or a different network, unlike
+// a bare "127.0.0.1" endpoint (laptop-only: a phone resolves that to
+// itself) or a plain-HTTP LAN IP (blocked as mixed content by a page
+// loaded over HTTPS, since only literal "localhost"/"127.0.0.1" are
+// exempted from that check, not other private IPs). Tunnel URLs are
+// ephemeral -- if this one's dead, restart with
+// `cloudflared tunnel --url http://localhost:8899` and update this.
+//
 // wallet-standard's getChainForEndpoint() (called by StandardWalletAdapter
 // before every sign) picks the chain it declares to the wallet by regexing
-// literal "devnet"/"testnet"/"localhost"/"127.0.0.1" out of this URL string
-// -- it has no idea what the RPC actually serves. A cloudflared tunnel
-// hostname matches none of those on its own, so the query string below
+// literal "devnet"/"testnet"/"localhost"/"127.0.0.1" out of this URL
+// string -- it has no idea what the RPC actually serves. The query string
 // exists purely to satisfy that regex; it's otherwise ignored by surfpool.
-// Must match whatever cluster surfpool itself is forked from (see project
-// notes) AND whatever network the connecting wallet has selected.
-export const RPC_ENDPOINT = "https://css-racial-len-rebate.trycloudflare.com/?network=devnet";
+export const RPC_ENDPOINT = "https://discs-nvidia-gardens-criterion.trycloudflare.com/?network=devnet";
 
 // surfpool serves its pub/sub WebSocket (used by connection.confirmTransaction
 // to learn when a signature lands) on a *separate* port from the JSON-RPC
 // HTTP port -- Connection can't infer that through a tunnel on its own, so
 // without this it silently never learns of confirmation and always times
 // out at 30s even when the transaction actually landed.
-const WS_ENDPOINT = "wss://televisions-seemed-raid-position.trycloudflare.com/?network=devnet";
+const WS_ENDPOINT = "wss://hwy-indicating-graduates-mom.trycloudflare.com/?network=devnet";
 
 export const connection = new Connection(RPC_ENDPOINT, { commitment: "confirmed", wsEndpoint: WS_ENDPOINT });
 
