@@ -64,6 +64,12 @@ export default function Home() {
           description="Set signers, threshold, questions, and the answer-key commitment."
           onClick={() => navigate("/create")}
         />
+        <TileButton
+          icon="users"
+          title="I'm a student -- join a test"
+          description="Pick an open session and register yourself. No wallet needed."
+          onClick={() => navigate("/join")}
+        />
 
         <section className="card">
           <h2>Open an existing session</h2>

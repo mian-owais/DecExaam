@@ -10,6 +10,7 @@ import {
 } from "@solana/web3.js";
 import type { Decexam } from "../../../target/types/decexam";
 import idl from "../../../target/idl/decexam.json";
+import type { TestSessionAccount } from "./hooks";
 
 /**
  * Read from the IDL rather than hardcoded separately -- `target/` (including
@@ -122,6 +123,14 @@ export function certificatePda(testSession: PublicKey, candidate: PublicKey): Pu
     [Buffer.from("certificate"), testSession.toBuffer(), candidate.toBuffer()],
     PROGRAM_ID
   )[0];
+}
+
+/** Every TestSession on-chain, newest first -- used by the student-facing "pick a session to join" list. */
+export async function listTestSessions(): Promise<{ pubkey: PublicKey; account: TestSessionAccount }[]> {
+  const accounts = await readOnlyProgram.account.testSession.all();
+  return (accounts as unknown as { publicKey: PublicKey; account: TestSessionAccount }[])
+    .map((a) => ({ pubkey: a.publicKey, account: a.account }))
+    .sort((a, b) => b.account.startTime.toNumber() - a.account.startTime.toNumber());
 }
 
 export async function chainTime(): Promise<number> {

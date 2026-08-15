@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, NavLink, Outlet, useParams } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation, useParams } from "react-router-dom";
 import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
 import Icon from "./components/Icon";
 import WalletCard from "./components/WalletCard";
@@ -28,14 +28,23 @@ function SidebarLink({
   );
 }
 
+// Routes students use directly -- self-registration and test-taking never
+// need a wallet (see studentIdentity.ts), and results/certificates are
+// pure read-only regardless of who's looking. Showing a "connect wallet"
+// button here would only confuse a student who was told they don't need
+// one.
+const NO_WALLET_ROUTE = /\/(join|take|results|certificate)(\/|$|\?)/;
+
 export default function Layout() {
   const healthy = useValidatorHealth();
   const { entries } = useLog();
   const { pda } = useParams();
+  const { pathname } = useLocation();
   const currentSession = pda ?? loadRecentSession();
   const [navOpen, setNavOpen] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
   const closeNav = () => setNavOpen(false);
+  const showWallet = !NO_WALLET_ROUTE.test(pathname);
 
   // Auto-open the log drawer the first time an error lands, so failures aren't silently missed behind a closed panel.
   useEffect(() => {
@@ -51,6 +60,9 @@ export default function Layout() {
       <SidebarLink to="/create" icon="plus" onNavigate={closeNav}>
         Create session
       </SidebarLink>
+      <SidebarLink to="/join" icon="users" onNavigate={closeNav}>
+        Join a test
+      </SidebarLink>
 
       {currentSession && (
         <>
@@ -60,6 +72,9 @@ export default function Layout() {
           </SidebarLink>
           <SidebarLink to={`/session/${currentSession}/register`} icon="users" onNavigate={closeNav}>
             Register students
+          </SidebarLink>
+          <SidebarLink to={`/session/${currentSession}/join`} icon="users" onNavigate={closeNav}>
+            Self-register
           </SidebarLink>
           <SidebarLink to={`/session/${currentSession}/take`} icon="edit" onNavigate={closeNav}>
             Take test
@@ -91,8 +106,8 @@ export default function Layout() {
           <span className={`pill ${healthy ? "ok" : "bad"}`}>
             validator: {healthy === null ? "checking..." : healthy ? "connected" : "unreachable"}
           </span>
-          <WalletMultiButton />
-          <WalletCard />
+          {showWallet && <WalletMultiButton />}
+          {showWallet && <WalletCard />}
         </div>
       </aside>
       <div className={`sidebar-backdrop ${navOpen ? "open" : ""}`} onClick={closeNav} />
@@ -105,7 +120,7 @@ export default function Layout() {
           <h1>
             <Link to="/">DecExam</Link>
           </h1>
-          <WalletMultiButton />
+          {showWallet && <WalletMultiButton />}
         </div>
 
         <main className="app">

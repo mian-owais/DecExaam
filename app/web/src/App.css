@@ -1533,6 +1533,22 @@ ul.log li:first-child {
     display: flex;
   }
 
+  /* wallet-adapter-react-ui's dropdown is `position: absolute; right: 0`
+     relative to the button itself -- on a narrow phone screen that can
+     push part (often the last item, "Disconnect") past the viewport edge
+     with no way to scroll to it. Anchoring it to the viewport instead of
+     the button guarantees it always fits, regardless of where the button
+     ends up sitting. */
+  .wallet-adapter-dropdown-list {
+    position: fixed;
+    top: 72px !important;
+    right: 12px;
+    left: 12px;
+    width: auto;
+    max-height: calc(100vh - 96px);
+    overflow-y: auto;
+  }
+
   .log-fab {
     right: 16px;
     bottom: 16px;

@@ -5,9 +5,11 @@ import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
 import { useLog } from "../log";
 import { describeError, programFor, sendInBatches } from "../solana";
 import {
+  cnicMarkerPda,
   hashCnic,
   listRegistrations,
   normalizeCnic,
+  rosterPda,
   MAX_STUDENT_NAME_LEN,
   type StudentRegistrationAccount,
 } from "../rollNumber";
@@ -193,6 +195,37 @@ export default function RegisterStudents() {
     }
   };
 
+  const handleRemove = async (r: StudentRegistrationAccount) => {
+    if (!anchorWallet || !publicKey) {
+      log("error: connect a wallet first");
+      return;
+    }
+    setBusy(true);
+    try {
+      const program = programFor(anchorWallet);
+      // Explicit, not auto-resolved: cnic_marker's PDA depends on
+      // `registration.cnic_hash`, an on-chain account field the client
+      // can't derive without an extra fetch that Anchor's account
+      // resolution doesn't reliably do here (same reasoning as
+      // `scoreCandidate`'s accountsPartial above) -- we already have
+      // `cnicHash` from the roster row in hand, so just use it directly.
+      await program.methods
+        .removeStudent(r.rollNumber)
+        .accountsPartial({
+          testSession: sessionPda,
+          registration: rosterPda(sessionPda, r.rollNumber),
+          cnicMarker: cnicMarkerPda(sessionPda, r.cnicHash),
+        })
+        .rpc();
+      log(`removed roll number ${r.rollNumber} (${r.name})`);
+      refresh();
+    } catch (err) {
+      log(`error: ${describeError(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <>
       <section className="card">
@@ -283,6 +316,11 @@ export default function RegisterStudents() {
                     </td>
                     <td className="mono">
                       <Link to={`/session/${sessionPda.toBase58()}/results?roll=${r.rollNumber}`}>results</Link>
+                    </td>
+                    <td>
+                      <button type="button" disabled={busy} onClick={() => handleRemove(r)}>
+                        remove
+                      </button>
                     </td>
                   </tr>
                 ))}
