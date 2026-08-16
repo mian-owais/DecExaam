@@ -95,6 +95,7 @@ export default function CreateSession() {
   const [startDateTime, setStartDateTime] = useState(() => toDatetimeLocalValue(new Date(Date.now() + 5 * 60 * 1000)));
   const [saltHex, setSaltHex] = useState(() => randomHex(32));
   const [drafts, setDrafts] = useState<Draft[]>([newDraft("mcq")]);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
 
   const startDate = startDateTime ? new Date(startDateTime) : null;
   const startDateValid = !!startDate && !Number.isNaN(startDate.getTime());
@@ -103,6 +104,18 @@ export default function CreateSession() {
     setDrafts((ds) => ds.map((d, di) => (di === i ? draft : d)));
   const removeDraft = (i: number) => setDrafts((ds) => ds.filter((_, di) => di !== i));
   const addDraft = (type: QuestionType) => setDrafts((ds) => [...ds, newDraft(type)]);
+
+  const toggleSelected = (i: number) =>
+    setSelected((s) => {
+      const next = new Set(s);
+      if (next.has(i)) next.delete(i);
+      else next.add(i);
+      return next;
+    });
+  const removeSelected = () => {
+    setDrafts((ds) => ds.filter((_, i) => !selected.has(i)));
+    setSelected(new Set());
+  };
 
   const handleInitialize = async () => {
     setBusy(true);
@@ -246,6 +259,13 @@ export default function CreateSession() {
 
       <h2>Questions</h2>
       <AiQuestionPanel existingCount={drafts.length} onGenerated={(gen) => setDrafts((ds) => [...ds, ...gen])} />
+      {drafts.length > 0 && (
+        <div className="row wrap" style={{ marginBottom: 10 }}>
+          <button type="button" disabled={selected.size === 0} onClick={removeSelected}>
+            Remove selected ({selected.size})
+          </button>
+        </div>
+      )}
       {drafts.map((draft, i) => (
         <QuestionEditor
           key={i}
@@ -253,6 +273,8 @@ export default function CreateSession() {
           draft={draft}
           onChange={(d) => updateDraft(i, d)}
           onRemove={() => removeDraft(i)}
+          selected={selected.has(i)}
+          onToggleSelect={() => toggleSelected(i)}
         />
       ))}
 

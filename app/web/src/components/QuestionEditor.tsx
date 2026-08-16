@@ -26,11 +26,15 @@ export default function QuestionEditor({
   draft,
   onChange,
   onRemove,
+  selected,
+  onToggleSelect,
 }: {
   index: number;
   draft: Draft;
   onChange: (draft: Draft) => void;
   onRemove: () => void;
+  selected?: boolean;
+  onToggleSelect?: () => void;
 }) {
   const { question, answerKey } = draft;
 
@@ -41,7 +45,12 @@ export default function QuestionEditor({
   return (
     <div className="card">
       <div className="row wrap" style={{ justifyContent: "space-between" }}>
-        <strong>Question {index + 1}</strong>
+        <label className="row" style={{ gap: 8 }}>
+          {onToggleSelect && (
+            <input type="checkbox" checked={!!selected} onChange={onToggleSelect} aria-label={`Select question ${index + 1}`} />
+          )}
+          <strong>Question {index + 1}</strong>
+        </label>
         <div className="row wrap">
           <select value={question.type} onChange={(e) => setType(e.target.value as QuestionType)}>
             {(Object.keys(TYPE_LABELS) as QuestionType[]).map((t) => (
