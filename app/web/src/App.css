@@ -854,17 +854,106 @@ a {
   flex-wrap: wrap;
   align-items: center;
   gap: 28px;
-  padding: 34px 28px;
+  padding: 40px 32px;
   border-radius: var(--radius-lg);
   border: 1px solid var(--border);
   background: linear-gradient(160deg, var(--accent-soft) 0%, var(--surface) 55%);
   overflow: hidden;
-  margin-bottom: 18px;
+  margin-bottom: 28px;
+}
+
+/* Two slow-drifting glow blobs -- purely decorative depth so the hero
+   doesn't read as a flat, empty rectangle behind the text. */
+.hero::before,
+.hero::after {
+  content: "";
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(50px);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.hero::before {
+  width: 340px;
+  height: 340px;
+  background: radial-gradient(circle, rgba(124, 108, 246, 0.35), transparent 70%);
+  top: -140px;
+  right: -100px;
+  animation: hero-drift 13s ease-in-out infinite;
+}
+
+.hero::after {
+  width: 280px;
+  height: 280px;
+  background: radial-gradient(circle, rgba(79, 140, 255, 0.28), transparent 70%);
+  bottom: -120px;
+  left: 8%;
+  animation: hero-drift 16s ease-in-out infinite reverse;
+}
+
+@keyframes hero-drift {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  50% {
+    transform: translate(-24px, 20px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero::before,
+  .hero::after {
+    animation: none;
+  }
+}
+
+.hero-copy,
+.home-top-row {
+  position: relative;
+  z-index: 1;
 }
 
 .hero-copy {
   flex: 2 1 380px;
   min-width: 0;
+}
+
+.hero-highlight {
+  background: var(--accent-gradient);
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+}
+
+.hero-benefits {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hero-benefit {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 0.86rem;
+  color: var(--text-muted);
+}
+
+.hero-benefit-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--success-soft);
+  color: var(--success);
+  flex-shrink: 0;
 }
 
 .hero-flow {
@@ -917,8 +1006,8 @@ a {
 }
 
 .hero h2 {
-  font-size: 1.7rem;
-  font-weight: 780;
+  font-size: 2rem;
+  font-weight: 800;
   letter-spacing: -0.03em;
   margin-bottom: 8px;
 }
@@ -928,11 +1017,521 @@ a {
   font-size: 0.92rem;
 }
 
-.hero-badges {
+/* ---------------------------------------------------------------------- */
+/* Shared section heading (Login page: How it works / What makes it       */
+/* trustworthy / Crisis) -- one look for every landing-page section.      */
+/* ---------------------------------------------------------------------- */
+
+.section-heading {
+  margin-bottom: 16px;
+}
+
+.section-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--accent-2);
+  margin-bottom: 10px;
+}
+
+.section-eyebrow-danger {
+  color: var(--danger);
+}
+
+.section-heading h2 {
+  font-size: 1.4rem;
+  font-weight: 780;
+  letter-spacing: -0.02em;
+  margin-bottom: 8px;
+}
+
+.section-heading p {
+  max-width: 660px;
+  color: var(--text-muted);
+  font-size: 0.92rem;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Hero role toggle -- click "I'm a teacher"/"I'm a student" to highlight */
+/* the matching role card below, without committing to it yet.           */
+/* ---------------------------------------------------------------------- */
+
+.hero-role-toggle {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 18px;
+  margin-top: 16px;
+}
+
+.hero-role-pill {
+  padding: 7px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 0.8rem;
+  font-weight: 650;
+  cursor: pointer;
+  transition: border-color 0.15s var(--ease), color 0.15s var(--ease), background-color 0.15s var(--ease);
+}
+
+.hero-role-pill:hover {
+  color: var(--text);
+  border-color: var(--accent-border);
+}
+
+/* The extra `.hero-role-toggle` ancestor scope (rather than relying on
+   `.hero-role-pill.active` alone) is deliberate: it out-specifies the
+   global `button[type="button"]:hover:not(:disabled)` reset below, which
+   would otherwise repaint an *active* pill back to its unselected look the
+   moment the mouse (which usually lingers right where it just clicked)
+   hovers it. */
+.hero-role-toggle .hero-role-pill.active,
+.hero-role-toggle .hero-role-pill.active:hover {
+  color: #fff;
+  background: var(--accent-gradient);
+  border-color: transparent;
+}
+
+.card.role-card-highlight,
+.card.role-card-highlight:hover {
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 1px var(--accent-border), var(--shadow-card);
+  transform: translateY(-2px);
+}
+
+.role-card {
+  position: relative;
+  overflow: hidden;
+}
+
+/* Clipped by .role-card's own overflow:hidden to follow the card's
+   rounded top corners, rather than needing its own radius values. */
+.role-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: var(--accent-gradient);
+}
+
+.role-card-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  color: var(--accent-2);
+  margin-bottom: 12px;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Scroll-reveal (Login page) -- pairs with components/Reveal.tsx.        */
+/* ---------------------------------------------------------------------- */
+
+.reveal {
+  opacity: 0;
+  transform: translateY(24px);
+  transition: opacity 0.6s var(--ease), transform 0.6s var(--ease);
+}
+
+.reveal-visible {
+  opacity: 1;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+}
+
+/* ---------------------------------------------------------------------- */
+/* Stat strip (Login page) -- real, verifiable facts about the program    */
+/* itself, count-up animated (see components/CountUp.tsx).                */
+/* ---------------------------------------------------------------------- */
+
+.stat-strip-section {
+  margin-bottom: 28px;
+}
+
+.stat-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.stat-strip-item {
+  flex: 1 1 200px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 18px;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  transition: border-color 0.18s var(--ease), transform 0.18s var(--ease);
+}
+
+.stat-strip-item:hover {
+  border-color: var(--accent-border);
+  transform: translateY(-2px);
+}
+
+.stat-strip-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-2);
+  flex-shrink: 0;
+}
+
+.stat-strip-value {
+  font-size: 1.5rem;
+  font-weight: 800;
+  color: var(--text);
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+
+.stat-strip-label {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+/* ---------------------------------------------------------------------- */
+/* How it works -- clickable step tabs + a detail panel for the selected  */
+/* step (Login page).                                                    */
+/* ---------------------------------------------------------------------- */
+
+.flow-section {
+  margin-bottom: 28px;
+}
+
+.flow-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.flow-tab {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px 7px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 0.82rem;
+  font-weight: 650;
+  cursor: pointer;
+  transition: border-color 0.15s var(--ease), color 0.15s var(--ease), background-color 0.15s var(--ease);
+}
+
+.flow-tab:hover {
+  color: var(--text);
+  border-color: var(--accent-border);
+}
+
+/* Same ancestor-scoping trick as .hero-role-pill.active above, and for
+   the same reason: out-specifies the global type="button" hover reset. */
+.flow-tabs .flow-tab.active,
+.flow-tabs .flow-tab.active:hover {
+  color: var(--text);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+
+.flow-tab-num {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  font-size: 0.68rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.flow-tab.active .flow-tab-num {
+  background: var(--accent-gradient);
+  border-color: transparent;
+  color: #fff;
+}
+
+.flow-progress-track {
+  position: relative;
+  height: 3px;
+  background: var(--border);
+  border-radius: 999px;
+  margin-bottom: 16px;
+  overflow: hidden;
+}
+
+.flow-progress-fill {
+  position: absolute;
+  inset: 0;
+  background: var(--accent-gradient);
+  border-radius: 999px;
+  transition: width 0.3s var(--ease);
+}
+
+.flow-detail {
+  display: flex;
+  gap: 14px;
+  padding: 18px;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  animation: fade-up 0.3s var(--ease) both;
+}
+
+.flow-detail-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-2);
+  flex-shrink: 0;
+}
+
+.flow-detail-title {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--text);
+  margin: 0 0 4px;
+}
+
+.flow-detail-body {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  margin: 0;
+  line-height: 1.55;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Feature highlight grid (Login page) -- hover-lift cards.               */
+/* ---------------------------------------------------------------------- */
+
+.feature-section {
+  margin-bottom: 28px;
+}
+
+.feature-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.feature-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  transition: border-color 0.18s var(--ease), transform 0.18s var(--ease);
+}
+
+.feature-card:hover {
+  border-color: var(--accent-border);
+  transform: translateY(-2px);
+}
+
+.feature-card-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+}
+
+/* Varying the icon-badge tone per card (see FEATURES in Login.tsx) gives
+   the grid visual rhythm instead of four identical circles in a row. */
+.feature-card-icon-accent {
+  background: var(--accent-soft);
+  color: var(--accent-2);
+}
+.feature-card-icon-success {
+  background: var(--success-soft);
+  color: var(--success);
+}
+.feature-card-icon-warning {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+.feature-card-icon-danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.feature-card-title {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text);
+  margin: 0;
+}
+
+.feature-card-body {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  margin: 0;
+  line-height: 1.5;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Crisis section (Login page) -- real, documented exam-fraud cases that  */
+/* motivate why this exists, styled as a lightly-animated card grid.      */
+/* ---------------------------------------------------------------------- */
+
+.crisis-section {
+  margin-bottom: 28px;
+}
+
+.crisis-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.crisis-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  animation: crisis-float 5s var(--ease) infinite;
+}
+
+/* Stagger each card so they don't all bob in lockstep. */
+.crisis-card:nth-child(2) {
+  animation-delay: 0.4s;
+}
+.crisis-card:nth-child(3) {
+  animation-delay: 0.8s;
+}
+.crisis-card:nth-child(4) {
+  animation-delay: 1.2s;
+}
+
+.crisis-card-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  flex-shrink: 0;
+}
+
+.crisis-card-title {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text);
+  margin: 0;
+}
+
+.crisis-card-body {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  margin: 0;
+  line-height: 1.5;
+}
+
+@keyframes crisis-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .crisis-card {
+    animation: none;
+  }
+}
+
+/* ---------------------------------------------------------------------- */
+/* Closing CTA band + footer (Login page).                                */
+/* ---------------------------------------------------------------------- */
+
+.cta-band {
+  position: relative;
+  overflow: hidden;
+  text-align: center;
+  padding: 44px 28px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--accent-border);
+  background: linear-gradient(160deg, var(--accent-soft) 0%, var(--surface) 70%);
+  margin-bottom: 20px;
+}
+
+.cta-band h2 {
+  font-size: 1.5rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  margin-bottom: 8px;
+}
+
+.cta-band p {
+  color: var(--text-muted);
+  max-width: 480px;
+  margin: 0 auto 22px;
+  font-size: 0.9rem;
+}
+
+.cta-band-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: center;
+}
+
+.cta-band-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.landing-footer {
+  text-align: center;
+  padding: 4px 0 20px;
+  color: var(--text-faint);
+  font-size: 0.78rem;
 }
 
 /* ---------------------------------------------------------------------- */

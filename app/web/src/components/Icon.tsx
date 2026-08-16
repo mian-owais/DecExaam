@@ -15,6 +15,15 @@ const paths: Record<string, string> = {
   check: "M5 12.5 10 17l9-10",
   chevron: "m9 6 6 6-6 6",
   wallet: "M3 7a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v1H5a2 2 0 0 0 0 4v6a2 2 0 0 0 2 2h12a1 1 0 0 0 1-1v-3M16 12h.01",
+  alert: "M12 3 2 20h20L12 3ZM12 9v5M12 17h.01",
+  shield: "M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3Z",
+  fileX: "M7 3h7l4 4v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM14 3v4h4M10 13l4 4M14 13l-4 4",
+  eyeOff:
+    "M3 3l18 18M10.6 10.6a2.5 2.5 0 0 0 3.5 3.5M6.6 6.6C4.5 8 3 10 3 12c1.8 3.8 5.5 7 9 7 1.6 0 3.1-.5 4.5-1.3M9.9 4.2A10.6 10.6 0 0 1 12 4c3.5 0 7.2 3.2 9 7-.4.8-1 1.7-1.6 2.5",
+  unlock: "M7 11V7a5 5 0 0 1 9.6-2M7 11h11a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1Z",
+  layers: "m12 3-9 5 9 5 9-5-9-5ZM3 13l9 5 9-5",
+  zap: "M13 2 3 14h7l-1 8 10-12h-7l1-8Z",
+  arrowRight: "M5 12h14M13 6l6 6-6 6",
 };
 
 export default function Icon({ name, size = 18, className }: IconProps & { name: keyof typeof paths }) {
