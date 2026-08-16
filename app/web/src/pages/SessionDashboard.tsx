@@ -43,7 +43,7 @@ export default function SessionDashboard() {
 
   const { publicKey, connected } = useWallet();
   const anchorWallet = useAnchorWallet();
-  const { session, now } = useTestSessionState(sessionPda, null);
+  const { session, now, refresh } = useTestSessionState(sessionPda, null);
   const { log } = useLog();
   const [busy, setBusy] = useState(false);
   const [roster, setRoster] = useState<StudentRegistrationAccount[]>([]);
@@ -68,6 +68,11 @@ export default function SessionDashboard() {
     try {
       await action();
       log(okMsg);
+      // Otherwise the dashboard only reflects this until the next 2s poll
+      // tick happens to land -- reads as a stuck/non-updating button
+      // (e.g. Finalize staying disabled right after End test) unless the
+      // page is manually reloaded.
+      refresh();
     } catch (err) {
       log(`error: ${describeError(err)}`);
     } finally {
@@ -185,6 +190,7 @@ export default function SessionDashboard() {
         `finalized in ${batches} signature${batches === 1 ? "" : "s"}: ` +
           `${willReveal ? "answer key revealed, " : ""}${scoredCount} scored, ${issuedCount} certificate${issuedCount === 1 ? "" : "s"} issued`
       );
+      refresh();
     } catch (err) {
       log(`error: ${describeError(err)}`);
     } finally {

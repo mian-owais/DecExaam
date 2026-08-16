@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { PublicKey } from "@solana/web3.js";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
@@ -48,7 +48,7 @@ export default function CreatorLogin() {
       {error && <p className="hint error">{error}</p>}
       {recent && (
         <p className="hint">
-          Last session: <code>{recent}</code>
+          Last session: <Link className="mono" to={`/session/${recent}`}>{recent}</Link>
         </p>
       )}
     </section>

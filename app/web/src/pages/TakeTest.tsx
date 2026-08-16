@@ -121,53 +121,6 @@ export default function TakeTest() {
     );
   }, [questions, submission]);
 
-  if (!sessionPda) {
-    return (
-      <section className="card">
-        <h2>Take test</h2>
-        <p className="hint error">that's not a valid session pubkey</p>
-      </section>
-    );
-  }
-
-  if (activeRoll === null || !studentKeypair) {
-    return (
-      <section className="card">
-        <h2>Take test</h2>
-        <p className="hint">Enter your roll number to begin -- no wallet needed.</p>
-        <div className="row">
-          <input
-            value={rollInput}
-            onChange={(e) => setRollInput(e.target.value)}
-            placeholder="roll number"
-            type="number"
-            min={1}
-          />
-          <button
-            disabled={checking}
-            onClick={() => {
-              const n = parseRoll(rollInput);
-              if (n === null) {
-                log("error: enter a valid roll number");
-                return;
-              }
-              setActiveRoll(n);
-            }}
-          >
-            Start
-          </button>
-        </div>
-        {checking && <p className="hint">checking roll number...</p>}
-        {!checking && activeRoll !== null && !registration && (
-          <p className="hint error">
-            Roll number {activeRoll} isn't registered for this test. Ask your teacher to register you, then try
-            again.
-          </p>
-        )}
-      </section>
-    );
-  }
-
   const startTimeNum = session ? session.startTime.toNumber() : null;
   const durationNum = session ? session.durationSeconds.toNumber() : null;
   const secondsUntilStart = startTimeNum !== null && localNow !== null ? startTimeNum - localNow : null;
@@ -179,8 +132,14 @@ export default function TakeTest() {
   const locked = submission?.locked ?? false;
   const canAnswer = !!session?.isUnlocked && !locked && !examOver;
 
+  // Below reference sessionPda/studentKeypair before the component's own
+  // "invalid session"/"no roll entered yet" early returns (further down)
+  // would otherwise narrow them to non-null -- every hook in this
+  // component must run unconditionally on every render (React's Rules of
+  // Hooks), so hooks can't be declared after an early return. Each guard
+  // clause re-establishes the same non-null narrowing locally instead.
   const handleSave = async (index: number) => {
-    if (!answers || !program) return;
+    if (!answers || !program || !studentKeypair || !sessionPda) return;
     setBusy(true);
     try {
       const bytes = canonicalizeAnswer(answers[index]);
@@ -200,7 +159,7 @@ export default function TakeTest() {
   };
 
   const handleSubmitTest = async () => {
-    if (!program) return;
+    if (!program || !studentKeypair || !sessionPda) return;
     setBusy(true);
     try {
       await program.methods
@@ -270,6 +229,53 @@ export default function TakeTest() {
       document.removeEventListener("fullscreenchange", onFullscreenChange);
     };
   }, [canAnswer, log]);
+
+  if (!sessionPda) {
+    return (
+      <section className="card">
+        <h2>Take test</h2>
+        <p className="hint error">that's not a valid session pubkey</p>
+      </section>
+    );
+  }
+
+  if (activeRoll === null || !studentKeypair) {
+    return (
+      <section className="card">
+        <h2>Take test</h2>
+        <p className="hint">Enter your roll number to begin -- no wallet needed.</p>
+        <div className="row">
+          <input
+            value={rollInput}
+            onChange={(e) => setRollInput(e.target.value)}
+            placeholder="roll number"
+            type="number"
+            min={1}
+          />
+          <button
+            disabled={checking}
+            onClick={() => {
+              const n = parseRoll(rollInput);
+              if (n === null) {
+                log("error: enter a valid roll number");
+                return;
+              }
+              setActiveRoll(n);
+            }}
+          >
+            Start
+          </button>
+        </div>
+        {checking && <p className="hint">checking roll number...</p>}
+        {!checking && activeRoll !== null && !registration && (
+          <p className="hint error">
+            Roll number {activeRoll} isn't registered for this test. Ask your teacher to register you, then try
+            again.
+          </p>
+        )}
+      </section>
+    );
+  }
 
   return (
     <>

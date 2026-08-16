@@ -27,28 +27,22 @@ import type { TestSessionAccount } from "./hooks";
  */
 export const PROGRAM_ID = new PublicKey(idl.address);
 
-// A cloudflared tunnel to the local surfpool instance -- reachable from
-// both this machine and a phone on the same or a different network, unlike
-// a bare "127.0.0.1" endpoint (laptop-only: a phone resolves that to
-// itself) or a plain-HTTP LAN IP (blocked as mixed content by a page
-// loaded over HTTPS, since only literal "localhost"/"127.0.0.1" are
-// exempted from that check, not other private IPs). Tunnel URLs are
-// ephemeral -- if this one's dead, restart with
-// `cloudflared tunnel --url http://localhost:8899` and update this.
-//
-// wallet-standard's getChainForEndpoint() (called by StandardWalletAdapter
-// before every sign) picks the chain it declares to the wallet by regexing
-// literal "devnet"/"testnet"/"localhost"/"127.0.0.1" out of this URL
-// string -- it has no idea what the RPC actually serves. The query string
-// exists purely to satisfy that regex; it's otherwise ignored by surfpool.
-export const RPC_ENDPOINT = "https://discs-nvidia-gardens-criterion.trycloudflare.com/?network=devnet";
+// Points directly at the local surfpool instance -- no cloudflared tunnel
+// in the loop, so nothing to keep alive or go stale. Only reachable from
+// this same machine; phone/other-device testing needs a tunnel again
+// (`cloudflared tunnel --url http://localhost:8899`, then update this and
+// WS_ENDPOINT below to the printed URLs). "127.0.0.1" also happens to
+// satisfy wallet-standard's getChainForEndpoint() regex, correctly
+// declaring "localnet" to a connecting wallet instead of silently
+// defaulting to "mainnet".
+export const RPC_ENDPOINT = "http://127.0.0.1:8899";
 
 // surfpool serves its pub/sub WebSocket (used by connection.confirmTransaction
 // to learn when a signature lands) on a *separate* port from the JSON-RPC
-// HTTP port -- Connection can't infer that through a tunnel on its own, so
-// without this it silently never learns of confirmation and always times
-// out at 30s even when the transaction actually landed.
-const WS_ENDPOINT = "wss://hwy-indicating-graduates-mom.trycloudflare.com/?network=devnet";
+// HTTP port -- Connection can't infer that on its own, so without this it
+// silently never learns of confirmation and always times out at 30s even
+// when the transaction actually landed.
+const WS_ENDPOINT = "ws://127.0.0.1:8900";
 
 export const connection = new Connection(RPC_ENDPOINT, { commitment: "confirmed", wsEndpoint: WS_ENDPOINT });
 

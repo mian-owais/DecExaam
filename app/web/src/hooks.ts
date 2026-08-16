@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import * as anchor from "@coral-xyz/anchor";
 import type { PublicKey } from "@solana/web3.js";
 import { useConnection } from "@solana/wallet-adapter-react";
@@ -93,11 +93,20 @@ export function useBalance(publicKey: PublicKey | null): number | null {
  * Polls a TestSession (and, if `candidate` is given, its CandidateSubmission)
  * plus the chain clock every 2s. Uses the read-only program, so this works
  * for spectators with no wallet connected at all.
+ *
+ * Also returns `refresh()`, an immediate out-of-band poll callers can
+ * invoke right after their own mutating action (approve/unlock/end
+ * test/finalize) confirms -- otherwise the UI only reflects that change
+ * whenever the next 2s tick happens to land, which reads as "the button
+ * doesn't update -- I have to reload the page" if a poll fired just
+ * before the transaction confirmed and the next one is still a couple
+ * seconds out.
  */
 export function useTestSessionState(sessionPda: PublicKey | null, candidate: PublicKey | null) {
   const [session, setSession] = useState<TestSessionAccount | null>(null);
   const [submission, setSubmission] = useState<CandidateSubmissionAccount | null>(null);
   const [now, setNow] = useState<number | null>(null);
+  const pollRef = useRef<() => void>(() => {});
 
   // Depend on the base58 string, not the PublicKey object: some callers
   // derive `candidate` from `Keypair.publicKey`, which constructs a new
@@ -136,6 +145,9 @@ export function useTestSessionState(sessionPda: PublicKey | null, candidate: Pub
         // ignore
       }
     };
+    pollRef.current = () => {
+      poll();
+    };
     poll();
     const interval = setInterval(poll, 2000);
     return () => {
@@ -145,5 +157,7 @@ export function useTestSessionState(sessionPda: PublicKey | null, candidate: Pub
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional, see comment above
   }, [sessionKey, candidateKey]);
 
-  return { session, submission, now };
+  const refresh = useCallback(() => pollRef.current(), []);
+
+  return { session, submission, now, refresh };
 }

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Navigate, useNavigate } from "react-router-dom";
+import { Link, Navigate, useNavigate } from "react-router-dom";
 import { PublicKey } from "@solana/web3.js";
 import Icon from "../components/Icon";
 import { loadRecentSession } from "../recentSession";
@@ -51,7 +51,7 @@ function CreatorHome() {
       {error && <p className="hint error">{error}</p>}
       {recent && (
         <p className="hint">
-          Last session: <code>{recent}</code>
+          Last session: <Link className="mono" to={`/session/${recent}`}>{recent}</Link>
         </p>
       )}
     </section>

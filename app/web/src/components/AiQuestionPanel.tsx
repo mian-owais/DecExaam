@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { generateMcqDrafts, MAX_PDF_BYTES, type Difficulty } from "../aiQuestionGen";
+import { generateQuestionDrafts, MAX_PDF_BYTES, type Difficulty } from "../aiQuestionGen";
 import { getGeminiApiKey, saveGeminiApiKey } from "../aiSettings";
 import { useLog } from "../log";
 import { describeError } from "../solana";
@@ -58,7 +58,7 @@ export default function AiQuestionPanel({
 
     setBusy(true);
     try {
-      const { drafts, requested: askedFor } = await generateMcqDrafts({
+      const { drafts, requested: askedFor } = await generateQuestionDrafts({
         apiKey: apiKey.trim(),
         topic: topic.trim(),
         difficulty,
@@ -91,7 +91,8 @@ export default function AiQuestionPanel({
         <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">
           aistudio.google.com/apikey
         </a>
-        . Generated questions land in the list below with everything else, fully editable -- review, edit, or
+        . Generates a mix of question types (multiple choice, true/false, fill in the blank, matching), not just
+        one. Generated questions land in the list below with everything else, fully editable -- review, edit, or
         remove any of them before creating the session.
       </p>
       <label>
