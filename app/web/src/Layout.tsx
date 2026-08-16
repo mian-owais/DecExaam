@@ -135,7 +135,7 @@ export default function Layout() {
         {nav}
         <div className="sidebar-logout">
           <button type="button" onClick={logout} className="sidebar-switch-role">
-            Logout ({role})
+            Logout
           </button>
         </div>
       </aside>

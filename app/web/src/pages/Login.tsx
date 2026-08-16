@@ -36,7 +36,7 @@ export default function Login() {
           <p className="hint">Author sessions, manage the roster, and run the exam lifecycle. Needs a wallet.</p>
           <div className="row wrap">
             <button type="button" onClick={() => go("creator", "register")}>
-              Register (first time)
+              Register
             </button>
             <button type="button" onClick={() => go("creator", "login")}>
               Login
@@ -49,7 +49,7 @@ export default function Login() {
           <p className="hint">Register for a test and answer questions. No wallet, no password -- just your name.</p>
           <div className="row wrap">
             <button type="button" onClick={() => go("taker", "register")}>
-              Register (first time)
+              Register
             </button>
             <button type="button" onClick={() => go("taker", "login")}>
               Login
