@@ -26,6 +26,17 @@ function formatClock(totalSeconds: number): string {
   return h > 0 ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
 }
 
+/**
+ * A website cannot actually lock a device into one app/tab -- that's a
+ * browser/OS security boundary, not something JavaScript can override (no
+ * page should be able to trap a visitor). This is the honest version of
+ * that ask: request fullscreen as a strong nudge (skipped gracefully
+ * where unsupported, e.g. iOS Safari, rather than blocking the test),
+ * detect -- not prevent -- leaving it or switching tabs/apps, and give
+ * that detection a real consequence by auto-submitting after too many.
+ */
+const MAX_INTEGRITY_VIOLATIONS = 3;
+
 export default function TakeTest() {
   const { pda } = useParams<{ pda: string }>();
   const [searchParams] = useSearchParams();
@@ -204,6 +215,62 @@ export default function TakeTest() {
     }
   };
 
+  // Kept fresh every render so the event listeners below (registered once
+  // per canAnswer transition, not every render) always call the current
+  // handleSubmitTest -- which itself closes over the current program/
+  // studentKeypair -- instead of a stale one from whenever the listener
+  // was first attached.
+  const handleSubmitTestRef = useRef(handleSubmitTest);
+  handleSubmitTestRef.current = handleSubmitTest;
+
+  const enterFullscreen = async () => {
+    try {
+      await document.documentElement.requestFullscreen();
+    } catch (err) {
+      log(`error: could not enter fullscreen: ${describeError(err)}`);
+    }
+  };
+
+  const [fullscreenActive, setFullscreenActive] = useState(false);
+  useEffect(() => {
+    const onChange = () => setFullscreenActive(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
+
+  const [violations, setViolations] = useState(0);
+  useEffect(() => {
+    if (!canAnswer) return;
+
+    let count = 0;
+    const registerViolation = (reason: string) => {
+      count += 1;
+      setViolations(count);
+      if (count >= MAX_INTEGRITY_VIOLATIONS) {
+        log(`error: ${reason} (${count}/${MAX_INTEGRITY_VIOLATIONS}) -- auto-submitting your test`);
+        handleSubmitTestRef.current();
+      } else {
+        log(
+          `warning: ${reason} (${count}/${MAX_INTEGRITY_VIOLATIONS}) -- ${MAX_INTEGRITY_VIOLATIONS - count} more will auto-submit your test`
+        );
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.hidden) registerViolation("left the test screen");
+    };
+    const onFullscreenChange = () => {
+      if (!document.fullscreenElement) registerViolation("exited fullscreen");
+    };
+
+    document.addEventListener("visibilitychange", onVisibility);
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      document.removeEventListener("fullscreenchange", onFullscreenChange);
+    };
+  }, [canAnswer, log]);
+
   return (
     <>
       <section className="card">
@@ -237,6 +304,23 @@ export default function TakeTest() {
         {(locked || examOver) && (
           <p>
             <Link to={`/session/${sessionPda.toBase58()}/results?roll=${activeRoll}`}>View results</Link>
+          </p>
+        )}
+        {canAnswer && !fullscreenActive && typeof document.documentElement.requestFullscreen === "function" && (
+          <div className="row wrap" style={{ marginTop: 10 }}>
+            <button type="button" onClick={enterFullscreen}>
+              Enter fullscreen
+            </button>
+            <p className="hint" style={{ margin: 0 }}>
+              Recommended to reduce distractions -- leaving it (or switching tabs/apps) is logged and auto-submits
+              your test after {MAX_INTEGRITY_VIOLATIONS} times.
+            </p>
+          </div>
+        )}
+        {canAnswer && violations > 0 && (
+          <p className="hint error" style={{ marginTop: 10 }}>
+            {violations}/{MAX_INTEGRITY_VIOLATIONS} integrity warnings -- {MAX_INTEGRITY_VIOLATIONS - violations} more
+            will auto-submit your test.
           </p>
         )}
       </section>
