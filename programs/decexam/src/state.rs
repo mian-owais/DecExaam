@@ -75,16 +75,38 @@ pub struct TestSession {
     /// closes or a candidate submits early.
     pub duration_seconds: i64,
 
-    /// sha256 of the off-chain (plaintext) question paper -- prompts,
-    /// options/blanks/pairs, no correct answers -- proving it wasn't
-    /// swapped after creation. The app itself withholds the content from
-    /// candidates until `is_unlocked`; this hash is an integrity check, not
-    /// an encryption/confidentiality mechanism.
+    /// sha256 of the off-chain *plaintext* question paper -- prompts,
+    /// options/blanks/pairs, no correct answers -- computed before
+    /// encryption. Checked client-side against the decrypted paper once
+    /// `content_key_revealed`, proving it wasn't swapped after creation.
     pub questions_content_hash: [u8; 32],
 
-    /// Off-chain pointer (IPFS/Arweave/...) to the question paper.
+    /// Off-chain pointer (IPFS/Arweave/...) to the *encrypted* question
+    /// paper. Confidentiality comes from `questions_decryption_key` being
+    /// withheld until `reveal_content_key`, not from access control on the
+    /// storage layer itself -- ciphertext at this URI is safe to serve to
+    /// anyone at any time.
     #[max_len(MAX_URI_LEN)]
     pub questions_uri: String,
+
+    /// sha256(content_key), committed at creation time. `content_key` is an
+    /// AES-256-GCM key generated client-side and known only to the creator's
+    /// browser (see paperKeyStore.ts) until `reveal_content_key`, which
+    /// verifies the revealed key against this commitment before publishing
+    /// it on-chain. Same commit-reveal shape as `answer_key_commitment`,
+    /// gating access to the question paper the same way that field gates
+    /// access to the answer key.
+    pub content_key_commitment: [u8; 32],
+
+    /// The AES-256-GCM key needed to decrypt the question paper at
+    /// `questions_uri`. Zeroed/meaningless until `content_key_revealed`.
+    pub questions_decryption_key: [u8; 32],
+
+    /// Whether `questions_decryption_key` has been revealed and verified
+    /// against `content_key_commitment`. Gates client access to the
+    /// question paper the same way `key_revealed` gates access to the
+    /// answer key.
+    pub content_key_revealed: bool,
 
     /// sha256(borsh(answer_key_table) || salt), committed at creation time,
     /// long before any candidate can see the questions. Proves the key was
@@ -100,6 +122,15 @@ pub struct TestSession {
     /// Whether the answer key has been fully revealed and verified against
     /// `answer_key_commitment`.
     pub key_revealed: bool,
+
+    /// Signers (from `signers`) who have approved revealing the answer key.
+    /// Independent from `approvals` (which is permanently consumed by the
+    /// unlock decision and can't be reused here) -- `reveal_answer_key` is
+    /// the single most sensitive action in the program, so it gets its own
+    /// threshold-gated approval, checked against the same `signers`/
+    /// `threshold` as unlock.
+    #[max_len(MAX_SIGNERS)]
+    pub reveal_approvals: Vec<Pubkey>,
 
     /// The salt used in `answer_key_commitment = sha256(borsh(revealed_answer_key)
     /// || salt)`, persisted once reveal completes and the hash check passes.

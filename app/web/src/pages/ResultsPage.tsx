@@ -7,7 +7,8 @@ import Badge from "../components/Badge";
 import { KeyValueList, KeyValueRow } from "../components/KeyValue";
 import { useLog } from "../log";
 import { answerKeyCommitment, bytesEqual, decodeAnswer } from "../answerKey";
-import { describeError, readOnlyProgram, statusLabel, submissionPda } from "../solana";
+import { decryptPaper } from "../paperCrypto";
+import { describeError, readOnlyProgram, sha256, statusLabel, submissionPda } from "../solana";
 import { storage } from "../storage";
 import { downloadBlob } from "../certificateImage";
 import { deriveStudentKeypair, fetchRegistration, listRegistrations, type StudentRegistrationAccount } from "../rollNumber";
@@ -109,13 +110,20 @@ export default function ResultsPage() {
 
   const { session, submission } = useTestSessionState(sessionPda, candidatePda);
   const [questions, setQuestions] = useState<Question[] | null>(null);
+  const [paperVerified, setPaperVerified] = useState<boolean | null>(null);
 
   useEffect(() => {
     setQuestions(null);
-    if (!session?.isUnlocked) return;
+    setPaperVerified(null);
+    if (!session?.contentKeyRevealed) return;
     storage
       .get(session.questionsUri)
-      .then((bytes) => setQuestions(JSON.parse(new TextDecoder().decode(bytes)) as Question[]))
+      .then((ciphertext) => decryptPaper(ciphertext, new Uint8Array(session.questionsDecryptionKey)))
+      .then(async (plaintext) => {
+        const computed = await sha256(plaintext);
+        setPaperVerified(bytesEqual(computed, new Uint8Array(session.questionsContentHash)));
+        setQuestions(JSON.parse(new TextDecoder().decode(plaintext)) as Question[]);
+      })
       .catch((err) => log(`failed to load question paper: ${describeError(err)}`));
   }, [session, log]);
 
@@ -323,6 +331,28 @@ export default function ResultsPage() {
               )}
             </>
           )}
+        </section>
+      )}
+
+      {session?.contentKeyRevealed && paperVerified !== null && (
+        <section className="card">
+          <h2>Verify question paper</h2>
+          <p className="hint">
+            The question paper's plaintext hash was committed at test creation, long before candidates could see it.
+            This recomputes sha256 of the decrypted paper and checks it against that commitment, proving nothing was
+            swapped in between.
+          </p>
+          <div className={paperVerified ? "verify-hero verify-hero-ok" : "verify-hero verify-hero-bad"}>
+            <span className="verify-hero-icon">{paperVerified ? "✓" : "✗"}</span>
+            <div>
+              <p className="verify-hero-title">{paperVerified ? "Verified" : "MISMATCH"}</p>
+              <p className="hint" style={{ margin: 0 }}>
+                {paperVerified
+                  ? "sha256(decrypted question paper) matches the commitment made before the test started."
+                  : "the decrypted question paper does not hash to the pre-test commitment -- do not trust these results."}
+              </p>
+            </div>
+          </div>
         </section>
       )}
 

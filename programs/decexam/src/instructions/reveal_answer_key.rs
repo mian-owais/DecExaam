@@ -2,6 +2,7 @@ use anchor_lang::prelude::*;
 use solana_program::hash::hash; // SHA256
 
 use crate::errors::DecExamError;
+use crate::events::AnswerKeyRevealed;
 use crate::state::*;
 
 /// Authority reveals the accepted-answer table in one or more chunks after
@@ -26,6 +27,10 @@ pub fn handler(
     require!(
         test_session.status == TestStatus::Ended,
         DecExamError::TestNotEnded
+    );
+    require!(
+        (test_session.reveal_approvals.len() as u8) >= test_session.threshold,
+        DecExamError::RevealApprovalsNotMet
     );
     require!(
         start_index as usize == test_session.revealed_answer_key.len(),
@@ -53,6 +58,12 @@ pub fn handler(
         test_session.key_revealed = true;
         test_session.salt = salt;
         test_session.status = TestStatus::Completed;
+
+        emit!(AnswerKeyRevealed {
+            test_session: test_session.key(),
+            question_count: test_session.question_count,
+            revealed_at: Clock::get()?.unix_timestamp,
+        });
     }
 
     Ok(())

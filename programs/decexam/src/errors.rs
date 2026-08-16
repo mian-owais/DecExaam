@@ -50,4 +50,12 @@ pub enum DecExamError {
     SessionNameTooLong,
     #[msg("Submission must be scored before a certificate can be issued")]
     NotScored,
+    #[msg("Session must be unlocked before the content key can be revealed")]
+    ContentKeyNotUnlocked,
+    #[msg("Content key has already been revealed")]
+    ContentKeyAlreadyRevealed,
+    #[msg("Provided content key does not match the committed hash")]
+    ContentKeyMismatch,
+    #[msg("Not enough signer approvals yet to reveal the answer key")]
+    RevealApprovalsNotMet,
 }

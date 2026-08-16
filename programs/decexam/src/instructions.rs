@@ -8,7 +8,9 @@ pub mod remove_student;
 pub mod end_test;
 pub mod submit_answer;
 pub mod submit_test;
+pub mod reveal_content_key;
 pub mod reveal_answer_key;
+pub mod approve_reveal;
 pub mod score_submission;
 pub mod issue_certificate;
 
@@ -22,6 +24,8 @@ pub use remove_student::*;
 pub use end_test::*;
 pub use submit_answer::*;
 pub use submit_test::*;
+pub use reveal_content_key::*;
 pub use reveal_answer_key::*;
+pub use approve_reveal::*;
 pub use score_submission::*;
 pub use issue_certificate::*;

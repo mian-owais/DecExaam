@@ -20,9 +20,15 @@ export type TestSessionAccount = {
   durationSeconds: anchor.BN;
   questionsContentHash: number[];
   questionsUri: string;
+  contentKeyCommitment: number[];
+  /** Persisted once revealed -- zeroed/meaningless before `contentKeyRevealed`. */
+  questionsDecryptionKey: number[];
+  contentKeyRevealed: boolean;
   answerKeyCommitment: number[];
   revealedAnswerKey: QuestionAnswerKeyAccount[];
   keyRevealed: boolean;
+  /** Signers who have approved revealing the answer key -- independent from `approvals`. */
+  revealApprovals: PublicKey[];
   /** Persisted once revealed -- zeroed/meaningless before `keyRevealed`. */
   salt: number[];
   status: Record<string, unknown>;

@@ -1,6 +1,7 @@
 use anchor_lang::prelude::*;
 
 use crate::errors::DecExamError;
+use crate::events::SessionInitialized;
 use crate::state::*;
 
 pub fn handler(
@@ -14,6 +15,7 @@ pub fn handler(
     duration_seconds: i64,
     questions_content_hash: [u8; 32],
     questions_uri: String,
+    content_key_commitment: [u8; 32],
     answer_key_commitment: [u8; 32],
 ) -> Result<()> {
     require!(
@@ -47,15 +49,30 @@ pub fn handler(
     test_session.duration_seconds = duration_seconds;
     test_session.questions_content_hash = questions_content_hash;
     test_session.questions_uri = questions_uri;
+    test_session.content_key_commitment = content_key_commitment;
+    test_session.questions_decryption_key = [0u8; 32];
+    test_session.content_key_revealed = false;
     test_session.answer_key_commitment = answer_key_commitment;
     test_session.revealed_answer_key = Vec::new();
     test_session.key_revealed = false;
+    test_session.reveal_approvals = Vec::new();
     test_session.status = TestStatus::Created;
     test_session.bump = ctx.bumps.test_session;
 
     // test_id only exists to let one authority derive many independent
     // TestSession PDAs; it is not stored on the account itself.
     let _ = test_id;
+
+    emit!(SessionInitialized {
+        test_session: test_session.key(),
+        authority: test_session.authority,
+        name: test_session.name.clone(),
+        question_count: test_session.question_count,
+        start_time: test_session.start_time,
+        duration_seconds: test_session.duration_seconds,
+        questions_content_hash: test_session.questions_content_hash,
+        created_at: Clock::get()?.unix_timestamp,
+    });
 
     Ok(())
 }

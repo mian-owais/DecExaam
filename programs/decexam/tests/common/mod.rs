@@ -35,6 +35,8 @@ pub struct TestCtx {
     pub answer_key_table: Vec<QuestionAnswerKey>,
     pub salt: [u8; 32],
     pub answer_key_commitment: [u8; 32],
+    pub content_key: [u8; 32],
+    pub content_key_commitment: [u8; 32],
 }
 
 fn fresh_svm() -> LiteSVM {
@@ -165,6 +167,9 @@ pub fn new_session_with_answer_key(
     let salt = [7u8; 32];
     let answer_key_commitment = commitment_hash(&answer_key_table, &salt);
 
+    let content_key = [5u8; 32];
+    let content_key_commitment = hash(&content_key).to_bytes();
+
     let test_id: u64 = 1;
     let (test_session, _bump) = Pubkey::find_program_address(
         &[
@@ -189,6 +194,7 @@ pub fn new_session_with_answer_key(
             duration_seconds,
             questions_content_hash: [1u8; 32],
             questions_uri: "mock://questions".to_string(),
+            content_key_commitment,
             answer_key_commitment,
         }
         .data(),
@@ -215,6 +221,8 @@ pub fn new_session_with_answer_key(
         answer_key_table,
         salt,
         answer_key_commitment,
+        content_key,
+        content_key_commitment,
     }
 }
 
@@ -258,6 +266,7 @@ pub fn try_new_session_with_invalid_params(threshold: u8, question_count: u8) ->
             duration_seconds: 3600,
             questions_content_hash: [1u8; 32],
             questions_uri: "mock://questions".to_string(),
+            content_key_commitment: [4u8; 32],
             answer_key_commitment: [2u8; 32],
         }
         .data(),
@@ -341,6 +350,66 @@ impl TestCtx {
             .to_account_metas(None),
         );
         send(&mut self.svm, signer, &[ix], &[])
+    }
+
+    pub fn approve_reveal(&mut self, signer_idx: usize) -> TransactionResult {
+        let ix = Instruction::new_with_bytes(
+            self.program_id,
+            &decexam::instruction::ApproveReveal {}.data(),
+            decexam::accounts::ApproveReveal {
+                signer: self.signers[signer_idx].pubkey(),
+                test_session: self.test_session,
+            }
+            .to_account_metas(None),
+        );
+        send(&mut self.svm, &self.signers[signer_idx], &[ix], &[])
+    }
+
+    /// Same as `approve_reveal` but signed by an arbitrary keypair, for
+    /// testing the authorized-signer check.
+    pub fn approve_reveal_as(&mut self, signer: &Keypair) -> TransactionResult {
+        let ix = Instruction::new_with_bytes(
+            self.program_id,
+            &decexam::instruction::ApproveReveal {}.data(),
+            decexam::accounts::ApproveReveal {
+                signer: signer.pubkey(),
+                test_session: self.test_session,
+            }
+            .to_account_metas(None),
+        );
+        send(&mut self.svm, signer, &[ix], &[])
+    }
+
+    /// Approves the answer-key reveal with the first `threshold` signers.
+    /// Only meaningful once the session is `Ended` (same precondition
+    /// `approve_reveal` itself enforces); best-effort callers should check
+    /// the result if calling this directly outside of `reveal_key_chunk_as`.
+    pub fn approve_reveal_fully(&mut self) {
+        let threshold = self.threshold as usize;
+        for idx in 0..threshold {
+            let res = self.approve_reveal(idx);
+            assert!(res.is_ok(), "approve_reveal failed: {res:?}");
+        }
+    }
+
+    pub fn reveal_content_key_as(&mut self, signer: &Keypair, content_key: [u8; 32]) -> TransactionResult {
+        let ix = Instruction::new_with_bytes(
+            self.program_id,
+            &decexam::instruction::RevealContentKey { content_key }.data(),
+            decexam::accounts::RevealContentKey {
+                test_session: self.test_session,
+                authority: signer.pubkey(),
+            }
+            .to_account_metas(None),
+        );
+        send(&mut self.svm, signer, &[ix], &[])
+    }
+
+    /// Reveals the content key this session was created with.
+    pub fn reveal_content_key(&mut self) -> TransactionResult {
+        let authority = self.authority.insecure_clone();
+        let content_key = self.content_key;
+        self.reveal_content_key_as(&authority, content_key)
     }
 
     pub fn roster_pda(&self, roll_number: u32) -> Pubkey {
@@ -499,8 +568,30 @@ impl TestCtx {
     }
 
     /// Same as `reveal_key_chunk` but signed by an arbitrary keypair, for
-    /// testing the authority check.
+    /// testing the authority check. Best-effort approves the reveal with
+    /// `threshold` signers first (ignoring the result -- e.g. it's a no-op
+    /// if the session isn't `Ended` yet, or if already approved), so every
+    /// existing lifecycle test that calls this can keep exercising whatever
+    /// check *it* cares about without needing its own explicit
+    /// `approve_reveal_fully()` call. Tests that specifically want to
+    /// exercise the `RevealApprovalsNotMet` gate should use
+    /// `reveal_key_chunk_no_approve_as` instead.
     pub fn reveal_key_chunk_as(
+        &mut self,
+        signer: &Keypair,
+        start_index: u8,
+        chunk: Vec<QuestionAnswerKey>,
+        salt: [u8; 32],
+    ) -> TransactionResult {
+        for idx in 0..self.threshold as usize {
+            let _ = self.approve_reveal(idx);
+        }
+        self.reveal_key_chunk_no_approve_as(signer, start_index, chunk, salt)
+    }
+
+    /// Same as `reveal_key_chunk_as`, but without the best-effort
+    /// auto-approval -- for tests exercising `RevealApprovalsNotMet` itself.
+    pub fn reveal_key_chunk_no_approve_as(
         &mut self,
         signer: &Keypair,
         start_index: u8,

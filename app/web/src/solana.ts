@@ -152,7 +152,7 @@ export function certificatePda(testSession: PublicKey, candidate: PublicKey): Pu
 // amount up front regardless of actual content, so every account under
 // the current program version has precisely this many bytes; keep this
 // number in sync by hand whenever TestSession's fields change.
-const TEST_SESSION_ACCOUNT_SIZE = 3778;
+const TEST_SESSION_ACCOUNT_SIZE = 4007;
 
 export async function listTestSessions(): Promise<{ pubkey: PublicKey; account: TestSessionAccount }[]> {
   const coder = readOnlyProgram.coder.accounts;
@@ -175,6 +175,39 @@ export async function listTestSessions(): Promise<{ pubkey: PublicKey; account: 
     }
   }
   return sessions.sort((a, b) => b.account.startTime.toNumber() - a.account.startTime.toNumber());
+}
+
+export type DecodedSessionEvent = {
+  name: string;
+  data: Record<string, unknown>;
+  signature: string;
+  blockTime: number | null;
+};
+
+/**
+ * Reconstructs a session's full on-chain history from transaction logs --
+ * every `emit!`'d event across every instruction that ever touched it, not
+ * just its current snapshot. `getSignaturesForAddress` matches any
+ * transaction that *references* the session pubkey, which covers every
+ * instruction here since `test_session` appears in each of their
+ * `Accounts` structs (as `has_one` or a plain account), even when it's
+ * only read, not written. Used by the creator-only audit log (AuditLog.tsx).
+ */
+export async function fetchSessionEvents(sessionPda: PublicKey): Promise<DecodedSessionEvent[]> {
+  const parser = new anchor.EventParser(PROGRAM_ID, readOnlyProgram.coder);
+  const sigs = await connection.getSignaturesForAddress(sessionPda, { limit: 1000 });
+
+  const events: DecodedSessionEvent[] = [];
+  for (const { signature, blockTime } of sigs) {
+    const tx = await connection.getTransaction(signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
+    const logs = tx?.meta?.logMessages;
+    if (!logs) continue;
+    for (const event of parser.parseLogs(logs)) {
+      events.push({ name: event.name, data: event.data as Record<string, unknown>, signature, blockTime: blockTime ?? null });
+    }
+  }
+  // Signatures come back newest-first; preserve that order for the audit log.
+  return events;
 }
 
 export async function chainTime(): Promise<number> {

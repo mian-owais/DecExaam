@@ -1,6 +1,7 @@
 use anchor_lang::prelude::*;
 
 use crate::errors::DecExamError;
+use crate::events::StudentRemoved;
 use crate::state::*;
 
 /// Authority removes a student's registration (e.g. a mis-typed CNIC, a
@@ -11,7 +12,15 @@ use crate::state::*;
 /// again. Does not touch `CandidateSubmission`/`Certificate`; those are
 /// scoped to the exam itself and this instruction is about roster
 /// membership, not exam results.
-pub fn handler(_ctx: Context<RemoveStudent>) -> Result<()> {
+pub fn handler(ctx: Context<RemoveStudent>) -> Result<()> {
+    // `close = authority` on `registration`/`cnic_marker` runs at the end of
+    // the instruction (after this handler returns), so reading their data
+    // here -- before that happens -- is safe.
+    emit!(StudentRemoved {
+        test_session: ctx.accounts.test_session.key(),
+        roll_number: ctx.accounts.registration.roll_number,
+        removed_at: Clock::get()?.unix_timestamp,
+    });
     Ok(())
 }
 

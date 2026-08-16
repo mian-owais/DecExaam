@@ -1,6 +1,7 @@
 use anchor_lang::prelude::*;
 
 pub mod errors;
+pub mod events;
 pub mod instructions;
 pub mod state;
 
@@ -28,6 +29,7 @@ pub mod decexam {
         duration_seconds: i64,
         questions_content_hash: [u8; 32],
         questions_uri: String,
+        content_key_commitment: [u8; 32],
         answer_key_commitment: [u8; 32],
     ) -> Result<()> {
         instructions::initialize_test_session::handler(
@@ -41,6 +43,7 @@ pub mod decexam {
             duration_seconds,
             questions_content_hash,
             questions_uri,
+            content_key_commitment,
             answer_key_commitment,
         )
     }
@@ -121,7 +124,23 @@ pub mod decexam {
         instructions::submit_test::handler(ctx)
     }
 
+    /// Authority reveals the AES-256-GCM key needed to decrypt the question
+    /// paper, once the session is unlocked; verified on-chain against the
+    /// commitment made at test creation.
+    pub fn reveal_content_key(ctx: Context<RevealContentKey>, content_key: [u8; 32]) -> Result<()> {
+        instructions::reveal_content_key::handler(ctx, content_key)
+    }
+
+    /// One of the authorized multi-sig signers approves revealing the
+    /// answer key, once the exam has ended. Independent from
+    /// `approve_unlock`'s approvals -- this is the single most sensitive
+    /// action in the program, so it gets its own threshold gate.
+    pub fn approve_reveal(ctx: Context<ApproveReveal>) -> Result<()> {
+        instructions::approve_reveal::handler(ctx)
+    }
+
     /// Authority reveals the accepted-answer table (one or more chunks);
+    /// requires threshold `approve_reveal` approvals first, then is
     /// verified on-chain against the commitment made at test creation.
     pub fn reveal_answer_key(
         ctx: Context<RevealAnswerKey>,

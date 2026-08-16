@@ -6,7 +6,8 @@ import Badge from "../components/Badge";
 import { useTestSessionState } from "../hooks";
 import { useLog } from "../log";
 import { bytesEqual, canonicalizeAnswer, decodeAnswer } from "../answerKey";
-import { describeError, statusLabel } from "../solana";
+import { decryptPaper } from "../paperCrypto";
+import { describeError, sha256, statusLabel } from "../solana";
 import { storage } from "../storage";
 import { ensureStudentFunded, programForStudent } from "../studentIdentity";
 import { deriveStudentKeypair, fetchRegistration, type StudentRegistrationAccount } from "../rollNumber";
@@ -89,6 +90,7 @@ export default function TakeTest() {
 
   const [funded, setFunded] = useState(false);
   const [questions, setQuestions] = useState<Question[] | null>(null);
+  const [paperHashMismatch, setPaperHashMismatch] = useState(false);
   const [answers, setAnswers] = useState<RawAnswer[] | null>(null);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -103,12 +105,23 @@ export default function TakeTest() {
   }, [studentKeypair, log]);
 
   useEffect(() => {
-    if (!session?.isUnlocked || questions) return;
+    if (!session?.contentKeyRevealed || questions || paperHashMismatch) return;
     storage
       .get(session.questionsUri)
-      .then((bytes) => setQuestions(JSON.parse(new TextDecoder().decode(bytes)) as Question[]))
+      .then((ciphertext) => decryptPaper(ciphertext, new Uint8Array(session.questionsDecryptionKey)))
+      .then(async (plaintext) => {
+        const computed = await sha256(plaintext);
+        if (!bytesEqual(computed, new Uint8Array(session.questionsContentHash))) {
+          // Fails closed -- this page gates access to the exam itself, so a
+          // mismatch (tampered ciphertext, wrong key) must block, not warn.
+          setPaperHashMismatch(true);
+          log("error: question paper failed integrity verification -- do not take this exam");
+          return;
+        }
+        setQuestions(JSON.parse(new TextDecoder().decode(plaintext)) as Question[]);
+      })
       .catch((err) => log(`failed to load question paper: ${describeError(err)}`));
-  }, [session, questions, log]);
+  }, [session, questions, paperHashMismatch, log]);
 
   useEffect(() => {
     if (!questions || initialized.current) return;
@@ -292,7 +305,16 @@ export default function TakeTest() {
             {secondsUntilStart !== null && secondsUntilStart > 0 && `Starts in ${secondsUntilStart}s.`}
           </p>
         )}
-        {session?.isUnlocked && !questions && <p>loading questions...</p>}
+        {session?.isUnlocked && !session.contentKeyRevealed && (
+          <p className="hint">Waiting for the question-paper key to be revealed by the test creator...</p>
+        )}
+        {session?.contentKeyRevealed && !questions && !paperHashMismatch && <p>loading questions...</p>}
+        {paperHashMismatch && (
+          <p className="hint error">
+            The question paper failed integrity verification -- it does not match the hash committed at test
+            creation. Do not proceed; contact the test creator.
+          </p>
+        )}
         {session?.isUnlocked && !locked && !examOver && secondsLeft !== null && (
           <div
             className={

@@ -158,6 +158,41 @@ fn student_registration_allots_unique_roll_numbers() {
     assert!(res.is_ok(), "register_student(3) after unlock failed: {res:?}");
 }
 
+/// The question-paper content key can only be revealed once the session is
+/// unlocked, and once revealed matches the key the session was created
+/// with (proving the commit-reveal round-trips correctly).
+#[test]
+fn content_key_reveals_after_unlock() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    assert!(!ctx.session().content_key_revealed);
+
+    ctx.unlock_fully();
+    let res = ctx.reveal_content_key();
+    assert!(res.is_ok(), "reveal_content_key failed: {res:?}");
+
+    let session = ctx.session();
+    assert!(session.content_key_revealed);
+    assert_eq!(session.questions_decryption_key, ctx.content_key);
+}
+
+/// `reveal_answer_key` requires threshold `approve_reveal` approvals, same
+/// as `unlock_session` requires threshold `approve_unlock` approvals --
+/// this is the multi-sig extension covering the program's most sensitive
+/// action.
+#[test]
+fn reveal_answer_key_succeeds_once_reveal_threshold_met() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    ctx.unlock_fully();
+    let candidate = ctx.new_candidate();
+    ctx.submit_answer(&candidate, 0, vec![1]).unwrap();
+    ctx.end_test_after_window();
+
+    ctx.approve_reveal_fully();
+    let res = ctx.reveal_key();
+    assert!(res.is_ok(), "reveal_answer_key failed once threshold met: {res:?}");
+    assert!(ctx.session().key_revealed);
+}
+
 /// Sanity check that `QuestionAnswerKey` accepts multiple variants and both
 /// score as correct -- exercises the "fill-in-blank accepts several
 /// spellings" case explicitly.

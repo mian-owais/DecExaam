@@ -297,6 +297,105 @@ fn issue_certificate_rejects_double_issuance() {
 }
 
 #[test]
+fn reveal_content_key_rejects_before_unlock() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    let res = ctx.reveal_content_key();
+    assert_error(res, DecExamError::ContentKeyNotUnlocked);
+}
+
+#[test]
+fn reveal_content_key_rejects_wrong_key() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    ctx.unlock_fully();
+    let authority = ctx.authority.insecure_clone();
+    let res = ctx.reveal_content_key_as(&authority, [0u8; 32]);
+    assert_error(res, DecExamError::ContentKeyMismatch);
+}
+
+#[test]
+fn reveal_content_key_rejects_double_reveal() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    ctx.unlock_fully();
+    let res = ctx.reveal_content_key();
+    assert!(res.is_ok());
+    let res = ctx.reveal_content_key();
+    assert_error(res, DecExamError::ContentKeyAlreadyRevealed);
+}
+
+#[test]
+fn reveal_content_key_rejects_non_authority() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    ctx.unlock_fully();
+    let impostor = ctx.new_candidate();
+    let content_key = ctx.content_key;
+    let res = ctx.reveal_content_key_as(&impostor, content_key);
+    assert_error(res, DecExamError::UnauthorizedSigner);
+}
+
+#[test]
+fn approve_reveal_rejects_before_test_ended() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    ctx.unlock_fully();
+    let res = ctx.approve_reveal(0);
+    assert_error(res, DecExamError::TestNotEnded);
+}
+
+#[test]
+fn approve_reveal_rejects_unauthorized_signer() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    ctx.unlock_fully();
+    ctx.end_test_after_window();
+    let outsider = ctx.new_candidate();
+    let res = ctx.approve_reveal_as(&outsider);
+    assert_error(res, DecExamError::UnauthorizedSigner);
+}
+
+#[test]
+fn approve_reveal_rejects_double_approval() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    ctx.unlock_fully();
+    ctx.end_test_after_window();
+    let res = ctx.approve_reveal(0);
+    assert!(res.is_ok());
+    let res = ctx.approve_reveal(0);
+    assert_error(res, DecExamError::AlreadyApproved);
+}
+
+#[test]
+fn reveal_answer_key_rejects_without_reveal_approvals() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    ctx.unlock_fully();
+    let candidate = ctx.new_candidate();
+    ctx.submit_answer(&candidate, 0, vec![1]).unwrap();
+    ctx.end_test_after_window();
+
+    let table = ctx.answer_key_table.clone();
+    let salt = ctx.salt;
+    let authority = ctx.authority.insecure_clone();
+    // No approve_reveal calls at all -- 0 of threshold 2.
+    let res = ctx.reveal_key_chunk_no_approve_as(&authority, 0, table, salt);
+    assert_error(res, DecExamError::RevealApprovalsNotMet);
+}
+
+#[test]
+fn reveal_answer_key_rejects_partial_reveal_approvals() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    ctx.unlock_fully();
+    let candidate = ctx.new_candidate();
+    ctx.submit_answer(&candidate, 0, vec![1]).unwrap();
+    ctx.end_test_after_window();
+
+    let res = ctx.approve_reveal(0); // only 1 of 2 required
+    assert!(res.is_ok());
+
+    let table = ctx.answer_key_table.clone();
+    let salt = ctx.salt;
+    let authority = ctx.authority.insecure_clone();
+    let res = ctx.reveal_key_chunk_no_approve_as(&authority, 0, table, salt);
+    assert_error(res, DecExamError::RevealApprovalsNotMet);
+}
+
+#[test]
 fn initialize_rejects_invalid_threshold() {
     let res = common::try_new_session_with_invalid_params(
         /* threshold */ 0,

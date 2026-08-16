@@ -1,6 +1,7 @@
 use anchor_lang::prelude::*;
 
 use crate::errors::DecExamError;
+use crate::events::StudentRegistered;
 use crate::state::*;
 
 /// Permissionless counterpart to `register_student`: a candidate registers
@@ -38,6 +39,13 @@ pub fn handler(
     cnic_marker.test_session = test_session.key();
     cnic_marker.roll_number = roll_number;
     cnic_marker.bump = ctx.bumps.cnic_marker;
+
+    emit!(StudentRegistered {
+        test_session: test_session.key(),
+        roll_number,
+        self_registered: true,
+        registered_at: Clock::get()?.unix_timestamp,
+    });
 
     Ok(())
 }

@@ -77,10 +77,12 @@ that flag from the script if you want it.
    goes straight to Gemini as part of the request), and questions are
    grounded in what the document actually says rather than general
    knowledge about a topic name. Set the signer threshold, exam duration,
-   and a salt. On submit, the question paper
-   (no answers) is uploaded to a local mock storage backend standing in
-   for IPFS/Arweave, and only a commitment hash of the answer key goes
-   on-chain -- your connected wallet becomes the authority.
+   and a salt. On submit, the question paper (no answers) is encrypted in
+   the browser (AES-256-GCM) and only that ciphertext is uploaded to a
+   local mock storage backend standing in for IPFS/Arweave -- the storage
+   layer itself never sees plaintext. Only commitment hashes go on-chain:
+   the plaintext paper's `sha256`, the decryption key's `sha256`, and the
+   answer key's commitment -- your connected wallet becomes the authority.
 2. **Register students** (`/session/:pda/register`, wallet required) --
    enter a name and CNIC (or equivalent government ID) per student; each
    gets the next available roll number, recorded on-chain as an
@@ -104,7 +106,10 @@ that flag from the script if you want it.
    distinct connected wallets to hit the threshold, then *Unlock session*
    (enabled once the threshold is met and the scheduled start time has
    passed; permissionless, anyone can call it). This opens one shared exam
-   window (`start_time .. start_time + duration`) for every student.
+   window (`start_time .. start_time + duration`) for every student. Then
+   click *Reveal question-paper key* (only available in the browser that
+   ran step 1, verified on-chain against its commitment) -- students can't
+   decrypt and read the paper until this happens.
 4. **Take the test** (`/session/:pda/take`, no wallet) -- a student enters
    their roll number to begin (or opens a link with `?roll=N` already
    filled in). Every question is available immediately; they can jump
@@ -112,16 +117,22 @@ that flag from the script if you want it.
    click **Submit test** or the shared window closes -- whichever comes
    first locks their submission for good.
 5. **Finish** (dashboard) -- once the window closes, *End test*
-   (permissionless, time-gated), then *Reveal answer key* (verified
-   on-chain against the commitment from step 1, and only available in the
-   browser that ran step 1 -- the plaintext key never touches the chain
-   until reveal), then *Score submission* for any candidate pubkey.
+   (permissionless, time-gated), then enough distinct connected wallets
+   click *Approve reveal* (a separate multi-sig threshold from unlock's --
+   this is the single most sensitive action in the program), then *Reveal
+   answer key* (verified on-chain against the commitment from step 1, and
+   only available in the browser that ran step 1 -- the plaintext key
+   never touches the chain until reveal), then *Score submission* for any
+   candidate pubkey. All of this is also available bundled into one
+   *Finalize* click, batched into as few wallet approvals as possible.
 6. **Results** (`/session/:pda/results`, no wallet, works for anyone) --
    shows the answer-key commitment and, once revealed, recomputes
    `sha256(revealed key || salt)` in the browser and checks it against
    that commitment (a green "Verified" means the key really is what was
    committed before the exam started, with nothing swapped in between) --
-   this part needs no roll number and is visible to anyone. Below it, a
+   this part needs no roll number and is visible to anyone. Once the
+   question-paper key is revealed, it similarly decrypts the paper and
+   recomputes its `sha256` against the commitment from step 1. Below it, a
    student looks up their own result with just their roll number: a
    per-question correct/incorrect breakdown and total score. Further down,
    a "Class results" table lists every registered student's score at
@@ -143,6 +154,13 @@ that flag from the script if you want it.
    the account from the chain, and re-derives the student's roll number
    from the roster, so a certificate can be verified from the image alone,
    independent of which session's page it's uploaded on.
+8. **Audit log** (dashboard: *Audit log* tile, wallet required) -- every
+   significant on-chain event the session has emitted (initialized,
+   unlocked, keys revealed, students registered/removed, certificates
+   issued, closed), reconstructed straight from transaction logs, newest
+   first, downloadable as CSV. This is the program's own record of what
+   happened and when -- independent of the activity log drawer, which is
+   only this browser's local UI history.
 
 The dashboard polls the program every 2s via a read-only connection, so it
 works even with no wallet connected -- and shows live status, approvals,

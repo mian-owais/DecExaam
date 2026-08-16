@@ -1,6 +1,7 @@
 use anchor_lang::prelude::*;
 
 use crate::errors::DecExamError;
+use crate::events::CertificateIssued;
 use crate::state::*;
 
 /// Authority issues a completion certificate for a scored candidate. The
@@ -19,6 +20,15 @@ pub fn handler(ctx: Context<IssueCertificate>) -> Result<()> {
     certificate.question_count = test_session.question_count;
     certificate.issued_at = Clock::get()?.unix_timestamp;
     certificate.bump = ctx.bumps.certificate;
+
+    emit!(CertificateIssued {
+        test_session: certificate.test_session,
+        candidate: certificate.candidate,
+        score: certificate.score,
+        question_count: certificate.question_count,
+        issued_at: certificate.issued_at,
+    });
+
     Ok(())
 }
 

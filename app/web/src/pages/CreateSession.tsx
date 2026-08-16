@@ -7,10 +7,12 @@ import QuestionEditor, { Draft, newDraft } from "../components/QuestionEditor";
 import AiQuestionPanel from "../components/AiQuestionPanel";
 import { useLog } from "../log";
 import { saveAnswerKey } from "../answerKeyStore";
+import { savePaperKey } from "../paperKeyStore";
 import { saveRecentSession } from "../recentSession";
 import { answerKeyCommitment, canonicalizeAnswerKeyEntry } from "../answerKey";
+import { encryptPaper } from "../paperCrypto";
 import { storage } from "../storage";
-import { describeError, programFor, testSessionPda } from "../solana";
+import { describeError, programFor, sha256, testSessionPda } from "../solana";
 import { MAX_QUESTIONS, type Question, type QuestionType } from "../questionTypes";
 
 // Mirrors MAX_SESSION_NAME_LEN in programs/decexam/src/state.rs.
@@ -142,7 +144,15 @@ export default function CreateSession() {
 
       const questions: Question[] = drafts.map((d) => d.question);
       const paperBytes = new TextEncoder().encode(JSON.stringify(questions));
-      const { uri: questionsUri, hash: questionsContentHash } = await storage.put(paperBytes);
+      // Hash the plaintext (checked client-side once the content key is
+      // revealed -- see ResultsPage.tsx/TakeTest.tsx), then encrypt before
+      // upload: the storage layer only ever sees ciphertext, so serving it
+      // to anyone at any time reveals nothing until the key is separately
+      // revealed via reveal_content_key.
+      const questionsContentHash = await sha256(paperBytes);
+      const { key: contentKey, ciphertext } = await encryptPaper(paperBytes);
+      const { uri: questionsUri } = await storage.put(ciphertext);
+      const contentKeyCommitment = await sha256(contentKey);
 
       const table = drafts.map((d) => canonicalizeAnswerKeyEntry(d.answerKey));
       const salt = hexToBytes(saltHex);
@@ -165,6 +175,7 @@ export default function CreateSession() {
           new anchor.BN(durationMinutes * 60),
           Array.from(questionsContentHash),
           questionsUri,
+          Array.from(contentKeyCommitment),
           Array.from(commitment)
         )
         .accounts({ authority: publicKey })
@@ -176,6 +187,7 @@ export default function CreateSession() {
         drafts.map((d) => d.answerKey),
         salt
       );
+      savePaperKey(pda, contentKey);
       saveRecentSession(pda.toBase58());
       log(`test session initialized: ${pda.toBase58()}`);
       navigate(`/session/${pda.toBase58()}`);

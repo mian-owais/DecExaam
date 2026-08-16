@@ -1,6 +1,7 @@
 use anchor_lang::prelude::*;
 
 use crate::errors::DecExamError;
+use crate::events::SessionUnlocked;
 use crate::state::*;
 
 /// Permissionless: anyone can trigger the unlock once conditions are met.
@@ -22,6 +23,14 @@ pub fn handler(ctx: Context<UnlockSession>) -> Result<()> {
 
     test_session.is_unlocked = true;
     test_session.status = TestStatus::Unlocked;
+
+    emit!(SessionUnlocked {
+        test_session: test_session.key(),
+        approvals_count: test_session.approvals.len() as u8,
+        threshold: test_session.threshold,
+        unlocked_at: now,
+    });
+
     Ok(())
 }
 

@@ -15,6 +15,7 @@ import RegisterSelf from "./pages/RegisterSelf";
 import TakeTest from "./pages/TakeTest";
 import ResultsPage from "./pages/ResultsPage";
 import CertificatePage from "./pages/CertificatePage";
+import AuditLog from "./pages/AuditLog";
 import { useRole } from "./role";
 
 /** No role chosen yet (fresh visit, or after "switch role") -- send to the login/role picker before anything else. */
@@ -131,6 +132,14 @@ export default function App() {
         />
         <Route path="/session/:pda/results" element={<ResultsPage />} />
         <Route path="/session/:pda/certificate" element={<CertificatePage />} />
+        <Route
+          path="/session/:pda/audit"
+          element={
+            <RequireCreator>
+              <AuditLog />
+            </RequireCreator>
+          }
+        />
       </Route>
     </Routes>
   );

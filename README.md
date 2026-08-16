@@ -67,10 +67,12 @@ national exam — nothing here is classroom-specific except the labels.
 
 1. **Create** — a teacher builds the test in the browser (any question
    type, mixed freely), sets a signer threshold, a scheduled start time,
-   and a shared exam duration. The question paper is uploaded to storage;
-   only a `sha256` commitment of the answer key and a content hash of the
-   paper go on-chain. The plaintext answer key never touches the chain
-   until reveal.
+   and a shared exam duration. The question paper is encrypted client-side
+   and only the ciphertext is uploaded to storage; a `sha256` commitment of
+   the plaintext paper, a `sha256` commitment of its decryption key, and a
+   commitment of the answer key all go on-chain. Neither the plaintext
+   paper's decryption key nor the plaintext answer key ever touch the
+   chain until their respective reveal.
 2. **Register** — the teacher registers students by name and CNIC (or
    equivalent government ID); each gets the next unique roll number
    (PDA-seeded, so duplicate roll numbers are impossible by construction).
@@ -88,7 +90,10 @@ national exam — nothing here is classroom-specific except the labels.
 3. **Unlock** — enough of the configured multi-sig signers approve, and
    once the scheduled start time arrives, unlocking is permissionless:
    anyone can trigger it once both conditions are met. This opens one
-   shared exam window for every student.
+   shared exam window for every student. The teacher then reveals the
+   question paper's decryption key from the dashboard, verified on-chain
+   against its commitment from step 1 — only after this can students
+   actually decrypt and read the paper.
 4. **Take the test** — a student enters their roll number (their *only*
    credential — see the security note in [app/web/README.md](app/web/README.md))
    and gets every question at once: free navigation, revisit and change
@@ -97,10 +102,13 @@ national exam — nothing here is classroom-specific except the labels.
    always reconstructs the same signer, on any device, with nothing stored
    client-side. A submission locks the instant the student clicks
    **Submit test** or the exam window closes, whichever comes first.
-5. **Score** — after the window closes, the teacher ends the test, reveals
-   the answer key (verified on-chain against the commitment from step 1),
-   and scores students — again batched into as few wallet approvals as
-   possible, skipping anyone who never submitted.
+5. **Score** — after the window closes, the teacher ends the test; enough
+   configured signers approve the reveal (a separate multi-sig threshold
+   from unlock's, since this is the single most sensitive action in the
+   program); the teacher then reveals the answer key (verified on-chain
+   against the commitment from step 1) and scores students — again batched
+   into as few wallet approvals as possible, skipping anyone who never
+   submitted.
 6. **Results** — the results page shows the pre-test commitment to anyone
    (no wallet, no lookup needed), then, once revealed, recomputes
    `sha256(revealed key || salt)` client-side and confirms it matches —
@@ -126,7 +134,7 @@ programs/decexam/         Anchor program (Rust) — all on-chain logic
   src/instructions/       one file per instruction
   src/state.rs            account definitions, size-bounding constants
   src/errors.rs           program error codes
-  tests/                  litesvm-based integration tests (33 tests)
+  tests/                  litesvm-based integration tests (45 tests)
 
 app/                      local surfpool validator launcher (`npm run validator`)
 app/web/                  React + wallet-adapter browser app (see app/web/README.md)
@@ -139,13 +147,22 @@ app/web/                  React + wallet-adapter browser app (see app/web/README
 | `initialize_test_session` | authority | Create a session: signer set, threshold, schedule, content hash, answer-key commitment |
 | `approve_unlock` | any configured signer | Cast one multi-sig approval |
 | `unlock_session` | anyone (permissionless) | Opens the exam window once threshold + start time are both met |
+| `reveal_content_key` | authority | Publish the question paper's decryption key, verified against its on-chain commitment, once unlocked |
 | `register_student` | authority | Allot a unique roll number to a student, rejecting a duplicate CNIC hash for this session |
 | `submit_answer` | student (derived key) | Upsert an answer for any question, any order, until locked |
 | `submit_test` | student (derived key) | Lock a submission early |
 | `end_test` | anyone (permissionless) | Close the session once the exam window has elapsed |
-| `reveal_answer_key` | authority | Publish the answer-key table, verified against the on-chain commitment |
+| `approve_reveal` | any configured signer | Cast one multi-sig approval to reveal the answer key -- independent from `approve_unlock` |
+| `reveal_answer_key` | authority | Publish the answer-key table, once threshold `approve_reveal` approvals are in, verified against the on-chain commitment |
 | `score_submission` | anyone (permissionless) | Compare a submission against the revealed key and record the score |
 | `issue_certificate` | authority | Issue a completion certificate for a scored candidate |
+
+Every instruction that changes a session's state also emits an on-chain
+event (`SessionInitialized`, `SessionUnlocked`, `ContentKeyRevealed`,
+`AnswerKeyRevealed`, `StudentRegistered`, `StudentRemoved`,
+`CertificateIssued`, `SessionClosed`) -- the creator-only **Audit log** page
+reconstructs a session's full history straight from these, independent of
+this browser's own local activity log.
 
 ## Getting started
 
@@ -179,13 +196,16 @@ page.
 
 ## Design notes
 
-- **Question secrecy is integrity-only, not encrypted.** Content is
-  uploaded in the clear at creation; the on-chain hash proves it wasn't
-  swapped later. The app simply doesn't fetch/render it before unlock —
-  an app-level gate, not a cryptographic one. This keeps the design free
-  of key management at the cost of a technically sophisticated person with
-  the raw storage URI being able to read questions before the official
-  unlock time.
+- **Question secrecy is actually confidential, not just an app-level
+  gate.** The question paper is encrypted client-side (AES-256-GCM) before
+  upload, so the storage layer only ever holds ciphertext — safe to serve
+  to anyone at any time. The decryption key is committed on-chain
+  (`sha256(key)`) at creation and withheld until the teacher explicitly
+  calls `reveal_content_key` post-unlock, the same commit-reveal shape
+  already used for the answer key; the plaintext hash committed alongside
+  it is then checked client-side once the key is revealed (results/take
+  pages recompute `sha256` of the decrypted paper and compare), so a
+  tampered upload or wrong key is caught rather than silently rendered.
 - **Minimal on-chain storage.** Both the revealed answer key and every
   submitted answer are small bounded byte buffers (an option index, a
   normalized short word, ordered match indices) — never hashes, since a
