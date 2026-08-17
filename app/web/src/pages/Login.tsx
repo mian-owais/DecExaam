@@ -1,23 +1,105 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import CommitRevealDemo from "../components/CommitRevealDemo";
 import CountUp from "../components/CountUp";
 import Icon from "../components/Icon";
 import Reveal from "../components/Reveal";
 import { useRole } from "../role";
+import "./Login.css";
 
 type IconName = Parameters<typeof Icon>[0]["name"];
 type Blurb = { icon: IconName; title: string; body: string };
 type Tone = "accent" | "success" | "warning" | "danger";
 
-const HERO_BENEFITS = [
-  "No wallet needed for students",
-  "Answer key hashed on-chain before the exam opens",
-  "Certificates verifiable on-chain, independent of DecExam itself",
+const PIPELINE: { icon: IconName; label: string }[] = [
+  { icon: "plus", label: "Create" },
+  { icon: "unlock", label: "Commit" },
+  { icon: "edit", label: "Exam" },
+  { icon: "check", label: "Reveal" },
+  { icon: "bar", label: "Score" },
+  { icon: "shield", label: "Verify" },
 ];
 
-// Real, verifiable facts about the program itself -- not adoption/usage
-// numbers, since this is a reference implementation, not a service with
-// real deployed users to cite.
+type SourcedStat = { icon: IconName; value: number; suffix: string; label: string; source: string };
+
+// Deliberately real, attributable organizations rather than an invented
+// "N testing agencies worldwide" figure -- there's no register of testing
+// agencies to count. These are anchors we can actually cite.
+const SCALE_STATS: SourcedStat[] = [
+  {
+    icon: "shield",
+    value: 2,
+    suffix: "M+",
+    label: "students assessed annually by Cambridge International, across 160 countries",
+    source: "Cambridge International",
+  },
+  {
+    icon: "activity",
+    value: 25,
+    suffix: "M+",
+    label: "exam hours delivered annually by Prometric",
+    source: "Prometric",
+  },
+  {
+    icon: "grid",
+    value: 8,
+    suffix: "K+",
+    label: "Prometric testing centers, across 180+ countries",
+    source: "Prometric",
+  },
+];
+
+// Sourced from a decade-plus investigation into India's own documented
+// exam-fraud record (see citation below) -- deliberately NOT presented as
+// global figures. There's no verified global count of exam candidates,
+// testing agencies, or fraud losses; India is the one place this has
+// actually been tracked systematically enough to cite.
+const DOCUMENTED_STATS: SourcedStat[] = [
+  {
+    icon: "fileX",
+    value: 220,
+    suffix: "",
+    label: "documented exam-fraud incidents in India, 2005-2026",
+    source: "The Wire",
+  },
+  { icon: "users", value: 100, suffix: "M+", label: "students affected (~10 crore), across 21 states", source: "The Wire" },
+  {
+    icon: "alert",
+    value: 70,
+    suffix: "%",
+    label: "of post-2015 cases are paper leaks, up from 32% before",
+    source: "The Wire",
+  },
+];
+
+const TRUST_ROWS: { label: string; traditional: string; decexam: string }[] = [
+  {
+    label: "Question paper",
+    traditional: "Trust the organization's storage.",
+    decexam: "Encrypted client-side; the key stays withheld until unlock.",
+  },
+  {
+    label: "Answer key",
+    traditional: "Trust that it wasn't quietly changed.",
+    decexam: "Committed on-chain before the exam opens.",
+  },
+  {
+    label: "Scoring",
+    traditional: "Trust the organization's software.",
+    decexam: "Deterministic, public program logic -- same rules, every candidate.",
+  },
+  {
+    label: "Results",
+    traditional: "Trust the organization's database.",
+    decexam: "Recorded on-chain, independently readable by anyone.",
+  },
+  {
+    label: "Certificate",
+    traditional: "Trust the organization's verification portal.",
+    decexam: "Verified by fetching the on-chain account directly.",
+  },
+];
+
 const STATS: { icon: IconName; value: number; suffix: string; label: string }[] = [
   { icon: "grid", value: 13, suffix: "", label: "on-chain program instructions" },
   { icon: "activity", value: 8, suffix: "", label: "on-chain event types emitted" },
@@ -53,7 +135,7 @@ const FLOW_STEPS: Blurb[] = [
   },
 ];
 
-const FEATURES: (Blurb & { tone: Tone })[] = [
+const GUARANTEES: (Blurb & { tone: Tone })[] = [
   {
     icon: "unlock",
     tone: "accent",
@@ -84,7 +166,7 @@ const FEATURES: (Blurb & { tone: Tone })[] = [
 // several countries and failure modes (a leaked paper, a captured testing
 // body, a bribed proctor, an organized cheating ring), so the point isn't
 // "one bad actor" but that centralization itself is the common thread.
-const CRISIS_CASES: Blurb[] = [
+const WHY_IT_MATTERS: Blurb[] = [
   {
     icon: "fileX",
     title: "Paper leaks, again and again",
@@ -107,10 +189,13 @@ const CRISIS_CASES: Blurb[] = [
   },
 ];
 
+function scrollToId(id: string) {
+  document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
 export default function Login() {
   const navigate = useNavigate();
   const { setRole } = useRole();
-  const [highlightedRole, setHighlightedRole] = useState<"creator" | "taker" | null>(null);
   const [activeStep, setActiveStep] = useState(0);
   const step = FLOW_STEPS[activeStep];
 
@@ -120,216 +205,435 @@ export default function Login() {
   };
 
   return (
-    <>
-      <section className="hero">
-        <div className="hero-copy">
-          <p className="hero-eyebrow">Decentralized Examination</p>
-          <h2>
-            Exams, run <span className="hero-highlight">on-chain.</span>
-          </h2>
-          <p>
-            Author multi-type tests with a hash-committed answer key, run them with zero wallet friction for
-            students, and score immediately and deterministically once the key is revealed.
-          </p>
-          <ul className="hero-benefits">
-            {HERO_BENEFITS.map((b) => (
-              <li className="hero-benefit" key={b}>
-                <span className="hero-benefit-icon">
-                  <Icon name="check" size={12} />
-                </span>
-                {b}
-              </li>
-            ))}
-          </ul>
-          <div className="hero-role-toggle" role="group" aria-label="Highlight your role below">
-            <button
-              type="button"
-              className={`hero-role-pill ${highlightedRole === "creator" ? "active" : ""}`}
-              onClick={() => setHighlightedRole((r) => (r === "creator" ? null : "creator"))}
-            >
-              I'm a teacher
+    <div className="landing">
+      <nav className="landing-nav">
+        <div className="landing-nav-inner">
+          <span className="landing-logo">
+            <span className="landing-logo-mark">D</span>DecExam
+          </span>
+          <div className="landing-nav-links">
+            <button className="landing-nav-link" type="button" onClick={() => scrollToId("how-it-works")}>
+              How it works
             </button>
-            <button
-              type="button"
-              className={`hero-role-pill ${highlightedRole === "taker" ? "active" : ""}`}
-              onClick={() => setHighlightedRole((r) => (r === "taker" ? null : "taker"))}
-            >
-              I'm a student
+            <button className="landing-nav-link" type="button" onClick={() => scrollToId("security")}>
+              Security
+            </button>
+            <button className="landing-nav-link" type="button" onClick={() => scrollToId("why-it-matters")}>
+              Why it matters
             </button>
           </div>
-          <p className="hint" style={{ marginTop: 10 }}>
-            Choose how you're using DecExam, and whether this is your first time.
+          <button className="landing-nav-cta" type="button" onClick={() => scrollToId("get-started")}>
+            Get started
+          </button>
+        </div>
+      </nav>
+
+      <div className="landing-meta-strip">
+        <span>Vol. 01 -- on-chain examinations</span>
+        <span>Solana · tamper-evident · certified</span>
+      </div>
+
+      <header className="landing-hero">
+        <div className="landing-hero-copy">
+          <p className="landing-eyebrow">Examinations, without the trusted middleman</p>
+          <h1 className="landing-headline">
+            Exams you don't have to <span className="landing-headline-italic">trust.</span>
+          </h1>
+          <p className="landing-sub">
+            DecExam is a decentralized examination platform that makes question papers, answer keys, scoring,
+            results, and certificates independently verifiable -- built on Solana, but nothing here requires
+            students to know that.
           </p>
+          <div className="landing-hero-actions">
+            <button className="landing-btn-primary" onClick={() => scrollToId("get-started")}>
+              Launch DecExam
+            </button>
+            <button className="landing-btn-outline" type="button" onClick={() => scrollToId("how-it-works")}>
+              Explore how it works
+            </button>
+          </div>
         </div>
 
-        <div className="home-top-row">
-          <section className={`card role-card ${highlightedRole === "creator" ? "role-card-highlight" : ""}`}>
-            <span className="role-card-icon">
-              <Icon name="edit" size={20} />
-            </span>
-            <h2>Test Creator</h2>
-            <p className="hint">Author sessions, manage the roster, and run the exam lifecycle. Needs a wallet.</p>
-            <div className="row wrap">
-              <button type="button" onClick={() => go("creator", "register")}>
-                Register
-              </button>
-              <button type="button" onClick={() => go("creator", "login")}>
-                Login
-              </button>
-            </div>
-          </section>
-
-          <section className={`card role-card ${highlightedRole === "taker" ? "role-card-highlight" : ""}`}>
-            <span className="role-card-icon">
-              <Icon name="users" size={20} />
-            </span>
-            <h2>Test Taker</h2>
-            <p className="hint">
-              Register for a test and answer questions. No wallet, no password -- just your name.
-            </p>
-            <div className="row wrap">
-              <button type="button" onClick={() => go("taker", "register")}>
-                Register
-              </button>
-              <button type="button" onClick={() => go("taker", "login")}>
-                Login
-              </button>
-            </div>
-          </section>
+        <div className="landing-hero-visual">
+          <div className="landing-pipeline">
+            {PIPELINE.map((p, i) => (
+              <div className="landing-pipeline-step" style={{ animationDelay: `${i * 120}ms` }} key={p.label}>
+                <span className="landing-pipeline-icon">
+                  <Icon name={p.icon} size={16} />
+                </span>
+                <span className="landing-pipeline-label">{p.label}</span>
+              </div>
+            ))}
+          </div>
         </div>
-      </section>
+      </header>
 
-      <Reveal>
-        <section className="stat-strip-section">
-          <div className="stat-strip">
-            {STATS.map((s) => (
-              <div className="stat-strip-item" key={s.label}>
-                <span className="stat-strip-icon">
+      <div className="landing-band landing-band-alt" id="by-the-numbers">
+        <Reveal className="landing-section">
+          <span className="landing-section-eyebrow">
+            <Icon name="bar" size={14} /> By the numbers
+          </span>
+          <h2 className="landing-section-title">The examination system has a trust problem</h2>
+          <p className="landing-section-desc">
+            Cambridge International alone assesses close to two million students a year, in 160 countries.
+            Prometric delivers exams to seven million more. At that scale, when something goes wrong, the evidence
+            is usually controlled by the same institution the process is supposed to be checking.
+          </p>
+
+          <p className="landing-subheading">The scale</p>
+          <div className="landing-stat-strip">
+            {SCALE_STATS.map((s) => (
+              <div className="landing-stat" key={s.label}>
+                <span className="landing-stat-icon">
                   <Icon name={s.icon} size={18} />
                 </span>
                 <div>
-                  <div className="stat-strip-value">
+                  <div className="landing-stat-value">
                     <CountUp to={s.value} suffix={s.suffix} />
                   </div>
-                  <div className="stat-strip-label">{s.label}</div>
+                  <div className="landing-stat-label">{s.label}</div>
+                  <div className="landing-stat-source">Source: {s.source}</div>
                 </div>
               </div>
             ))}
           </div>
-        </section>
-      </Reveal>
 
-      <Reveal>
-        <section className="flow-section">
-          <div className="section-heading">
-            <span className="section-eyebrow">
-              <Icon name="activity" size={14} /> How it works
-            </span>
-            <h2>Five steps, start to finish</h2>
-            <p>Click through each one to see what actually happens on-chain.</p>
+          <p className="landing-subheading">The documented problem -- India</p>
+          <div className="landing-stat-strip">
+            {DOCUMENTED_STATS.map((s) => (
+              <div className="landing-stat" key={s.label}>
+                <span className="landing-stat-icon">
+                  <Icon name={s.icon} size={18} />
+                </span>
+                <div>
+                  <div className="landing-stat-value">
+                    <CountUp to={s.value} suffix={s.suffix} />
+                  </div>
+                  <div className="landing-stat-label">{s.label}</div>
+                  <div className="landing-stat-source">Source: {s.source}</div>
+                </div>
+              </div>
+            ))}
           </div>
-          <div className="flow-tabs" role="tablist" aria-label="Exam lifecycle steps">
+
+          <p className="landing-subheading">The trend, and the accountability gap</p>
+          <div className="landing-chart-grid">
+            <div className="landing-trend-card">
+              <p className="landing-trend-title">Reported exam security breaches -- England</p>
+              <div className="landing-trend-bars">
+                <div className="landing-trend-bar-col">
+                  <span className="landing-trend-bar-value">70</span>
+                  <div className="landing-trend-bar landing-trend-bar-before" style={{ height: "69%" }} />
+                  <span className="landing-trend-bar-label">2024</span>
+                </div>
+                <div className="landing-trend-bar-col">
+                  <span className="landing-trend-bar-value">102</span>
+                  <div className="landing-trend-bar landing-trend-bar-after" style={{ height: "100%" }} />
+                  <span className="landing-trend-bar-label">2025</span>
+                </div>
+              </div>
+              <p className="landing-trend-delta">+45.7% in one year</p>
+              <p className="landing-stat-source" style={{ marginTop: 8 }}>
+                Ofqual-regulated GCSE, AS and A level assessments in England only -- not a measure of global exam
+                fraud. Source: Ofqual Delivery Report 2025.
+              </p>
+            </div>
+
+            <div className="landing-trend-card">
+              <p className="landing-trend-title">Outcome of 45 major India paper-leak cases, 2002-2025</p>
+              <div className="landing-outcome-bar">
+                <div className="landing-outcome-segment landing-outcome-segment-convicted" style={{ width: "4.4%" }} />
+                <div className="landing-outcome-segment landing-outcome-segment-pending" style={{ width: "95.6%" }}>
+                  43 no conviction
+                </div>
+              </div>
+              <div className="landing-outcome-legend">
+                <span className="landing-outcome-legend-item">
+                  <span className="landing-outcome-legend-dot landing-outcome-legend-dot-convicted" />2 of 45 cases
+                  resulted in a conviction
+                </span>
+                <span className="landing-outcome-legend-item">
+                  <span className="landing-outcome-legend-dot landing-outcome-legend-dot-pending" />
+                  43 had not, at the time of the investigation
+                </span>
+              </div>
+              <p className="landing-stat-source" style={{ marginTop: 10 }}>
+                Cases with at least 100,000 candidates each. Source: The Indian Express investigation.
+              </p>
+            </div>
+          </div>
+        </Reveal>
+      </div>
+
+      <div className="landing-band" id="trust">
+        <Reveal className="landing-section">
+          <span className="landing-section-eyebrow">
+            <Icon name="eyeOff" size={14} /> The trust problem
+          </span>
+          <h2 className="landing-section-title">What are you actually trusting?</h2>
+          <p className="landing-section-desc">
+            It isn't about who runs the exam -- it's whether any of this can be independently checked, by anyone,
+            without asking permission.
+          </p>
+          <div className="landing-trust-table">
+            <div className="landing-trust-row landing-trust-header">
+              <span>Capability</span>
+              <span>Traditional system</span>
+              <span>DecExam</span>
+            </div>
+            {TRUST_ROWS.map((r) => (
+              <div className="landing-trust-row" key={r.label}>
+                <span className="landing-trust-label">{r.label}</span>
+                <span className="landing-trust-traditional">{r.traditional}</span>
+                <span className="landing-trust-decexam">
+                  <Icon name="check" size={13} />
+                  {r.decexam}
+                </span>
+              </div>
+            ))}
+          </div>
+        </Reveal>
+      </div>
+
+      <div className="landing-band landing-band-alt" id="how-it-works">
+        <Reveal className="landing-section">
+          <span className="landing-section-eyebrow">
+            <Icon name="activity" size={14} /> How it works
+          </span>
+          <h2 className="landing-section-title">Five steps, start to finish</h2>
+          <p className="landing-section-desc">Click through each one to see what actually happens on-chain.</p>
+          <div className="landing-tabs" role="tablist" aria-label="Exam lifecycle steps">
             {FLOW_STEPS.map((s, i) => (
               <button
                 key={s.title}
                 type="button"
                 role="tab"
                 aria-selected={activeStep === i}
-                className={`flow-tab ${activeStep === i ? "active" : ""}`}
+                className={`landing-tab ${activeStep === i ? "active" : ""}`}
                 onClick={() => setActiveStep(i)}
               >
-                <span className="flow-tab-num">{i + 1}</span>
+                <span className="landing-tab-num">{i + 1}</span>
                 {s.title}
               </button>
             ))}
           </div>
-          <div className="flow-progress-track">
-            <div className="flow-progress-fill" style={{ width: `${((activeStep + 1) / FLOW_STEPS.length) * 100}%` }} />
+          <div className="landing-progress-track">
+            <div
+              className="landing-progress-fill"
+              style={{ width: `${((activeStep + 1) / FLOW_STEPS.length) * 100}%` }}
+            />
           </div>
-          <div className="flow-detail" key={activeStep} role="tabpanel">
-            <span className="flow-detail-icon">
+          <div className="landing-detail" key={activeStep} role="tabpanel">
+            <span className="landing-detail-icon">
               <Icon name={step.icon} size={20} />
             </span>
             <div>
-              <p className="flow-detail-title">{step.title}</p>
-              <p className="flow-detail-body">{step.body}</p>
+              <p className="landing-detail-title">{step.title}</p>
+              <p className="landing-detail-body">{step.body}</p>
             </div>
           </div>
-        </section>
-      </Reveal>
+        </Reveal>
+      </div>
 
-      <Reveal>
-        <section className="feature-section">
-          <div className="section-heading">
-            <span className="section-eyebrow">
-              <Icon name="shield" size={14} /> What makes it trustworthy
-            </span>
-            <h2>Not a promise -- a mechanism</h2>
-            <p>
-              Each of these is a specific piece of the design, independently verifiable, not a policy anyone has to
-              take on faith.
-            </p>
+      <div className="landing-band" id="demo">
+        <Reveal className="landing-section">
+          <span className="landing-section-eyebrow">
+            <Icon name="unlock" size={14} /> Try it yourself
+          </span>
+          <h2 className="landing-section-title">Don't trust it. Verify it.</h2>
+          <p className="landing-section-desc">
+            This runs the same SHA-256 commit-reveal DecExam uses for the real answer key -- entirely in your
+            browser, right now. Commit an answer key, edit it, then reveal -- and watch tampering get caught.
+          </p>
+          <CommitRevealDemo />
+        </Reveal>
+      </div>
+
+      <div className="landing-band landing-band-alt">
+        <Reveal className="landing-section">
+          <div className="landing-stat-strip">
+            {STATS.map((s) => (
+              <div className="landing-stat" key={s.label}>
+                <span className="landing-stat-icon">
+                  <Icon name={s.icon} size={18} />
+                </span>
+                <div>
+                  <div className="landing-stat-value">
+                    <CountUp to={s.value} suffix={s.suffix} />
+                  </div>
+                  <div className="landing-stat-label">{s.label}</div>
+                </div>
+              </div>
+            ))}
           </div>
-          <div className="feature-grid">
-            {FEATURES.map((f) => (
-              <div className="feature-card" key={f.title}>
-                <span className={`feature-card-icon feature-card-icon-${f.tone}`}>
+        </Reveal>
+      </div>
+
+      <div className="landing-band" id="security">
+        <Reveal className="landing-section">
+          <span className="landing-section-eyebrow">
+            <Icon name="shield" size={14} /> Security
+          </span>
+          <h2 className="landing-section-title">Security isn't a promise -- it's part of the protocol</h2>
+          <p className="landing-section-desc">
+            Each of these is a specific piece of the design, independently verifiable, not a policy anyone has to
+            take on faith.
+          </p>
+          <div className="landing-grid">
+            {GUARANTEES.map((f) => (
+              <div className="landing-grid-card" key={f.title}>
+                <span className={`landing-grid-card-icon landing-grid-card-icon-${f.tone}`}>
                   <Icon name={f.icon} size={18} />
                 </span>
-                <p className="feature-card-title">{f.title}</p>
-                <p className="feature-card-body">{f.body}</p>
+                <p className="landing-grid-card-title">{f.title}</p>
+                <p className="landing-grid-card-body">{f.body}</p>
               </div>
             ))}
           </div>
-        </section>
-      </Reveal>
-
-      <Reveal>
-        <section className="crisis-section">
-          <div className="section-heading">
-            <span className="section-eyebrow section-eyebrow-danger">
-              <Icon name="alert" size={14} /> Why this exists
+          <div className="landing-disclaimer">
+            <span className="landing-disclaimer-icon">
+              <Icon name="alert" size={18} />
             </span>
-            <h2>Centralized exams keep failing the same way</h2>
-            <p>
-              Every one of these made headlines -- not because incidents like them are rare, but because a single
-              point of control (one office, one server, one insider) is exactly the failure mode a testing pipeline
-              can't afford.
-            </p>
+            <div>
+              <p className="landing-disclaimer-title">Reference implementation</p>
+              <p className="landing-disclaimer-body">
+                DecExam is currently a classroom-scale reference implementation. Production deployment would need
+                independent security audits, hardened identity infrastructure, production-grade decentralized
+                storage, operational key management, and large-scale load testing.
+              </p>
+            </div>
           </div>
-          <div className="crisis-grid">
-            {CRISIS_CASES.map((c) => (
-              <div className="crisis-card" key={c.title}>
-                <span className="crisis-card-icon">
+        </Reveal>
+      </div>
+
+      <div className="landing-band landing-band-alt" id="why-it-matters">
+        <Reveal className="landing-section">
+          <span className="landing-section-eyebrow landing-section-eyebrow-danger">
+            <Icon name="alert" size={14} /> Why it matters
+          </span>
+          <h2 className="landing-section-title">Centralized exams keep failing the same way</h2>
+          <p className="landing-section-desc">
+            Every one of these made headlines -- not because incidents like them are rare, but because a single
+            point of control (one office, one server, one insider) is exactly the failure mode a testing pipeline
+            can't afford.
+          </p>
+          <div className="landing-grid">
+            {WHY_IT_MATTERS.map((c) => (
+              <div className="landing-grid-card" key={c.title}>
+                <span className="landing-grid-card-icon landing-grid-card-icon-danger">
                   <Icon name={c.icon} size={18} />
                 </span>
-                <p className="crisis-card-title">{c.title}</p>
-                <p className="crisis-card-body">{c.body}</p>
+                <p className="landing-grid-card-title">{c.title}</p>
+                <p className="landing-grid-card-body">{c.body}</p>
               </div>
             ))}
           </div>
-        </section>
-      </Reveal>
+        </Reveal>
+      </div>
 
-      <Reveal>
-        <section className="cta-band">
-          <h2>Ready to run a tamper-evident exam?</h2>
-          <p>
-            No servers to trust and no committee to take on faith -- just a program anyone can read and an answer
-            key anyone can verify.
+      <div className="landing-band">
+        <Reveal className="landing-section">
+          <span className="landing-section-eyebrow">
+            <Icon name="award" size={14} /> Certificates
+          </span>
+          <h2 className="landing-section-title">A certificate that doesn't depend on the issuer's website</h2>
+          <p className="landing-section-desc">
+            Every certificate DecExam issues is a small on-chain record -- score, question count, and issue date --
+            fetchable directly from the chain. No wallet needed to check one: paste its address, or upload the
+            downloaded certificate image, on the certificate page inside the app.
           </p>
-          <div className="cta-band-actions">
-            <button onClick={() => go("creator", "register")}>
-              Get started as a teacher <Icon name="arrowRight" size={15} />
-            </button>
-            <button type="button" onClick={() => go("taker", "register")}>
-              Get started as a student
-            </button>
+          <div className="landing-hero-visual" style={{ justifyContent: "flex-start" }}>
+            <div>
+              <div className="landing-cert-card">
+                <div className="landing-cert-head">
+                  <span>DecExam · Certificate</span>
+                  <span className="landing-cert-badge">
+                    <Icon name="check" size={11} /> Verified on-chain
+                  </span>
+                </div>
+                <p className="landing-cert-title">Advanced Cryptography -- Final</p>
+                <div className="landing-cert-grid">
+                  <div>
+                    <span className="landing-cert-label">Candidate</span>
+                    <span className="landing-cert-value mono">7FH2...mGRx</span>
+                  </div>
+                  <div>
+                    <span className="landing-cert-label">Score</span>
+                    <span className="landing-cert-value">94 / 100</span>
+                  </div>
+                  <div>
+                    <span className="landing-cert-label">Session</span>
+                    <span className="landing-cert-value mono">9Kp1...v3Qz</span>
+                  </div>
+                  <div>
+                    <span className="landing-cert-label">Issued</span>
+                    <span className="landing-cert-value">2026-05-14</span>
+                  </div>
+                </div>
+                <div className="landing-cert-divider" />
+                <p className="landing-cert-address mono">Certificate PDA: 3F9c...e21A</p>
+                <p className="landing-cert-tagline">Reproduce it yourself. It will match.</p>
+              </div>
+              <p className="landing-cert-caption">
+                Illustrative example -- every certificate DecExam issues follows this same on-chain shape.
+              </p>
+            </div>
           </div>
-        </section>
-      </Reveal>
+        </Reveal>
+      </div>
+
+      <div className="landing-band landing-band-alt" id="get-started">
+        <Reveal className="landing-section">
+          <span className="landing-section-eyebrow">
+            <Icon name="check" size={14} /> Get started
+          </span>
+          <h2 className="landing-section-title">Build an exam people can verify</h2>
+          <p className="landing-section-desc">Choose how you're using DecExam, and whether this is your first time.</p>
+          <div className="landing-grid">
+            <div className="landing-grid-card landing-role-card">
+              <span className="landing-role-card-icon">
+                <Icon name="edit" size={20} />
+              </span>
+              <h3>Test Creator</h3>
+              <p>Author sessions, manage the roster, and run the exam lifecycle. Needs a wallet.</p>
+              <div className="landing-role-actions">
+                <button className="landing-btn-primary landing-btn-sm" onClick={() => go("creator", "register")}>
+                  Register
+                </button>
+                <button
+                  className="landing-btn-outline landing-btn-sm"
+                  type="button"
+                  onClick={() => go("creator", "login")}
+                >
+                  Login
+                </button>
+              </div>
+            </div>
+
+            <div className="landing-grid-card landing-role-card">
+              <span className="landing-role-card-icon">
+                <Icon name="users" size={20} />
+              </span>
+              <h3>Test Taker</h3>
+              <p>Register for a test and answer questions. No wallet, no password -- just your name.</p>
+              <div className="landing-role-actions">
+                <button className="landing-btn-primary landing-btn-sm" onClick={() => go("taker", "register")}>
+                  Register
+                </button>
+                <button
+                  className="landing-btn-outline landing-btn-sm"
+                  type="button"
+                  onClick={() => go("taker", "login")}
+                >
+                  Login
+                </button>
+              </div>
+            </div>
+          </div>
+        </Reveal>
+      </div>
 
       <p className="landing-footer">DecExam -- a reference implementation of decentralized exam infrastructure on Solana.</p>
-    </>
+    </div>
   );
 }
