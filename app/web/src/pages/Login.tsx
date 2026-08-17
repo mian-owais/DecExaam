@@ -100,13 +100,6 @@ const TRUST_ROWS: { label: string; traditional: string; decexam: string }[] = [
   },
 ];
 
-const STATS: { icon: IconName; value: number; suffix: string; label: string }[] = [
-  { icon: "grid", value: 13, suffix: "", label: "on-chain program instructions" },
-  { icon: "activity", value: 8, suffix: "", label: "on-chain event types emitted" },
-  { icon: "edit", value: 5, suffix: "", label: "question types supported" },
-  { icon: "check", value: 100, suffix: "%", label: "deterministic, on-chain scoring" },
-];
-
 const FLOW_STEPS: Blurb[] = [
   {
     icon: "plus",
@@ -449,26 +442,6 @@ export default function Login() {
         </Reveal>
       </div>
 
-      <div className="landing-band landing-band-alt">
-        <Reveal className="landing-section">
-          <div className="landing-stat-strip">
-            {STATS.map((s) => (
-              <div className="landing-stat" key={s.label}>
-                <span className="landing-stat-icon">
-                  <Icon name={s.icon} size={18} />
-                </span>
-                <div>
-                  <div className="landing-stat-value">
-                    <CountUp to={s.value} suffix={s.suffix} />
-                  </div>
-                  <div className="landing-stat-label">{s.label}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </Reveal>
-      </div>
-
       <div className="landing-band" id="security">
         <Reveal className="landing-section">
           <span className="landing-section-eyebrow">
@@ -479,7 +452,7 @@ export default function Login() {
             Each of these is a specific piece of the design, independently verifiable, not a policy anyone has to
             take on faith.
           </p>
-          <div className="landing-grid">
+          <div className="landing-grid landing-grid-4">
             {GUARANTEES.map((f) => (
               <div className="landing-grid-card" key={f.title}>
                 <span className={`landing-grid-card-icon landing-grid-card-icon-${f.tone}`}>
@@ -489,19 +462,6 @@ export default function Login() {
                 <p className="landing-grid-card-body">{f.body}</p>
               </div>
             ))}
-          </div>
-          <div className="landing-disclaimer">
-            <span className="landing-disclaimer-icon">
-              <Icon name="alert" size={18} />
-            </span>
-            <div>
-              <p className="landing-disclaimer-title">Reference implementation</p>
-              <p className="landing-disclaimer-body">
-                DecExam is currently a classroom-scale reference implementation. Production deployment would need
-                independent security audits, hardened identity infrastructure, production-grade decentralized
-                storage, operational key management, and large-scale load testing.
-              </p>
-            </div>
           </div>
         </Reveal>
       </div>
@@ -517,7 +477,7 @@ export default function Login() {
             point of control (one office, one server, one insider) is exactly the failure mode a testing pipeline
             can't afford.
           </p>
-          <div className="landing-grid">
+          <div className="landing-grid landing-grid-4">
             {WHY_IT_MATTERS.map((c) => (
               <div className="landing-grid-card" key={c.title}>
                 <span className="landing-grid-card-icon landing-grid-card-icon-danger">
