@@ -118,7 +118,6 @@ const AccountabilityChart: React.FC = () => {
 
 /* Stalled Cases Chart - Hero Stat with Animation */
 const StalledCasesChart: React.FC = () => {
-  const [isExpanded, setIsExpanded] = useState(false);
   const [isVisible, setIsVisible] = useState(false);
 
   React.useEffect(() => {
@@ -145,17 +144,11 @@ const StalledCasesChart: React.FC = () => {
 
   return (
     <div className="chart-card-wrapper">
-      <div
-        className="chart-header-interactive"
-        onClick={() => setIsExpanded(!isExpanded)}
-        role="button"
-        tabIndex={0}
-      >
+      <div className="chart-header">
         <div>
           <h3>Global exam fraud cases: judicial stall rates</h3>
           <p className="chart-subtext">Estimated cases stalled in courts worldwide</p>
         </div>
-        <button className="expand-btn">{isExpanded ? '−' : '+'}</button>
       </div>
 
       <ResponsiveContainer width="100%" height={280}>
@@ -186,19 +179,6 @@ const StalledCasesChart: React.FC = () => {
           <span className="stat-value">62.1%</span>
         </div>
       </div>
-
-      {isExpanded && (
-        <div className="chart-details warning">
-          <p>
-            <strong>Critical Issue:</strong> Approximately 62% of prosecuted exam fraud cases globally remain stalled
-            in judicial systems, with estimated 1,456+ cases pending resolution across 50+ countries.
-          </p>
-          <p>
-            Average case duration: 5-12 years. Many cases exceed judicial statute of limitations before resolution.
-          </p>
-          <p>Source: UNESCO, Transparency International, World Bank governance indicators</p>
-        </div>
-      )}
     </div>
   );
 };

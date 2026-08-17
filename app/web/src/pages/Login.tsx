@@ -263,9 +263,9 @@ export default function Login() {
               Exams you don't have to <span className="landing-headline-italic">trust.</span>
             </h1>
             <p className="landing-sub">
-              DecExam is a decentralized examination platform that makes question papers, answer keys, scoring,
-              results, and certificates independently verifiable -- built on Solana, but nothing here requires
-              students to know that.
+              Every question paper, answer key, score, and certificate -- proven, not promised. DecExam commits
+              each one on Solana and makes it independently verifiable, without ever requiring students to know
+              that.
             </p>
             <div className="landing-hero-actions">
               <button className="landing-btn-primary" onClick={() => scrollToId("get-started")}>
@@ -523,102 +523,106 @@ export default function Login() {
         </Reveal>
       </div>
 
-      <div className="landing-band">
-        <Reveal className="landing-section">
-          <span className="landing-section-eyebrow">
-            <Icon name="award" size={14} /> Certificates
-          </span>
-          <h2 className="landing-section-title">A certificate that doesn't depend on the issuer's website</h2>
-          <p className="landing-section-desc">
-            Every certificate DecExam issues is a small on-chain record -- score, question count, and issue date --
-            fetchable directly from the chain. No wallet needed to check one: paste its address, or upload the
-            downloaded certificate image, on the certificate page inside the app.
-          </p>
-          <div className="landing-hero-visual" style={{ justifyContent: "flex-start" }}>
-            <div>
-              <div className="landing-cert-card">
-                <div className="landing-cert-head">
-                  <span>DecExam · Certificate</span>
-                  <span className="landing-cert-badge">
-                    <Icon name="check" size={11} /> Verified on-chain
-                  </span>
-                </div>
-                <p className="landing-cert-title">Advanced Cryptography -- Final</p>
-                <div className="landing-cert-grid">
-                  <div>
-                    <span className="landing-cert-label">Candidate</span>
-                    <span className="landing-cert-value mono">7FH2...mGRx</span>
-                  </div>
-                  <div>
-                    <span className="landing-cert-label">Score</span>
-                    <span className="landing-cert-value">94 / 100</span>
-                  </div>
-                  <div>
-                    <span className="landing-cert-label">Session</span>
-                    <span className="landing-cert-value mono">9Kp1...v3Qz</span>
-                  </div>
-                  <div>
-                    <span className="landing-cert-label">Issued</span>
-                    <span className="landing-cert-value">2026-05-14</span>
-                  </div>
-                </div>
-                <div className="landing-cert-divider" />
-                <p className="landing-cert-address mono">Certificate PDA: 3F9c...e21A</p>
-                <p className="landing-cert-tagline">Reproduce it yourself. It will match.</p>
-              </div>
-              <p className="landing-cert-caption">
-                Illustrative example -- every certificate DecExam issues follows this same on-chain shape.
-              </p>
-            </div>
-          </div>
-        </Reveal>
-      </div>
-
       <div className="landing-band landing-band-alt" id="get-started">
         <Reveal className="landing-section">
-          <span className="landing-section-eyebrow">
-            <Icon name="check" size={14} /> Get started
-          </span>
-          <h2 className="landing-section-title">Build an exam people can verify</h2>
-          <p className="landing-section-desc">Choose how you're using DecExam, and whether this is your first time.</p>
-          <div className="landing-grid">
-            <div className="landing-grid-card landing-role-card">
-              <span className="landing-role-card-icon">
-                <Icon name="edit" size={20} />
+          <div className="landing-two-col">
+            <div>
+              <span className="landing-section-eyebrow">
+                <Icon name="award" size={14} /> Certificates
               </span>
-              <h3>Test Creator</h3>
-              <p>Author sessions, manage the roster, and run the exam lifecycle. Needs a wallet.</p>
-              <div className="landing-role-actions">
-                <button className="landing-btn-primary landing-btn-sm" onClick={() => go("creator", "register")}>
-                  Register
-                </button>
-                <button
-                  className="landing-btn-outline landing-btn-sm"
-                  type="button"
-                  onClick={() => go("creator", "login")}
-                >
-                  Login
-                </button>
+              <h2 className="landing-section-title">A certificate that doesn't depend on the issuer's website</h2>
+              <p className="landing-section-desc">
+                Every certificate DecExam issues is a small on-chain record -- score, question count, and issue
+                date -- fetchable directly from the chain. No wallet needed to check one: paste its address, or
+                upload the downloaded certificate image, on the certificate page inside the app.
+              </p>
+              <div className="landing-hero-visual" style={{ justifyContent: "flex-start" }}>
+                <div>
+                  <div className="landing-cert-card">
+                    <div className="landing-cert-head">
+                      <span>DecExam · Certificate</span>
+                      <span className="landing-cert-badge">
+                        <Icon name="check" size={11} /> Verified on-chain
+                      </span>
+                    </div>
+                    <p className="landing-cert-title">Advanced Cryptography -- Final</p>
+                    <div className="landing-cert-grid">
+                      <div>
+                        <span className="landing-cert-label">Candidate</span>
+                        <span className="landing-cert-value mono">7FH2...mGRx</span>
+                      </div>
+                      <div>
+                        <span className="landing-cert-label">Score</span>
+                        <span className="landing-cert-value">94 / 100</span>
+                      </div>
+                      <div>
+                        <span className="landing-cert-label">Session</span>
+                        <span className="landing-cert-value mono">9Kp1...v3Qz</span>
+                      </div>
+                      <div>
+                        <span className="landing-cert-label">Issued</span>
+                        <span className="landing-cert-value">2026-05-14</span>
+                      </div>
+                    </div>
+                    <div className="landing-cert-divider" />
+                    <p className="landing-cert-address mono">Certificate PDA: 3F9c...e21A</p>
+                    <p className="landing-cert-tagline">Reproduce it yourself. It will match.</p>
+                  </div>
+                  <p className="landing-cert-caption">
+                    Illustrative example -- every certificate DecExam issues follows this same on-chain shape.
+                  </p>
+                </div>
               </div>
             </div>
 
-            <div className="landing-grid-card landing-role-card">
-              <span className="landing-role-card-icon">
-                <Icon name="users" size={20} />
+            <div>
+              <span className="landing-section-eyebrow">
+                <Icon name="check" size={14} /> Get started
               </span>
-              <h3>Test Taker</h3>
-              <p>Register for a test and answer questions. No wallet, no password -- just your name.</p>
-              <div className="landing-role-actions">
-                <button className="landing-btn-primary landing-btn-sm" onClick={() => go("taker", "register")}>
-                  Register
-                </button>
-                <button
-                  className="landing-btn-outline landing-btn-sm"
-                  type="button"
-                  onClick={() => go("taker", "login")}
-                >
-                  Login
-                </button>
+              <h2 className="landing-section-title">Build an exam people can verify</h2>
+              <p className="landing-section-desc">
+                Choose how you're using DecExam, and whether this is your first time.
+              </p>
+              <div className="landing-grid">
+                <div className="landing-grid-card landing-role-card">
+                  <span className="landing-role-card-icon">
+                    <Icon name="edit" size={20} />
+                  </span>
+                  <h3>Test Creator</h3>
+                  <p>Author sessions, manage the roster, and run the exam lifecycle. Needs a wallet.</p>
+                  <div className="landing-role-actions">
+                    <button className="landing-btn-primary landing-btn-sm" onClick={() => go("creator", "register")}>
+                      Register
+                    </button>
+                    <button
+                      className="landing-btn-outline landing-btn-sm"
+                      type="button"
+                      onClick={() => go("creator", "login")}
+                    >
+                      Login
+                    </button>
+                  </div>
+                </div>
+
+                <div className="landing-grid-card landing-role-card">
+                  <span className="landing-role-card-icon">
+                    <Icon name="users" size={20} />
+                  </span>
+                  <h3>Test Taker</h3>
+                  <p>Register for a test and answer questions. No wallet, no password -- just your name.</p>
+                  <div className="landing-role-actions">
+                    <button className="landing-btn-primary landing-btn-sm" onClick={() => go("taker", "register")}>
+                      Register
+                    </button>
+                    <button
+                      className="landing-btn-outline landing-btn-sm"
+                      type="button"
+                      onClick={() => go("taker", "login")}
+                    >
+                      Login
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>

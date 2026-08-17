@@ -319,7 +319,7 @@
   position: relative;
   flex: 1 1 280px;
   display: flex;
-  justify-content: center;
+  justify-content: flex-end;
 }
 
 .landing-hero-visual::before {
@@ -1461,6 +1461,18 @@
 
 @media (min-width: 800px) {
   .landing-flow-compare {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.landing-two-col {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 40px;
+}
+
+@media (min-width: 900px) {
+  .landing-two-col {
     grid-template-columns: 1fr 1fr;
   }
 }

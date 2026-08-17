@@ -38,7 +38,15 @@
   user-select: none;
 }
 
-.chart-header-interactive h3 {
+.chart-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 24px;
+}
+
+.chart-header-interactive h3,
+.chart-header h3 {
   font-size: 0.95rem;
   font-weight: 700;
   color: var(--l-ink);
@@ -229,7 +237,8 @@
     padding: 20px;
   }
 
-  .chart-header-interactive {
+  .chart-header-interactive,
+  .chart-header {
     flex-direction: column;
     gap: 12px;
   }
