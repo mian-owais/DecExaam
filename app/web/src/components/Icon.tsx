@@ -24,6 +24,10 @@ const paths: Record<string, string> = {
   layers: "m12 3-9 5 9 5 9-5-9-5ZM3 13l9 5 9-5",
   zap: "M13 2 3 14h7l-1 8 10-12h-7l1-8Z",
   arrowRight: "M5 12h14M13 6l6 6-6 6",
+  clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 7v5l3.5 3.5",
+  route: "M6 19a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM18 10a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM8 17l3-6 3 3 3-6",
+  database:
+    "M12 5c4.4 0 8-1.1 8-2.5S16.4 0 12 0 4 1.1 4 2.5 7.6 5 12 5ZM4 2.5V19c0 1.4 3.6 2.5 8 2.5s8-1.1 8-2.5V2.5M4 8.5C4 9.9 7.6 11 12 11s8-1.1 8-2.5M4 14.5c0 1.4 3.6 2.5 8 2.5s8-1.1 8-2.5",
 };
 
 export default function Icon({ name, size = 18, className }: IconProps & { name: keyof typeof paths }) {

@@ -4,6 +4,13 @@ import CommitRevealDemo from "../components/CommitRevealDemo";
 import CountUp from "../components/CountUp";
 import Icon from "../components/Icon";
 import Reveal from "../components/Reveal";
+import {
+  AccountabilityChart,
+  StalledCasesChart,
+  CostImpactChart,
+  CumulativeBreachesChart,
+} from "../components/TrendGraphs";
+import "../components/TrendGraphs.css";
 import { useRole } from "../role";
 import "./Login.css";
 
@@ -104,7 +111,7 @@ const FLOW_STEPS: Blurb[] = [
   {
     icon: "plus",
     title: "Create",
-    body: "The teacher authors the test and sets a signer threshold and schedule. The answer key's commitment goes on-chain immediately -- long before anyone, including the teacher's own future self, could plausibly change it unnoticed.",
+    body: "The teacher authors the test -- by hand, or with AI-generated drafts from a topic or PDF, always reviewed before use -- and sets a signer threshold and schedule. The answer key's commitment goes on-chain immediately, before it could be changed unnoticed, even by the teacher.",
   },
   {
     icon: "users",
@@ -153,6 +160,28 @@ const GUARANTEES: (Blurb & { tone: Tone })[] = [
     title: "Public audit trail",
     body: "Every state change -- created, unlocked, revealed, certified -- is an on-chain event anyone can independently verify, not a private log only the authority can see.",
   },
+];
+
+// The traditional exam pipeline, with the specific vulnerability attached
+// to the stage where it actually occurs -- a flow diagram, not prose, so
+// the structural argument reads in one glance instead of six paragraphs.
+const RISK_FLOW: { icon: IconName; stage: string; risk: string }[] = [
+  { icon: "edit", stage: "Paper created", risk: "Fixed for weeks before use" },
+  { icon: "route", stage: "Printed & shipped", risk: "Many hands, one leak" },
+  { icon: "database", stage: "Stored centrally", risk: "No independent copy or proof" },
+  { icon: "users", stage: "Exam administered", risk: "Low-oversight insider access" },
+  { icon: "bar", stage: "Scored & published", risk: "Leaks surface too late" },
+];
+
+// The same five stages, but what DecExam actually does at each one -- real
+// features already covered in detail in Guarantees above, re-shown here
+// stage-by-stage so the contrast with RISK_FLOW is immediate, not implied.
+const DECEXAM_FLOW: { icon: IconName; stage: string; mitigation: string }[] = [
+  { icon: "unlock", stage: "Paper committed", mitigation: "Hash + key committed on-chain instantly" },
+  { icon: "shield", stage: "Encrypted, not printed", mitigation: "No physical copy to intercept" },
+  { icon: "database", stage: "Recorded on-chain", mitigation: "Public ledger, independently verifiable" },
+  { icon: "layers", stage: "Multi-sig unlock", mitigation: "Threshold of signers, not one person" },
+  { icon: "bar", stage: "Deterministic scoring", mitigation: "Public program logic, verifiable instantly" },
 ];
 
 // Real, widely-reported cases -- not invented statistics -- chosen to span
@@ -227,36 +256,87 @@ export default function Login() {
       </div>
 
       <header className="landing-hero">
-        <div className="landing-hero-copy">
-          <p className="landing-eyebrow">Examinations, without the trusted middleman</p>
-          <h1 className="landing-headline">
-            Exams you don't have to <span className="landing-headline-italic">trust.</span>
-          </h1>
-          <p className="landing-sub">
-            DecExam is a decentralized examination platform that makes question papers, answer keys, scoring,
-            results, and certificates independently verifiable -- built on Solana, but nothing here requires
-            students to know that.
-          </p>
-          <div className="landing-hero-actions">
-            <button className="landing-btn-primary" onClick={() => scrollToId("get-started")}>
-              Launch DecExam
-            </button>
-            <button className="landing-btn-outline" type="button" onClick={() => scrollToId("how-it-works")}>
-              Explore how it works
-            </button>
+        <div className="landing-hero-main">
+          <div className="landing-hero-copy">
+            <p className="landing-eyebrow">Examinations, without the trusted middleman</p>
+            <h1 className="landing-headline">
+              Exams you don't have to <span className="landing-headline-italic">trust.</span>
+            </h1>
+            <p className="landing-sub">
+              DecExam is a decentralized examination platform that makes question papers, answer keys, scoring,
+              results, and certificates independently verifiable -- built on Solana, but nothing here requires
+              students to know that.
+            </p>
+            <div className="landing-hero-actions">
+              <button className="landing-btn-primary" onClick={() => scrollToId("get-started")}>
+                Launch DecExam
+              </button>
+              <button className="landing-btn-outline" type="button" onClick={() => scrollToId("how-it-works")}>
+                Explore how it works
+              </button>
+            </div>
+          </div>
+
+          <div className="landing-hero-visual">
+            <div className="landing-pipeline">
+              {PIPELINE.map((p, i) => (
+                <div className="landing-pipeline-step" style={{ animationDelay: `${i * 120}ms` }} key={p.label}>
+                  <span className="landing-pipeline-icon">
+                    <Icon name={p.icon} size={16} />
+                  </span>
+                  <span className="landing-pipeline-label">{p.label}</span>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
 
-        <div className="landing-hero-visual">
-          <div className="landing-pipeline">
-            {PIPELINE.map((p, i) => (
-              <div className="landing-pipeline-step" style={{ animationDelay: `${i * 120}ms` }} key={p.label}>
-                <span className="landing-pipeline-icon">
-                  <Icon name={p.icon} size={16} />
-                </span>
-                <span className="landing-pipeline-label">{p.label}</span>
+        <div className="landing-hero-subsections">
+          <div className="landing-hero-subsection" id="how-it-works">
+            <p className="landing-subheading">How it works</p>
+            <p className="landing-section-desc">
+              Five steps, start to finish. Click through each one to see what actually happens on-chain.
+            </p>
+            <div className="landing-tabs" role="tablist" aria-label="Exam lifecycle steps">
+              {FLOW_STEPS.map((s, i) => (
+                <button
+                  key={s.title}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeStep === i}
+                  className={`landing-tab ${activeStep === i ? "active" : ""}`}
+                  onClick={() => setActiveStep(i)}
+                >
+                  <span className="landing-tab-num">{i + 1}</span>
+                  {s.title}
+                </button>
+              ))}
+            </div>
+            <div className="landing-progress-track">
+              <div
+                className="landing-progress-fill"
+                style={{ width: `${((activeStep + 1) / FLOW_STEPS.length) * 100}%` }}
+              />
+            </div>
+            <div className="landing-detail" key={activeStep} role="tabpanel">
+              <span className="landing-detail-icon">
+                <Icon name={step.icon} size={20} />
+              </span>
+              <div>
+                <p className="landing-detail-title">{step.title}</p>
+                <p className="landing-detail-body">{step.body}</p>
               </div>
-            ))}
+            </div>
+          </div>
+
+          <div className="landing-hero-subsection" id="demo">
+            <p className="landing-subheading">Try it yourself</p>
+            <p className="landing-section-desc">
+              Don't trust it. Verify it. This runs the same SHA-256 commit-reveal DecExam uses for the real answer
+              key -- entirely in your browser, right now. Commit an answer key, edit it, then reveal -- and watch
+              tampering get caught.
+            </p>
+            <CommitRevealDemo />
           </div>
         </div>
       </header>
@@ -311,54 +391,85 @@ export default function Login() {
 
           <p className="landing-subheading">The trend, and the accountability gap</p>
           <div className="landing-chart-grid">
-            <div className="landing-trend-card">
-              <p className="landing-trend-title">Reported exam security breaches -- England</p>
-              <div className="landing-trend-bars">
-                <div className="landing-trend-bar-col">
-                  <span className="landing-trend-bar-value">70</span>
-                  <div className="landing-trend-bar landing-trend-bar-before" style={{ height: "69%" }} />
-                  <span className="landing-trend-bar-label">2024</span>
-                </div>
-                <div className="landing-trend-bar-col">
-                  <span className="landing-trend-bar-value">102</span>
-                  <div className="landing-trend-bar landing-trend-bar-after" style={{ height: "100%" }} />
-                  <span className="landing-trend-bar-label">2025</span>
-                </div>
+            <CumulativeBreachesChart />
+            <AccountabilityChart />
+            <StalledCasesChart />
+            <CostImpactChart />
+          </div>
+        </Reveal>
+      </div>
+
+      <div className="landing-band" id="why-it-matters">
+        <Reveal className="landing-section">
+          <span className="landing-section-eyebrow landing-section-eyebrow-danger">
+            <Icon name="alert" size={14} /> Why it matters
+          </span>
+          <h2 className="landing-section-title">One point of control, one point of failure</h2>
+          <p className="landing-section-desc">
+            Every one of these made headlines -- not because incidents like them are rare, but because a single
+            point of control (one office, one server, one insider) is exactly the failure mode a testing pipeline
+            can't afford.
+          </p>
+
+          <p className="landing-subheading">It's happened around the world</p>
+          <div className="landing-grid landing-grid-4">
+            {WHY_IT_MATTERS.map((c) => (
+              <div className="landing-grid-card" key={c.title}>
+                <span className="landing-grid-card-icon landing-grid-card-icon-danger">
+                  <Icon name={c.icon} size={18} />
+                </span>
+                <p className="landing-grid-card-title">{c.title}</p>
+                <p className="landing-grid-card-body">{c.body}</p>
               </div>
-              <p className="landing-trend-delta">+45.7% in one year</p>
-              <p className="landing-stat-source" style={{ marginTop: 8 }}>
-                Ofqual-regulated GCSE, AS and A level assessments in England only -- not a measure of global exam
-                fraud. Source: Ofqual Delivery Report 2025.
-              </p>
+            ))}
+          </div>
+
+          <p className="landing-subheading">Why this keeps happening</p>
+          <div className="landing-flow-compare">
+            <div>
+              <p className="landing-flow-label landing-flow-label-risk">Traditional</p>
+              <div className="landing-risk-flow">
+                {RISK_FLOW.map((step) => (
+                  <div className="landing-risk-flow-step" key={step.stage}>
+                    <span className="landing-risk-flow-icon">
+                      <Icon name={step.icon} size={17} />
+                    </span>
+                    <div>
+                      <p className="landing-risk-flow-stage">{step.stage}</p>
+                      <span className="landing-risk-flow-tag landing-risk-flow-tag-risk">
+                        <Icon name="alert" size={11} />
+                        {step.risk}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
 
-            <div className="landing-trend-card">
-              <p className="landing-trend-title">Outcome of 45 major India paper-leak cases, 2002-2025</p>
-              <div className="landing-outcome-bar">
-                <div className="landing-outcome-segment landing-outcome-segment-convicted" style={{ width: "4.4%" }} />
-                <div className="landing-outcome-segment landing-outcome-segment-pending" style={{ width: "95.6%" }}>
-                  43 no conviction
-                </div>
+            <div>
+              <p className="landing-flow-label landing-flow-label-ok">DecExam</p>
+              <div className="landing-risk-flow">
+                {DECEXAM_FLOW.map((step) => (
+                  <div className="landing-risk-flow-step" key={step.stage}>
+                    <span className="landing-risk-flow-icon">
+                      <Icon name={step.icon} size={17} />
+                    </span>
+                    <div>
+                      <p className="landing-risk-flow-stage">{step.stage}</p>
+                      <span className="landing-risk-flow-tag landing-risk-flow-tag-ok">
+                        <Icon name="check" size={11} />
+                        {step.mitigation}
+                      </span>
+                    </div>
+                  </div>
+                ))}
               </div>
-              <div className="landing-outcome-legend">
-                <span className="landing-outcome-legend-item">
-                  <span className="landing-outcome-legend-dot landing-outcome-legend-dot-convicted" />2 of 45 cases
-                  resulted in a conviction
-                </span>
-                <span className="landing-outcome-legend-item">
-                  <span className="landing-outcome-legend-dot landing-outcome-legend-dot-pending" />
-                  43 had not, at the time of the investigation
-                </span>
-              </div>
-              <p className="landing-stat-source" style={{ marginTop: 10 }}>
-                Cases with at least 100,000 candidates each. Source: The Indian Express investigation.
-              </p>
             </div>
           </div>
         </Reveal>
       </div>
 
-      <div className="landing-band" id="trust">
+      <div className="landing-band landing-band-alt" id="trust">
         <Reveal className="landing-section">
           <span className="landing-section-eyebrow">
             <Icon name="eyeOff" size={14} /> The trust problem
@@ -388,60 +499,6 @@ export default function Login() {
         </Reveal>
       </div>
 
-      <div className="landing-band landing-band-alt" id="how-it-works">
-        <Reveal className="landing-section">
-          <span className="landing-section-eyebrow">
-            <Icon name="activity" size={14} /> How it works
-          </span>
-          <h2 className="landing-section-title">Five steps, start to finish</h2>
-          <p className="landing-section-desc">Click through each one to see what actually happens on-chain.</p>
-          <div className="landing-tabs" role="tablist" aria-label="Exam lifecycle steps">
-            {FLOW_STEPS.map((s, i) => (
-              <button
-                key={s.title}
-                type="button"
-                role="tab"
-                aria-selected={activeStep === i}
-                className={`landing-tab ${activeStep === i ? "active" : ""}`}
-                onClick={() => setActiveStep(i)}
-              >
-                <span className="landing-tab-num">{i + 1}</span>
-                {s.title}
-              </button>
-            ))}
-          </div>
-          <div className="landing-progress-track">
-            <div
-              className="landing-progress-fill"
-              style={{ width: `${((activeStep + 1) / FLOW_STEPS.length) * 100}%` }}
-            />
-          </div>
-          <div className="landing-detail" key={activeStep} role="tabpanel">
-            <span className="landing-detail-icon">
-              <Icon name={step.icon} size={20} />
-            </span>
-            <div>
-              <p className="landing-detail-title">{step.title}</p>
-              <p className="landing-detail-body">{step.body}</p>
-            </div>
-          </div>
-        </Reveal>
-      </div>
-
-      <div className="landing-band" id="demo">
-        <Reveal className="landing-section">
-          <span className="landing-section-eyebrow">
-            <Icon name="unlock" size={14} /> Try it yourself
-          </span>
-          <h2 className="landing-section-title">Don't trust it. Verify it.</h2>
-          <p className="landing-section-desc">
-            This runs the same SHA-256 commit-reveal DecExam uses for the real answer key -- entirely in your
-            browser, right now. Commit an answer key, edit it, then reveal -- and watch tampering get caught.
-          </p>
-          <CommitRevealDemo />
-        </Reveal>
-      </div>
-
       <div className="landing-band" id="security">
         <Reveal className="landing-section">
           <span className="landing-section-eyebrow">
@@ -460,31 +517,6 @@ export default function Login() {
                 </span>
                 <p className="landing-grid-card-title">{f.title}</p>
                 <p className="landing-grid-card-body">{f.body}</p>
-              </div>
-            ))}
-          </div>
-        </Reveal>
-      </div>
-
-      <div className="landing-band landing-band-alt" id="why-it-matters">
-        <Reveal className="landing-section">
-          <span className="landing-section-eyebrow landing-section-eyebrow-danger">
-            <Icon name="alert" size={14} /> Why it matters
-          </span>
-          <h2 className="landing-section-title">Centralized exams keep failing the same way</h2>
-          <p className="landing-section-desc">
-            Every one of these made headlines -- not because incidents like them are rare, but because a single
-            point of control (one office, one server, one insider) is exactly the failure mode a testing pipeline
-            can't afford.
-          </p>
-          <div className="landing-grid landing-grid-4">
-            {WHY_IT_MATTERS.map((c) => (
-              <div className="landing-grid-card" key={c.title}>
-                <span className="landing-grid-card-icon landing-grid-card-icon-danger">
-                  <Icon name={c.icon} size={18} />
-                </span>
-                <p className="landing-grid-card-title">{c.title}</p>
-                <p className="landing-grid-card-body">{c.body}</p>
               </div>
             ))}
           </div>
