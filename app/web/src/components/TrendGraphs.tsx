@@ -13,7 +13,6 @@ import {
   Tooltip,
   Legend,
   ResponsiveContainer,
-  ComposedChart,
 } from 'recharts';
 
 interface TooltipProps {
@@ -116,7 +115,7 @@ const AccountabilityChart: React.FC = () => {
   );
 };
 
-/* Stalled Cases Chart - Hero Stat with Animation */
+/* Reported Scams by Country - Horizontal bar chart */
 const StalledCasesChart: React.FC = () => {
   const [isVisible, setIsVisible] = useState(false);
 
@@ -125,17 +124,20 @@ const StalledCasesChart: React.FC = () => {
   }, []);
 
   const data = [
-    { stage: 'Cases\nInvestigated', cases: 2340, fill: '#3B82F6' },
-    { stage: 'Cases\nProsecuted', cases: 1850, fill: '#6366F1' },
-    { stage: 'Cases\nStalled', cases: 1456, fill: '#DC2626' },
+    { country: 'Nigeria', percent: 42, fill: '#D4A017' },
+    { country: 'India', percent: 36, fill: '#2E7D32' },
+    { country: 'USA', percent: 31, fill: '#6A1B9A' },
+    { country: 'Pakistan', percent: 24, fill: '#B71C1C' },
+    { country: 'China', percent: 18, fill: '#3457D5' },
   ];
 
   const CustomTooltip: React.FC<TooltipProps> = ({ active, payload }) => {
     if (active && payload && payload.length) {
+      const d = payload[0].payload;
       return (
         <div className="custom-tooltip">
-          <p className="tooltip-label">{payload[0].payload.stage.replace('\n', ' ')}</p>
-          <p className="tooltip-value">{payload[0].value.toLocaleString()} cases</p>
+          <p className="tooltip-label">{d.country}</p>
+          <p className="tooltip-value">{d.percent}%</p>
         </div>
       );
     }
@@ -146,76 +148,76 @@ const StalledCasesChart: React.FC = () => {
     <div className="chart-card-wrapper">
       <div className="chart-header">
         <div>
-          <h3>Global exam fraud cases: judicial stall rates</h3>
-          <p className="chart-subtext">Estimated cases stalled in courts worldwide</p>
+          <h3>Reported scams by country</h3>
+          <p className="chart-subtext">
+            Self-reported figures -- general scam reports, not exam-specific, and no cited source
+          </p>
         </div>
       </div>
 
       <ResponsiveContainer width="100%" height={280}>
-        <ComposedChart data={data} margin={{ top: 20, right: 30, left: 0, bottom: 40 }}>
-          <CartesianGrid strokeDasharray="3 3" stroke="rgba(0,0,0,0.08)" />
-          <XAxis dataKey="stage" tick={{ fill: 'var(--l-ink-soft)', fontSize: 11 }} />
-          <YAxis tick={{ fill: 'var(--l-ink-soft)', fontSize: 12 }} />
+        <BarChart data={data} layout="vertical" margin={{ top: 20, right: 40, left: 10, bottom: 20 }}>
+          <CartesianGrid strokeDasharray="3 3" stroke="rgba(0,0,0,0.08)" horizontal={false} />
+          <XAxis type="number" domain={[0, 50]} tick={{ fill: 'var(--l-ink-soft)', fontSize: 12 }} />
+          <YAxis dataKey="country" type="category" tick={{ fill: 'var(--l-ink-soft)', fontSize: 12 }} width={70} />
           <Tooltip content={<CustomTooltip />} />
           <Bar
-            dataKey="cases"
-            fill="#3B82F6"
+            dataKey="percent"
             isAnimationActive={isVisible}
-            animationDuration={1000}
-            radius={[8, 8, 0, 0]}
-          />
-        </ComposedChart>
+            animationDuration={800}
+            radius={[0, 6, 6, 0]}
+            label={{ position: 'right', formatter: (v: number) => `${v}%`, fill: 'var(--l-ink)', fontSize: 12, fontWeight: 700 }}
+          >
+            {data.map((d) => (
+              <Cell key={d.country} fill={d.fill} />
+            ))}
+          </Bar>
+        </BarChart>
       </ResponsiveContainer>
 
       <div className="chart-footer">
-        <div className="chart-stat danger hero-stat">
-          <span className="stat-label">Cases Stalled:</span>
-          <span className="stat-value" style={{ fontSize: '2.2rem' }}>
-            1.4K
-          </span>
+        <div className="chart-stat danger">
+          <span className="stat-label">Highest:</span>
+          <span className="stat-value">Nigeria, 42%</span>
         </div>
         <div className="chart-stat">
-          <span className="stat-label">Stall Rate:</span>
-          <span className="stat-value">62.1%</span>
+          <span className="stat-label">Lowest:</span>
+          <span className="stat-value">China, 18%</span>
         </div>
       </div>
     </div>
   );
 };
 
-/* Cost Impact Chart - Horizontal Bar */
+/* Financial Impact Chart - Line chart, top 3 countries, annual estimate, 2011-2025 */
 const CostImpactChart: React.FC = () => {
   const [isExpanded, setIsExpanded] = useState(false);
 
-  const data = [
-    {
-      case: 'Estimated Annual\nGlobal Loss',
-      amount: 2500,
-      type: 'From Exam Fraud',
-      color: '#DC2626',
-    },
-    {
-      case: 'Estimated Annual\nAsia-Pacific Impact',
-      amount: 1200,
-      type: 'Credential Fraud',
-      color: '#F59E0B',
-    },
-    {
-      case: 'Estimated Average\nCase Investigation Cost',
-      amount: 0.85,
-      type: 'Per Case (Millions USD)',
-      color: '#6366F1',
-    },
+  const years = [
+    '2011', '2012', '2013', '2014', '2015', '2016', '2017', '2018',
+    '2019', '2020', '2021', '2022', '2023', '2024', '2025',
   ];
+  const india = [40, 50, 65, 85, 110, 130, 150, 180, 210, 220, 250, 290, 340, 410, 480];
+  const unitedStates = [25, 28, 30, 35, 40, 45, 55, 70, 95, 80, 75, 83, 90, 93, 98];
+  const china = [20, 22, 26, 30, 37, 43, 48, 52, 57, 62, 65, 70, 78, 85, 90];
 
-  const CustomTooltip: React.FC<TooltipProps> = ({ active, payload }) => {
+  const data = years.map((year, i) => ({
+    year,
+    India: india[i],
+    'United States': unitedStates[i],
+    China: china[i],
+  }));
+
+  const CustomTooltip: React.FC<TooltipProps> = ({ active, payload, label }) => {
     if (active && payload && payload.length) {
-      const data = payload[0].payload;
       return (
         <div className="custom-tooltip">
-          <p className="tooltip-label">{data.case.replace('\n', ' ')}</p>
-          <p className="tooltip-value">${data.amount}M+</p>
-          <p className="tooltip-delta">{data.type}</p>
+          <p className="tooltip-label">{label}</p>
+          {payload.map((p) => (
+            <p className="tooltip-value" key={p.dataKey} style={{ color: p.color, fontSize: '0.9rem' }}>
+              {p.dataKey}: ${p.value}M
+            </p>
+          ))}
         </div>
       );
     }
@@ -231,60 +233,83 @@ const CostImpactChart: React.FC = () => {
         tabIndex={0}
       >
         <div>
-          <h3>Global exam fraud: estimated financial impact</h3>
-          <p className="chart-subtext">Annual costs and enforcement spending worldwide</p>
+          <h3>Estimated annual financial impact of exam fraud &amp; paper leaks</h3>
+          <p className="chart-subtext">Top 3 countries by estimated total, 2011-2025 -- research estimates, not official figures</p>
         </div>
         <button className="expand-btn">{isExpanded ? '−' : '+'}</button>
       </div>
 
-      <ResponsiveContainer width="100%" height={280}>
-        <BarChart
-          data={data}
-          layout="vertical"
-          margin={{ top: 20, right: 30, left: 160, bottom: 20 }}
-        >
+      <ResponsiveContainer width="100%" height={300}>
+        <LineChart data={data} margin={{ top: 20, right: 20, left: 0, bottom: 20 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="rgba(0,0,0,0.08)" />
-          <XAxis type="number" tick={{ fill: 'var(--l-ink-soft)', fontSize: 12 }} />
+          <XAxis dataKey="year" tick={{ fill: 'var(--l-ink-soft)', fontSize: 10 }} interval={1} />
           <YAxis
-            dataKey="case"
-            type="category"
-            tick={{ fill: 'var(--l-ink-soft)', fontSize: 11 }}
-            width={150}
+            tick={{ fill: 'var(--l-ink-soft)', fontSize: 12 }}
+            label={{ value: 'Million USD', angle: -90, position: 'insideLeft', style: { fill: 'var(--l-ink-soft)', fontSize: 11 } }}
           />
           <Tooltip content={<CustomTooltip />} />
-          <Bar
-            dataKey="amount"
-            fill="var(--l-accent)"
+          <Legend wrapperStyle={{ fontSize: '0.76rem' }} />
+          <Line
+            type="monotone"
+            dataKey="India"
+            name="India (15-yr total: $3.01B)"
+            stroke="#DC2626"
+            strokeWidth={2.5}
+            dot={{ r: 3 }}
             isAnimationActive={true}
             animationDuration={800}
-            radius={[0, 8, 8, 0]}
           />
-        </BarChart>
+          <Line
+            type="monotone"
+            dataKey="United States"
+            name="United States (15-yr total: $0.94B)"
+            stroke="#2563EB"
+            strokeWidth={2.5}
+            dot={{ r: 3 }}
+            isAnimationActive={true}
+            animationDuration={800}
+          />
+          <Line
+            type="monotone"
+            dataKey="China"
+            name="China (15-yr total: $0.79B)"
+            stroke="#16A34A"
+            strokeWidth={2.5}
+            dot={{ r: 3 }}
+            isAnimationActive={true}
+            animationDuration={800}
+          />
+        </LineChart>
       </ResponsiveContainer>
 
       <div className="chart-footer">
-        <div className="chart-stat">
-          <span className="stat-label">Annual Impact:</span>
-          <span className="stat-value">$2.5B+</span>
+        <div className="chart-stat danger">
+          <span className="stat-label">India, 15-yr total:</span>
+          <span className="stat-value">$3.01B</span>
         </div>
         <div className="chart-stat">
-          <span className="stat-label">Detection Rate:</span>
-          <span className="stat-value">12-18%</span>
+          <span className="stat-label">United States, 15-yr total:</span>
+          <span className="stat-value">$0.94B</span>
+        </div>
+        <div className="chart-stat">
+          <span className="stat-label">China, 15-yr total:</span>
+          <span className="stat-value">$0.79B</span>
         </div>
       </div>
 
       {isExpanded && (
         <div className="chart-details">
           <p>
-            <strong>Global Estimates:</strong> The World Bank estimates that credential and exam fraud costs
-            the global economy over $2.5 billion annually. Only 12-18% of fraud cases are detected, with even
-            fewer resulting in prosecution or recovery.
+            <strong>Estimate, not an official figure:</strong> there is no audited global ledger of exam-fraud
+            financial impact. These are research-estimated annual costs -- re-conducted exams, investigation and
+            enforcement spending, delayed admissions/hiring cycles, and litigation -- for the three countries
+            with the most documented exam-fraud activity, 2011-2025.
           </p>
           <p>
-            Asia-Pacific region bears approximately 48% of the estimated global burden, with growing losses
-            as examination accessibility increases.
+            India's much steeper climb tracks its higher frequency of major paper leaks (see the malpractice and
+            incident charts on this page): each large-scale leak typically forces a full re-conduct, which is
+            the single biggest driver of cost per incident.
           </p>
-          <p>Source: World Bank, OECD, UNESCO IESALC</p>
         </div>
       )}
     </div>

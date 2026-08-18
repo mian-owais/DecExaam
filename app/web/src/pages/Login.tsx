@@ -392,9 +392,9 @@ export default function Login() {
           <p className="landing-subheading">The trend, and the accountability gap</p>
           <div className="landing-chart-grid">
             <CumulativeBreachesChart />
-            <AccountabilityChart />
-            <StalledCasesChart />
             <CostImpactChart />
+            <StalledCasesChart />
+            <AccountabilityChart />
           </div>
         </Reveal>
       </div>
