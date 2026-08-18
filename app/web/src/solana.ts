@@ -152,7 +152,8 @@ export function certificatePda(testSession: PublicKey, candidate: PublicKey): Pu
 // amount up front regardless of actual content, so every account under
 // the current program version has precisely this many bytes; keep this
 // number in sync by hand whenever TestSession's fields change.
-const TEST_SESSION_ACCOUNT_SIZE = 4007;
+// 4007 + 32 (registration_secret_hash: [u8; 32])
+const TEST_SESSION_ACCOUNT_SIZE = 4039;
 
 export async function listTestSessions(): Promise<{ pubkey: PublicKey; account: TestSessionAccount }[]> {
   const coder = readOnlyProgram.coder.accounts;

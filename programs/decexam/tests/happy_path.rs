@@ -158,6 +158,28 @@ fn student_registration_allots_unique_roll_numbers() {
     assert!(res.is_ok(), "register_student(3) after unlock failed: {res:?}");
 }
 
+/// A session created without a registration secret (the default) accepts
+/// self-registration with any secret value, including an empty one.
+#[test]
+fn self_register_student_succeeds_without_secret() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    let candidate = ctx.new_candidate();
+    let res = ctx.self_register_student_as(&candidate, 1, "Alice", "11111-1111111-1", "");
+    assert!(res.is_ok(), "self_register_student without a secret failed: {res:?}");
+    assert_eq!(ctx.registration(1).name, "Alice");
+}
+
+/// A session created with a registration secret only accepts
+/// self-registration when the candidate supplies the matching passphrase.
+#[test]
+fn self_register_student_succeeds_with_matching_secret() {
+    let mut ctx = common::new_session_with_secret(3, 2, 1, 60, 0, "classroom-42");
+    let candidate = ctx.new_candidate();
+    let res = ctx.self_register_student_as(&candidate, 1, "Alice", "11111-1111111-1", "classroom-42");
+    assert!(res.is_ok(), "self_register_student with matching secret failed: {res:?}");
+    assert_eq!(ctx.registration(1).name, "Alice");
+}
+
 /// The question-paper content key can only be revealed once the session is
 /// unlocked, and once revealed matches the key the session was created
 /// with (proving the commit-reveal round-trips correctly).

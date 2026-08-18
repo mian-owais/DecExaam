@@ -41,6 +41,22 @@ fn register_student_rejects_duplicate_cnic() {
 }
 
 #[test]
+fn self_register_student_rejects_wrong_secret() {
+    let mut ctx = common::new_session_with_secret(3, 2, 1, 60, 0, "classroom-42");
+    let candidate = ctx.new_candidate();
+    let res = ctx.self_register_student_as(&candidate, 1, "Alice", "11111-1111111-1", "wrong-secret");
+    assert_error(res, DecExamError::InvalidRegistrationSecret);
+}
+
+#[test]
+fn self_register_student_rejects_missing_secret() {
+    let mut ctx = common::new_session_with_secret(3, 2, 1, 60, 0, "classroom-42");
+    let candidate = ctx.new_candidate();
+    let res = ctx.self_register_student_as(&candidate, 1, "Alice", "11111-1111111-1", "");
+    assert_error(res, DecExamError::InvalidRegistrationSecret);
+}
+
+#[test]
 fn register_student_rejects_after_test_ended() {
     let mut ctx = common::new_session(3, 2, 1, 60, 0);
     ctx.unlock_fully();

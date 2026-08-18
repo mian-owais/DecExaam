@@ -96,6 +96,7 @@ export default function CreateSession() {
   const [durationMinutes, setDurationMinutes] = useState(30);
   const [startDateTime, setStartDateTime] = useState(() => toDatetimeLocalValue(new Date(Date.now() + 5 * 60 * 1000)));
   const [saltHex, setSaltHex] = useState(() => randomHex(32));
+  const [registrationSecret, setRegistrationSecret] = useState("");
   const [drafts, setDrafts] = useState<Draft[]>([newDraft("mcq")]);
   const [selected, setSelected] = useState<Set<number>>(new Set());
 
@@ -158,6 +159,14 @@ export default function CreateSession() {
       const salt = hexToBytes(saltHex);
       const commitment = await answerKeyCommitment(table, salt);
 
+      // A blank secret means "no secret required" -- represented on-chain
+      // by the all-zero commitment, since sha256("") is itself a valid
+      // (non-zero) hash and can't double as that sentinel.
+      const trimmedSecret = registrationSecret.trim();
+      const registrationSecretHash = trimmedSecret
+        ? await sha256(new TextEncoder().encode(trimmedSecret))
+        : new Uint8Array(32);
+
       if (!startDateValid || !startDate) throw new Error("pick a valid scheduled start date and time");
       const startTime = Math.floor(startDate.getTime() / 1000);
       if (startTime <= Math.floor(Date.now() / 1000)) {
@@ -176,7 +185,8 @@ export default function CreateSession() {
           Array.from(questionsContentHash),
           questionsUri,
           Array.from(contentKeyCommitment),
-          Array.from(commitment)
+          Array.from(commitment),
+          Array.from(registrationSecretHash)
         )
         .accounts({ authority: publicKey })
         .rpc();
@@ -267,6 +277,19 @@ export default function CreateSession() {
             </button>
           </div>
         </label>
+        <label>
+          Registration secret (optional)
+          <input
+            value={registrationSecret}
+            onChange={(e) => setRegistrationSecret(e.target.value)}
+            placeholder="leave blank to allow anyone to register"
+          />
+        </label>
+        <p className="hint">
+          Share this with your class out-of-band (email, announcement, printed slip). Only students who enter it
+          can self-register for this session -- it stops random/opportunistic registration, not a determined
+          attacker: once someone registers, the secret is visible on-chain to anyone who looks.
+        </p>
       </section>
 
       <h2>Questions</h2>

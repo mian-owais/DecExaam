@@ -17,6 +17,7 @@ pub fn handler(
     questions_uri: String,
     content_key_commitment: [u8; 32],
     answer_key_commitment: [u8; 32],
+    registration_secret_hash: [u8; 32],
 ) -> Result<()> {
     require!(
         name.len() <= MAX_SESSION_NAME_LEN,
@@ -58,6 +59,7 @@ pub fn handler(
     test_session.reveal_approvals = Vec::new();
     test_session.status = TestStatus::Created;
     test_session.bump = ctx.bumps.test_session;
+    test_session.registration_secret_hash = registration_secret_hash;
 
     // test_id only exists to let one authority derive many independent
     // TestSession PDAs; it is not stored on the account itself.

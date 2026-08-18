@@ -37,6 +37,7 @@ pub struct TestCtx {
     pub answer_key_commitment: [u8; 32],
     pub content_key: [u8; 32],
     pub content_key_commitment: [u8; 32],
+    pub registration_secret: String,
 }
 
 fn fresh_svm() -> LiteSVM {
@@ -196,6 +197,7 @@ pub fn new_session_with_answer_key(
             questions_uri: "mock://questions".to_string(),
             content_key_commitment,
             answer_key_commitment,
+            registration_secret_hash: [0u8; 32],
         }
         .data(),
         decexam::accounts::InitializeTestSession {
@@ -223,6 +225,98 @@ pub fn new_session_with_answer_key(
         answer_key_commitment,
         content_key,
         content_key_commitment,
+        registration_secret: String::new(),
+    }
+}
+
+/// Same as `new_session`, but sets a non-zero `registration_secret_hash` so
+/// `self_register_student` requires `secret` to match. Everything else uses
+/// the same defaults as `new_session`.
+pub fn new_session_with_secret(
+    num_signers: u8,
+    threshold: u8,
+    question_count: u8,
+    duration_seconds: i64,
+    start_offset: i64,
+    secret: &str,
+) -> TestCtx {
+    let mut svm = fresh_svm();
+    let program_id = decexam::id();
+
+    let authority = Keypair::new();
+    svm.airdrop(&authority.pubkey(), 10_000_000_000).unwrap();
+
+    let signers: Vec<Keypair> = (0..num_signers)
+        .map(|_| {
+            let kp = Keypair::new();
+            svm.airdrop(&kp.pubkey(), 10_000_000_000).unwrap();
+            kp
+        })
+        .collect();
+
+    let answer_key_table = sample_answer_key_table(question_count);
+    let salt = [7u8; 32];
+    let answer_key_commitment = commitment_hash(&answer_key_table, &salt);
+
+    let content_key = [5u8; 32];
+    let content_key_commitment = hash(&content_key).to_bytes();
+    let registration_secret_hash = hash(secret.as_bytes()).to_bytes();
+
+    let test_id: u64 = 1;
+    let (test_session, _bump) = Pubkey::find_program_address(
+        &[
+            b"test_session",
+            authority.pubkey().as_ref(),
+            &test_id.to_le_bytes(),
+        ],
+        &program_id,
+    );
+
+    let start_time = clock_now(&svm) + start_offset;
+
+    let ix = Instruction::new_with_bytes(
+        program_id,
+        &decexam::instruction::InitializeTestSession {
+            test_id,
+            name: "mock test session".to_string(),
+            signers: signers.iter().map(|s| s.pubkey()).collect(),
+            threshold,
+            start_time,
+            question_count,
+            duration_seconds,
+            questions_content_hash: [1u8; 32],
+            questions_uri: "mock://questions".to_string(),
+            content_key_commitment,
+            answer_key_commitment,
+            registration_secret_hash,
+        }
+        .data(),
+        decexam::accounts::InitializeTestSession {
+            authority: authority.pubkey(),
+            test_session,
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+    );
+
+    let res = send(&mut svm, &authority, &[ix], &[]);
+    assert!(res.is_ok(), "initialize_test_session failed: {res:?}");
+
+    TestCtx {
+        svm,
+        program_id,
+        authority,
+        signers,
+        threshold,
+        test_session,
+        question_count,
+        duration_seconds,
+        answer_key_table,
+        salt,
+        answer_key_commitment,
+        content_key,
+        content_key_commitment,
+        registration_secret: secret.to_string(),
     }
 }
 
@@ -268,6 +362,7 @@ pub fn try_new_session_with_invalid_params(threshold: u8, question_count: u8) ->
             questions_uri: "mock://questions".to_string(),
             content_key_commitment: [4u8; 32],
             answer_key_commitment: [2u8; 32],
+            registration_secret_hash: [0u8; 32],
         }
         .data(),
         decexam::accounts::InitializeTestSession {
@@ -478,6 +573,43 @@ impl TestCtx {
             .to_account_metas(None),
         );
         send(&mut self.svm, signer, &[ix], &[])
+    }
+
+    /// Candidate self-registers, signed by their own keypair (the on-chain
+    /// account doesn't require it to be roll-number-derived the way the
+    /// frontend's `studentIdentity.ts` does -- any funded keypair works for
+    /// test purposes). `secret` must match `registration_secret_hash` if the
+    /// session was created with a non-zero one.
+    pub fn self_register_student_as(
+        &mut self,
+        candidate: &Keypair,
+        roll_number: u32,
+        name: &str,
+        cnic: &str,
+        secret: &str,
+    ) -> TransactionResult {
+        let registration = self.roster_pda(roll_number);
+        let cnic_hash = Self::cnic_hash(cnic);
+        let cnic_marker = self.cnic_marker_pda(cnic);
+        let ix = Instruction::new_with_bytes(
+            self.program_id,
+            &decexam::instruction::SelfRegisterStudent {
+                roll_number,
+                name: name.to_string(),
+                cnic_hash,
+                secret: secret.to_string(),
+            }
+            .data(),
+            decexam::accounts::SelfRegisterStudent {
+                candidate: candidate.pubkey(),
+                test_session: self.test_session,
+                registration,
+                cnic_marker,
+                system_program: system_program::ID,
+            }
+            .to_account_metas(None),
+        );
+        send(&mut self.svm, candidate, &[ix], &[])
     }
 
     pub fn unlock(&mut self) -> TransactionResult {

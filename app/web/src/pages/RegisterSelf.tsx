@@ -27,8 +27,10 @@ export default function RegisterSelf() {
   const { session } = useTestSessionState(sessionPda, null);
   const [name, setName] = useState("");
   const [cnic, setCnic] = useState("");
+  const [secret, setSecret] = useState("");
   const [busy, setBusy] = useState(false);
   const [registeredRoll, setRegisteredRoll] = useState<number | null>(null);
+  const secretRequired = !!session?.registrationSecretHash?.some((b) => b !== 0);
 
   useEffect(() => {
     if (sessionPda) saveRecentSession(sessionPda.toBase58());
@@ -61,6 +63,11 @@ export default function RegisterSelf() {
       log("error: enter your CNIC");
       return;
     }
+    const trimmedSecret = secret.trim();
+    if (secretRequired && !trimmedSecret) {
+      log("error: enter the registration secret for this session");
+      return;
+    }
 
     setBusy(true);
     try {
@@ -82,7 +89,7 @@ export default function RegisterSelf() {
           await ensureStudentFunded(studentKeypair);
           const program = programForStudent(studentKeypair);
           await program.methods
-            .selfRegisterStudent(rollNumber, trimmedName, Array.from(cnicHash))
+            .selfRegisterStudent(rollNumber, trimmedName, Array.from(cnicHash), trimmedSecret)
             .accounts({ candidate: studentKeypair.publicKey, testSession: sessionPda })
             .rpc();
           saveCnic(sessionPda, rollNumber, trimmedCnic);
@@ -152,7 +159,21 @@ export default function RegisterSelf() {
             Your CNIC is never stored on-chain -- only its hash, so the same ID can't register twice for this
             session. The plaintext stays only in this browser.
           </p>
-          <button disabled={busy} onClick={handleRegister} style={{ marginTop: 8 }}>
+          {secretRequired && (
+            <label style={{ marginTop: 8, display: "block" }}>
+              Registration secret
+              <input
+                value={secret}
+                onChange={(e) => setSecret(e.target.value)}
+                placeholder="ask your teacher for this"
+              />
+            </label>
+          )}
+          <button
+            disabled={busy || (secretRequired && !secret.trim())}
+            onClick={handleRegister}
+            style={{ marginTop: 8 }}
+          >
             {busy ? "registering..." : "Register"}
           </button>
         </>

@@ -32,6 +32,12 @@ pub const MAX_STUDENT_NAME_LEN: usize = 64;
 /// Max bytes for a session's human-readable display name.
 pub const MAX_SESSION_NAME_LEN: usize = 80;
 
+/// Max bytes for the plaintext registration secret a candidate submits to
+/// `self_register_student`. Never stored on-chain (only its hash is), so
+/// this just bounds transaction size -- a real classroom passphrase is
+/// nowhere near this long.
+pub const MAX_SECRET_LEN: usize = 128;
+
 #[account]
 #[derive(InitSpace)]
 pub struct TestSession {
@@ -145,6 +151,19 @@ pub struct TestSession {
 
     /// PDA bump.
     pub bump: u8,
+
+    /// sha256 of a passphrase the authority sets at creation and shares with
+    /// their own class out-of-band (email, classroom announcement, printed
+    /// slip). `self_register_student` hashes the candidate-supplied
+    /// passphrase and checks it against this commitment before allowing the
+    /// registration, so a stranger who merely finds/guesses the session's
+    /// public address can't self-register -- only someone who was actually
+    /// given the passphrase can. Known limitation: like any on-chain secret,
+    /// the plaintext becomes publicly readable the moment the first
+    /// registration transaction lands, since Solana transactions are public;
+    /// this stops opportunistic/bot registration, it isn't long-term
+    /// secrecy. Zeroed (all-zero hash) means no secret is required.
+    pub registration_secret_hash: [u8; 32],
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, InitSpace, Clone, Debug)]

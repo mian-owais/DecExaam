@@ -58,4 +58,8 @@ pub enum DecExamError {
     ContentKeyMismatch,
     #[msg("Not enough signer approvals yet to reveal the answer key")]
     RevealApprovalsNotMet,
+    #[msg("Registration secret does not match this session's requirement")]
+    InvalidRegistrationSecret,
+    #[msg("Registration secret exceeds the maximum allowed length")]
+    SecretTooLong,
 }
