@@ -18,13 +18,23 @@ type IconName = Parameters<typeof Icon>[0]["name"];
 type Blurb = { icon: IconName; title: string; body: string };
 type Tone = "accent" | "success" | "warning" | "danger";
 
-const PIPELINE: { icon: IconName; label: string }[] = [
-  { icon: "plus", label: "Create" },
-  { icon: "unlock", label: "Commit" },
-  { icon: "edit", label: "Exam" },
-  { icon: "check", label: "Reveal" },
-  { icon: "bar", label: "Score" },
-  { icon: "shield", label: "Verify" },
+// Each line pairs a traditional exam-system failure mode with the specific
+// DecExam mechanism that closes it -- not new claims, just the hero-scale
+// version of what's already substantiated in the Why-it-matters flow
+// comparison and the trust table further down the page.
+const HERO_HIGHLIGHTS: { icon: IconName; body: string }[] = [
+  {
+    icon: "fileX",
+    body: "One leaked PDF ends a traditional exam. DecExam stays encrypted until every candidate unlocks it at once.",
+  },
+  {
+    icon: "edit",
+    body: "A quietly edited answer key is invisible -- until it's checked against a hash committed before day one.",
+  },
+  {
+    icon: "shield",
+    body: "No \"trust the office.\" Every score and certificate is independently verifiable, by anyone, forever.",
+  },
 ];
 
 type SourcedStat = { icon: IconName; value: number; suffix: string; label: string; source: string };
@@ -277,17 +287,15 @@ export default function Login() {
             </div>
           </div>
 
-          <div className="landing-hero-visual">
-            <div className="landing-pipeline">
-              {PIPELINE.map((p, i) => (
-                <div className="landing-pipeline-step" style={{ animationDelay: `${i * 120}ms` }} key={p.label}>
-                  <span className="landing-pipeline-icon">
-                    <Icon name={p.icon} size={16} />
-                  </span>
-                  <span className="landing-pipeline-label">{p.label}</span>
-                </div>
-              ))}
-            </div>
+          <div className="landing-hero-highlights">
+            {HERO_HIGHLIGHTS.map((h) => (
+              <div className="landing-hero-highlight" key={h.body}>
+                <span className="landing-hero-highlight-icon">
+                  <Icon name={h.icon} size={15} />
+                </span>
+                <p>{h.body}</p>
+              </div>
+            ))}
           </div>
         </div>
 

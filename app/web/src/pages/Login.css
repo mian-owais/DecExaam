@@ -173,6 +173,40 @@
   min-width: 0;
 }
 
+.landing-hero-highlights {
+  flex: 1 1 240px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.landing-hero-highlight {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.landing-hero-highlight-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  background: var(--l-accent-soft);
+  color: var(--l-accent);
+  flex-shrink: 0;
+}
+
+.landing-hero-highlight p {
+  margin: 0;
+  padding-top: 4px;
+  font-size: 0.84rem;
+  line-height: 1.55;
+  color: var(--l-ink-soft);
+}
+
 .landing-hero-subsections {
   margin-top: 48px;
   padding-top: 40px;
@@ -310,14 +344,12 @@
 /* issued_at) -- not a screenshot of a real record.                      */
 /* ---------------------------------------------------------------------- */
 
-/* flex-grow: 0 (not the "1 1" every other hero flex item might suggest)
-   is deliberate: its content (.landing-pipeline / the certificate card)
-   caps out at a fixed max-width, so growing this column past that just
-   centers dead padding around the card instead of using the space --
-   .landing-hero-copy's own flex-grow already absorbs the leftover. */
+/* flex: 0 0 auto is deliberate: the certificate card inside has a fixed
+   max-width, so letting this column grow past it just centers dead
+   padding around the card instead of using the space. */
 .landing-hero-visual {
   position: relative;
-  flex: 1 1 280px;
+  flex: 0 0 auto;
   display: flex;
   justify-content: flex-end;
 }
@@ -431,82 +463,6 @@
   font-size: 0.72rem;
   color: var(--l-ink-faint);
   margin-top: 12px;
-}
-
-/* ---------------------------------------------------------------------- */
-/* Hero pipeline visual -- Create -> Commit -> Exam -> Reveal -> Score ->  */
-/* Verify, the trust model condensed into one glance.                     */
-/* ---------------------------------------------------------------------- */
-
-/* max-width caps this to fit its content (icon + short label) --
-   without it, the card stretches to fill its entire flex column, leaving
-   the actual rows huddled on the left with a wide dead strip beside them. */
-.landing-pipeline {
-  position: relative;
-  z-index: 1;
-  width: 100%;
-  max-width: 260px;
-  background: var(--l-surface);
-  border: 1px solid var(--l-border);
-  border-radius: var(--l-radius-lg);
-  padding: 20px 24px;
-  box-shadow: 0 8px 24px -8px rgba(15, 14, 10, 0.15);
-}
-
-.landing-pipeline-step {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 0;
-  opacity: 0;
-  animation: landing-pipeline-in 0.5s var(--l-ease) both;
-}
-
-.landing-pipeline-step:not(:last-child)::after {
-  content: "";
-  position: absolute;
-  left: 15px;
-  top: 38px;
-  width: 1px;
-  height: 20px;
-  background: var(--l-border-strong);
-}
-
-@keyframes landing-pipeline-in {
-  from {
-    opacity: 0;
-    transform: translateX(-8px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .landing-pipeline-step {
-    opacity: 1;
-    animation: none;
-  }
-}
-
-.landing-pipeline-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  background: var(--l-accent-gradient);
-  color: #fff;
-  flex-shrink: 0;
-}
-
-.landing-pipeline-label {
-  font-size: 0.9rem;
-  font-weight: 700;
-  color: var(--l-ink);
 }
 
 /* ---------------------------------------------------------------------- */
@@ -1447,10 +1403,8 @@
 
 /* ---------------------------------------------------------------------- */
 /* Risk flow -- the traditional exam pipeline as a vertical sequence of    */
-/* stages, each tagged with the specific vulnerability at that stage.      */
-/* Same connected-node shape as .landing-pipeline in the hero, so the two  */
-/* read as a deliberate pair: "here's where it breaks" vs. "here's what    */
-/* replaces it."                                                          */
+/* stages, each tagged with the specific vulnerability at that stage,      */
+/* paired against the DecExam flow beside it in .landing-flow-compare.     */
 /* ---------------------------------------------------------------------- */
 
 .landing-flow-compare {
