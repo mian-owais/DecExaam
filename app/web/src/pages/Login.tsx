@@ -25,15 +25,19 @@ type Tone = "accent" | "success" | "warning" | "danger";
 const HERO_HIGHLIGHTS: { icon: IconName; body: string }[] = [
   {
     icon: "fileX",
-    body: "One leaked PDF ends a traditional exam. DecExam stays encrypted until every candidate unlocks it at once.",
+    body: "One leaked file ends a traditional exam. DecExam keeps the paper locked until every student can open it at the same moment.",
   },
   {
     icon: "edit",
-    body: "A quietly edited answer key is invisible -- until it's checked against a hash committed before day one.",
+    body: "A changed answer key can go unnoticed for years. DecExam locks the answers in before the exam starts, so any change is easy to catch.",
   },
   {
     icon: "shield",
-    body: "No \"trust the office.\" Every score and certificate is independently verifiable, by anyone, forever.",
+    body: "No need to just trust the exam office. Anyone can check that a score or certificate is real, at any time.",
+  },
+  {
+    icon: "layers",
+    body: "A single insider can secretly unlock a traditional exam early for a favored few. DecExam needs multiple independent signers to agree before anyone gets in.",
   },
 ];
 
@@ -539,11 +543,6 @@ export default function Login() {
                 <Icon name="award" size={14} /> Certificates
               </span>
               <h2 className="landing-section-title">A certificate that doesn't depend on the issuer's website</h2>
-              <p className="landing-section-desc">
-                Every certificate DecExam issues is a small on-chain record -- score, question count, and issue
-                date -- fetchable directly from the chain. No wallet needed to check one: paste its address, or
-                upload the downloaded certificate image, on the certificate page inside the app.
-              </p>
               <div className="landing-hero-visual" style={{ justifyContent: "flex-start" }}>
                 <div>
                   <div className="landing-cert-card">

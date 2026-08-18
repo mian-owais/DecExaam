@@ -1,7 +1,14 @@
 /* Interactive Chart Styling */
 
+/* display:flex + height:100% so every card in a grid row stretches to
+   match its tallest sibling (see .landing-chart-grid's align-items:
+   stretch); min-height on top of that keeps cards in *different* rows
+   the same size too, since grid row-stretch alone only matches siblings
+   within the same row -- without both, a chart with more content (e.g.
+   several stacked mini-charts) leaves other cards visibly shorter. */
 .chart-card-wrapper {
   max-width: 100%;
+  min-height: 600px;
   margin-top: 14px;
   padding: 28px;
   border-radius: var(--l-radius-lg);
@@ -11,6 +18,9 @@
   box-shadow: 0 4px 16px -4px rgba(15, 14, 10, 0.08);
   position: relative;
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
 }
 
 .chart-card-wrapper::before {
@@ -86,11 +96,15 @@
 }
 
 /* Chart Footer Stats */
+/* margin-top: auto pushes this to the bottom of the stretched card
+   (rather than the top) any time the chart above it doesn't already fill
+   the row's full height, so footers line up across a row even when the
+   charts above them don't. */
 .chart-footer {
   display: flex;
   gap: 16px;
   flex-wrap: wrap;
-  margin-top: 24px;
+  margin-top: auto;
   padding-top: 16px;
   border-top: 1px solid var(--l-border);
 }
