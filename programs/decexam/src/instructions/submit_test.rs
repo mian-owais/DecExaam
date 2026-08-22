@@ -39,10 +39,14 @@ pub struct SubmitTest<'info> {
 
     pub test_session: Account<'info, TestSession>,
 
+    // Same dynamic sizing as SubmitAnswer -- see the comment there. A
+    // candidate can call submit_test first (e.g. to lock in an all-blank
+    // submission without ever answering), so this init_if_needed needs the
+    // identical space expression.
     #[account(
         init_if_needed,
         payer = candidate,
-        space = 8 + CandidateSubmission::INIT_SPACE,
+        space = CandidateSubmission::space_for(test_session.question_count),
         seeds = [b"submission", test_session.key().as_ref(), candidate.key().as_ref()],
         bump
     )]

@@ -1,6 +1,6 @@
 mod common;
 
-use decexam::state::{QuestionAnswerKey, TestStatus};
+use decexam::state::{QuestionAnswerKey, TestStatus, MAX_QUESTIONS};
 use solana_signer::Signer;
 
 /// Drives a full exam lifecycle end-to-end: multi-sig unlock, a candidate
@@ -136,6 +136,50 @@ fn multi_chunk_reveal_scores_correctly() {
     assert_eq!(ctx.submission(&candidate.pubkey()).score, 4);
 }
 
+/// Exercises a full exam at `MAX_QUESTIONS` scale end to end -- not just
+/// that the account sizes fit (verified separately, at the true worst
+/// case, in `tests/account_size_limits.rs`), but that the two steps whose
+/// *compute* cost scales with question count actually run within budget:
+/// the final reveal chunk's whole-table commitment re-hash, and
+/// `score_submission`'s per-answer scan. Chunks the reveal at 10
+/// questions/call, matching the frontend's actual `REVEAL_CHUNK_SIZE` in
+/// SessionDashboard.tsx, rather than revealing everything in one
+/// artificially large call. Reads `MAX_QUESTIONS` itself rather than a
+/// hardcoded number, so this keeps exercising the real ceiling whenever it
+/// changes.
+#[test]
+fn large_exam_at_max_questions_reveals_and_scores_correctly() {
+    let question_count = MAX_QUESTIONS as u8;
+    let chunk_size = 10u8;
+
+    let mut ctx = common::new_session(3, 2, question_count, 60, 0);
+    ctx.unlock_fully();
+
+    let candidate = ctx.new_candidate();
+    for q in 0..question_count {
+        let res = ctx.submit_answer(&candidate, q, ctx.answer_key_table[q as usize].accepted[0].clone());
+        assert!(res.is_ok(), "submit_answer({q}) failed: {res:?}");
+    }
+
+    ctx.end_test_after_window();
+
+    let table = ctx.answer_key_table.clone();
+    let salt = ctx.salt;
+    let mut start = 0u8;
+    while start < question_count {
+        let end = (start + chunk_size).min(question_count);
+        let res = ctx.reveal_key_chunk(start, table[start as usize..end as usize].to_vec(), salt);
+        assert!(res.is_ok(), "reveal chunk starting at {start} failed: {res:?}");
+        start = end;
+    }
+    assert!(ctx.session().key_revealed);
+    assert_eq!(ctx.session().status, TestStatus::Completed);
+
+    let res = ctx.score(&candidate.pubkey());
+    assert!(res.is_ok(), "score_submission failed: {res:?}");
+    assert_eq!(ctx.submission(&candidate.pubkey()).score, question_count as u16);
+}
+
 /// Registering students allots each a unique roll number; duplicate roll
 /// numbers are rejected outright since the registration is PDA-seeded on
 /// the roll number itself.
@@ -158,25 +202,12 @@ fn student_registration_allots_unique_roll_numbers() {
     assert!(res.is_ok(), "register_student(3) after unlock failed: {res:?}");
 }
 
-/// A session created without a registration secret (the default) accepts
-/// self-registration with any secret value, including an empty one.
 #[test]
-fn self_register_student_succeeds_without_secret() {
+fn self_register_student_succeeds() {
     let mut ctx = common::new_session(3, 2, 1, 60, 0);
     let candidate = ctx.new_candidate();
-    let res = ctx.self_register_student_as(&candidate, 1, "Alice", "11111-1111111-1", "");
-    assert!(res.is_ok(), "self_register_student without a secret failed: {res:?}");
-    assert_eq!(ctx.registration(1).name, "Alice");
-}
-
-/// A session created with a registration secret only accepts
-/// self-registration when the candidate supplies the matching passphrase.
-#[test]
-fn self_register_student_succeeds_with_matching_secret() {
-    let mut ctx = common::new_session_with_secret(3, 2, 1, 60, 0, "classroom-42");
-    let candidate = ctx.new_candidate();
-    let res = ctx.self_register_student_as(&candidate, 1, "Alice", "11111-1111111-1", "classroom-42");
-    assert!(res.is_ok(), "self_register_student with matching secret failed: {res:?}");
+    let res = ctx.self_register_student_as(&candidate, 1, "Alice", "11111-1111111-1");
+    assert!(res.is_ok(), "self_register_student failed: {res:?}");
     assert_eq!(ctx.registration(1).name, "Alice");
 }
 

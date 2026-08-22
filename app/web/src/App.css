@@ -1284,6 +1284,46 @@ ul.log li:first-child {
 /* Exam timer (Take test)                                                 */
 /* ---------------------------------------------------------------------- */
 
+/* Blocking gate shown while an exam is answerable but the student isn't in
+   fullscreen yet -- covers the whole viewport so the questions underneath
+   are neither visible nor reachable until they click through. */
+.fullscreen-gate {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(4, 5, 8, 0.82);
+  backdrop-filter: blur(6px);
+  animation: fade-up 0.25s var(--ease) both;
+}
+
+.fullscreen-gate-card {
+  max-width: 420px;
+  width: 100%;
+  background: var(--surface);
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-lg);
+  padding: 28px 26px;
+  box-shadow: var(--shadow-pop);
+  text-align: center;
+}
+
+.fullscreen-gate-card h2 {
+  margin: 0 0 10px;
+}
+
+.fullscreen-gate-card p {
+  color: var(--text-muted);
+  margin: 0 0 20px;
+}
+
+.fullscreen-gate-card button {
+  width: 100%;
+}
+
 .exam-timer {
   display: flex;
   align-items: baseline;

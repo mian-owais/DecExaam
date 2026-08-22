@@ -1,3 +1,4 @@
+import { fitsBlankAnswerLimit } from "./answerKey";
 import type { Draft } from "./components/QuestionEditor";
 import type { QuestionType } from "./questionTypes";
 
@@ -174,7 +175,9 @@ function buildPrompt(topic: string, difficulty: Difficulty, count: number, hasPd
     `item's type:\n` +
     `- "options" (mcq: exactly 4 short, distinct answer strings) and "correctOptionIndex" (mcq: 0-based index of the correct one).\n` +
     `- "correct" (trueFalse: true or false).\n` +
-    `- "accepted" (blank: 1-2 short strings that count as correct for the blank).\n` +
+    `- "accepted" (blank: 1-2 short strings that count as correct for the blank -- a single word or very short ` +
+    `phrase, well under 20 characters; the blank being filled in should be a term or short phrase, never something ` +
+    `that needs a full sentence to answer).\n` +
     `- "left" and "right" (matching: each 3-5 short strings, same length as each other), and "correctRightIndices" ` +
     `(matching: one integer per "left" item, the index into "right" it correctly pairs with).\n` +
     `Keep prompts and options concise. Return only the structured data requested.`
@@ -260,7 +263,16 @@ function validateItem(raw: RawGenerated): Draft | null {
     }
 
     case "blank": {
-      const accepted = cleanStrings(raw.accepted);
+      // The model is only ever asked for "short" accepted strings (see
+      // buildPrompt) -- a prompt-level hint, not an enforced constraint, and
+      // it sometimes returns a full phrase instead of a word. Anything that
+      // won't fit on-chain (MAX_ANSWER_BYTES once normalized, see
+      // fitsBlankAnswerLimit) is dropped here rather than passed through:
+      // same "drop, don't coerce" rule as everywhere else in this function,
+      // and it means an over-long answer never reaches CreateSession.tsx to
+      // fail there instead, well after generation, with no indication of
+      // which question caused it.
+      const accepted = cleanStrings(raw.accepted).filter(fitsBlankAnswerLimit);
       if (accepted.length === 0) return null;
       return {
         question: { type: "blank", prompt },

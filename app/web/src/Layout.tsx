@@ -38,7 +38,7 @@ const NO_WALLET_ROUTE = /\/(join|take|results|certificate)(\/|$|\?)/;
 
 export default function Layout() {
   const healthy = useValidatorHealth();
-  const { entries } = useLog();
+  const { entries, toasts } = useLog();
   const { pda } = useParams();
   const { pathname } = useLocation();
   const { role, setRole } = useRole();
@@ -59,17 +59,23 @@ export default function Layout() {
     navigate("/login");
   };
 
-  // Auto-open the log drawer the first time an error lands, so failures aren't silently missed behind a closed panel.
+  // Auto-open the log drawer the first time an error actually surfaces as a
+  // toast, so failures aren't silently missed behind a closed panel. Keyed
+  // off `toasts` rather than `entries` deliberately: a log() call made with
+  // `{ silent: true }` (e.g. routine test-taking confirmations) still
+  // writes to `entries` for history, but produces no toast -- and
+  // shouldn't pop this drawer open either.
   useEffect(() => {
-    if (entries.length > 0 && entries[0].startsWith("error:")) setLogOpen(true);
-  }, [entries]);
+    if (toasts.some((t) => t.tone === "error")) setLogOpen(true);
+  }, [toasts]);
 
   // Test creator and test taker see disjoint sets of session actions:
   // create/dashboard/register-students are creator-only (hidden here,
-  // blocked outright by RequireCreator in App.tsx); self-register/take-test
-  // are taker-only, the same way in reverse (hidden here, blocked by
-  // RequireTaker). Results/certificate are the one thing both roles want
-  // to see, so those stay shared.
+  // blocked outright by RequireCreator in App.tsx); take-test is taker-only,
+  // the same way in reverse (hidden here, blocked by RequireTaker).
+  // Results/certificate are the one thing both roles want to see, so those
+  // stay shared. Students are only ever registered by the teacher (via
+  // Register students) -- there's no self-service registration path.
   const nav = (
     <nav className="sidebar-nav">
       <div className="sidebar-group-label">General</div>
@@ -101,14 +107,9 @@ export default function Layout() {
             </>
           )}
           {!isCreator && (
-            <>
-              <SidebarLink to={`/session/${currentSession}/join`} icon="users" onNavigate={closeNav}>
-                Self-register
-              </SidebarLink>
-              <SidebarLink to={`/session/${currentSession}/take`} icon="edit" onNavigate={closeNav}>
-                Take test
-              </SidebarLink>
-            </>
+            <SidebarLink to={`/session/${currentSession}/take`} icon="edit" onNavigate={closeNav}>
+              Take test
+            </SidebarLink>
           )}
           <SidebarLink to={`/session/${currentSession}/results`} icon="bar" onNavigate={closeNav}>
             Results

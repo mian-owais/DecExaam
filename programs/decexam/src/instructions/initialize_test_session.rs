@@ -17,7 +17,6 @@ pub fn handler(
     questions_uri: String,
     content_key_commitment: [u8; 32],
     answer_key_commitment: [u8; 32],
-    registration_secret_hash: [u8; 32],
 ) -> Result<()> {
     require!(
         name.len() <= MAX_SESSION_NAME_LEN,
@@ -59,7 +58,6 @@ pub fn handler(
     test_session.reveal_approvals = Vec::new();
     test_session.status = TestStatus::Created;
     test_session.bump = ctx.bumps.test_session;
-    test_session.registration_secret_hash = registration_secret_hash;
 
     // test_id only exists to let one authority derive many independent
     // TestSession PDAs; it is not stored on the account itself.
@@ -80,15 +78,33 @@ pub fn handler(
 }
 
 #[derive(Accounts)]
-#[instruction(test_id: u64)]
+#[instruction(
+    test_id: u64,
+    name: String,
+    signers: Vec<Pubkey>,
+    threshold: u8,
+    start_time: i64,
+    question_count: u8,
+    duration_seconds: i64,
+    questions_content_hash: [u8; 32],
+    questions_uri: String
+)]
 pub struct InitializeTestSession<'info> {
     #[account(mut)]
     pub authority: Signer<'info>,
 
+    // Sized to this session's actual signer count, question count, name and
+    // URI length -- not the `MAX_SIGNERS`/`MAX_QUESTIONS`/... ceilings `8 +
+    // TestSession::INIT_SPACE` would reserve regardless of content. If any
+    // of these instruction args exceed their caps, the `require!` checks in
+    // the handler below still reject the whole transaction -- and since
+    // `init` and the handler run in the same atomic transaction, an
+    // oversized `init` here never leaves paid-for, allocated state behind:
+    // a later `require!` failure rolls back this account creation too.
     #[account(
         init,
         payer = authority,
-        space = 8 + TestSession::INIT_SPACE,
+        space = TestSession::space_for(signers.len(), question_count, name.len(), questions_uri.len()),
         seeds = [b"test_session", authority.key().as_ref(), &test_id.to_le_bytes()],
         bump
     )]

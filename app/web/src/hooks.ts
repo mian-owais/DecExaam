@@ -33,8 +33,6 @@ export type TestSessionAccount = {
   salt: number[];
   status: Record<string, unknown>;
   bump: number;
-  /** sha256 of the registration passphrase, or all-zero if none is required. */
-  registrationSecretHash: number[];
 };
 
 export type CandidateSubmissionAccount = {

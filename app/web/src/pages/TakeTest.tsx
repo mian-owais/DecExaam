@@ -10,7 +10,12 @@ import { decryptPaper } from "../paperCrypto";
 import { describeError, sha256, statusLabel } from "../solana";
 import { storage } from "../storage";
 import { ensureStudentFunded, programForStudent } from "../studentIdentity";
-import { deriveStudentKeypair, fetchRegistration, type StudentRegistrationAccount } from "../rollNumber";
+import {
+  deriveStudentKeypair,
+  fetchRegistration,
+  resolveStudentLogin,
+  type StudentRegistrationAccount,
+} from "../rollNumber";
 import { emptyRawAnswer, Question, RawAnswer } from "../questionTypes";
 
 function parseRoll(value: string): number | null {
@@ -50,11 +55,49 @@ export default function TakeTest() {
   }, [pda]);
 
   const { log } = useLog();
-  const [rollInput, setRollInput] = useState(searchParams.get("roll") ?? "");
+  // `?roll=N` (only ever set by the teacher's own roster links -- see
+  // RegisterStudents.tsx) skips the name/CNIC login below entirely, going
+  // straight to that roll number's exam. A student arriving with no query
+  // param starts at `activeRoll === null` and has to log in below instead.
   const [activeRoll, setActiveRoll] = useState<number | null>(() => parseRoll(searchParams.get("roll") ?? ""));
+  const [nameInput, setNameInput] = useState("");
+  const [cnicInput, setCnicInput] = useState("");
+  const [loginError, setLoginError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [registration, setRegistration] = useState<StudentRegistrationAccount | null>(null);
   const [studentKeypair, setStudentKeypair] = useState<Keypair | null>(null);
+
+  /**
+   * A student never learns their own roll number -- only their name and
+   * CNIC, same as what the teacher registered them with. `resolveStudentLogin`
+   * does the reverse lookup (CNIC -> roll number via `CnicMarker`) and the
+   * case-insensitive name check as a second factor.
+   */
+  const handleStart = async () => {
+    if (!sessionPda) return;
+    const name = nameInput.trim();
+    const cnic = cnicInput.trim();
+    if (!name || !cnic) {
+      log("error: enter your name and CNIC");
+      return;
+    }
+    setChecking(true);
+    setLoginError(null);
+    try {
+      const rollNumber = await resolveStudentLogin(sessionPda, name, cnic);
+      if (rollNumber === null) {
+        setLoginError(
+          "Name and CNIC don't match our records for this test. Check both and try again, or ask your teacher to register you."
+        );
+        return;
+      }
+      setActiveRoll(rollNumber);
+    } catch (err) {
+      log(`error: ${describeError(err)}`);
+    } finally {
+      setChecking(false);
+    }
+  };
 
   useEffect(() => {
     if (!sessionPda || activeRoll === null) {
@@ -101,7 +144,7 @@ export default function TakeTest() {
     setFunded(false);
     ensureStudentFunded(studentKeypair)
       .then(() => setFunded(true))
-      .catch((err) => log(`airdrop failed: ${describeError(err)}`));
+      .catch((err) => log(`error: could not fund your session -- ${describeError(err)}`));
   }, [studentKeypair, log]);
 
   useEffect(() => {
@@ -120,7 +163,7 @@ export default function TakeTest() {
         }
         setQuestions(JSON.parse(new TextDecoder().decode(plaintext)) as Question[]);
       })
-      .catch((err) => log(`failed to load question paper: ${describeError(err)}`));
+      .catch((err) => log(`error: failed to load question paper: ${describeError(err)}`));
   }, [session, questions, paperHashMismatch, log]);
 
   useEffect(() => {
@@ -143,7 +186,28 @@ export default function TakeTest() {
       : null;
   const examOver = secondsLeft !== null && secondsLeft <= 0;
   const locked = submission?.locked ?? false;
-  const canAnswer = !!session?.isUnlocked && !locked && !examOver;
+  // Whether the exam window itself is open, independent of fullscreen --
+  // used for anything that must keep working even while the fullscreen gate
+  // below is blocking answers (the countdown reminder, integrity-violation
+  // detection): none of that should pause just because the student hasn't
+  // clicked through the gate yet.
+  const examActive = !!session?.isUnlocked && !locked && !examOver;
+
+  // The one notification this page still surfaces during an active test:
+  // a single reminder to submit once time is genuinely running out, at the
+  // same 60s mark that already turns the on-screen timer red (see
+  // "exam-timer-danger" below) -- reusing that threshold instead of a new
+  // one. Fires once (the ref guards against every subsequent 1s tick still
+  // being <=60 re-triggering it), and never at all if the student submits
+  // or the window closes first.
+  const submitReminderShown = useRef(false);
+  useEffect(() => {
+    if (!examActive || secondsLeft === null) return;
+    if (secondsLeft <= 60 && !submitReminderShown.current) {
+      submitReminderShown.current = true;
+      log("1 minute left -- submit your test now");
+    }
+  }, [examActive, secondsLeft, log]);
 
   // Below reference sessionPda/studentKeypair before the component's own
   // "invalid session"/"no roll entered yet" early returns (further down)
@@ -160,7 +224,11 @@ export default function TakeTest() {
         .submitAnswer(index, Buffer.from(bytes))
         .accounts({ candidate: studentKeypair.publicKey, testSession: sessionPda })
         .rpc();
-      log(`saved answer for question ${index + 1}`);
+      // Silent: this fires once per saved answer, up to once per question --
+      // routine confirmation, not something worth interrupting the screen
+      // for. The "saved"/"unsaved changes" badge next to the button already
+      // gives persistent (non-disappearing) feedback either way.
+      log(`saved answer for question ${index + 1}`, { silent: true });
       if (questions && index < questions.length - 1) {
         setCurrentIndex(index + 1);
       }
@@ -179,7 +247,7 @@ export default function TakeTest() {
         .submitTest()
         .accounts({ candidate: studentKeypair.publicKey, testSession: sessionPda })
         .rpc();
-      log("test submitted and locked");
+      log("test submitted and locked", { silent: true });
     } catch (err) {
       log(`error: ${describeError(err)}`);
     } finally {
@@ -188,7 +256,7 @@ export default function TakeTest() {
   };
 
   // Kept fresh every render so the event listeners below (registered once
-  // per canAnswer transition, not every render) always call the current
+  // per examActive transition, not every render) always call the current
   // handleSubmitTest -- which itself closes over the current program/
   // studentKeypair -- instead of a stale one from whenever the listener
   // was first attached.
@@ -199,7 +267,7 @@ export default function TakeTest() {
     try {
       await document.documentElement.requestFullscreen();
     } catch (err) {
-      log(`error: could not enter fullscreen: ${describeError(err)}`);
+      log(`error: could not enter fullscreen -- ${describeError(err)}`);
     }
   };
 
@@ -210,9 +278,25 @@ export default function TakeTest() {
     return () => document.removeEventListener("fullscreenchange", onChange);
   }, []);
 
+  // Browsers only support requestFullscreen() on some platforms at all (not
+  // iOS Safari, notably) -- forcing an impossible requirement would just
+  // trap those students, so the gate below only ever applies where the API
+  // actually exists.
+  const fullscreenSupported = typeof document.documentElement.requestFullscreen === "function";
+
+  // True exactly when the exam is open but the student hasn't entered
+  // fullscreen yet -- gates both the blocking popup below and `canAnswer`,
+  // so there's no way to answer or submit while it's showing.
+  const mustEnterFullscreen = examActive && fullscreenSupported && !fullscreenActive;
+  const canAnswer = examActive && !mustEnterFullscreen;
+
   const [violations, setViolations] = useState(0);
   useEffect(() => {
-    if (!canAnswer) return;
+    // Deliberately keyed on `examActive`, not `canAnswer`: violation
+    // detection (tab-switch, fullscreen-exit) must keep running even while
+    // the student is stuck on the fullscreen gate above, or repeatedly
+    // exiting fullscreen while ignoring the gate would go uncounted.
+    if (!examActive) return;
 
     let count = 0;
     const registerViolation = (reason: string) => {
@@ -241,7 +325,7 @@ export default function TakeTest() {
       document.removeEventListener("visibilitychange", onVisibility);
       document.removeEventListener("fullscreenchange", onFullscreenChange);
     };
-  }, [canAnswer, log]);
+  }, [examActive, log]);
 
   if (!sessionPda) {
     return (
@@ -256,31 +340,21 @@ export default function TakeTest() {
     return (
       <section className="card">
         <h2>Take test</h2>
-        <p className="hint">Enter your roll number to begin -- no wallet needed.</p>
-        <div className="row">
+        <p className="hint">Enter your name and CNIC to begin -- no wallet needed.</p>
+        <div className="row wrap">
+          <input value={nameInput} onChange={(e) => setNameInput(e.target.value)} placeholder="full name" />
           <input
-            value={rollInput}
-            onChange={(e) => setRollInput(e.target.value)}
-            placeholder="roll number"
-            type="number"
-            min={1}
+            value={cnicInput}
+            onChange={(e) => setCnicInput(e.target.value)}
+            placeholder="CNIC (e.g. 42101-1234567-1)"
           />
-          <button
-            disabled={checking}
-            onClick={() => {
-              const n = parseRoll(rollInput);
-              if (n === null) {
-                log("error: enter a valid roll number");
-                return;
-              }
-              setActiveRoll(n);
-            }}
-          >
+          <button disabled={checking} onClick={handleStart}>
             Start
           </button>
         </div>
-        {checking && <p className="hint">checking roll number...</p>}
-        {!checking && activeRoll !== null && !registration && (
+        {checking && <p className="hint">checking your registration...</p>}
+        {loginError && <p className="hint error">{loginError}</p>}
+        {!checking && !loginError && activeRoll !== null && !registration && (
           <p className="hint error">
             Roll number {activeRoll} isn't registered for this test. Ask your teacher to register you, then try
             again.
@@ -292,6 +366,19 @@ export default function TakeTest() {
 
   return (
     <>
+      {mustEnterFullscreen && (
+        <div className="fullscreen-gate" role="dialog" aria-modal="true" aria-labelledby="fullscreen-gate-title">
+          <div className="fullscreen-gate-card">
+            <h2 id="fullscreen-gate-title">Fullscreen required</h2>
+            <p>
+              This exam must be taken in fullscreen. Leaving it (or switching tabs/apps) during the test is logged
+              and auto-submits your test after {MAX_INTEGRITY_VIOLATIONS} times.
+            </p>
+            <button onClick={enterFullscreen}>Enter fullscreen and continue</button>
+          </div>
+        </div>
+      )}
+
       <section className="card">
         <h2>Take test</h2>
         <p className="mono">{sessionPda.toBase58()}</p>
@@ -334,18 +421,7 @@ export default function TakeTest() {
             <Link to={`/session/${sessionPda.toBase58()}/results?roll=${activeRoll}`}>View results</Link>
           </p>
         )}
-        {canAnswer && !fullscreenActive && typeof document.documentElement.requestFullscreen === "function" && (
-          <div className="row wrap" style={{ marginTop: 10 }}>
-            <button type="button" onClick={enterFullscreen}>
-              Enter fullscreen
-            </button>
-            <p className="hint" style={{ margin: 0 }}>
-              Recommended to reduce distractions -- leaving it (or switching tabs/apps) is logged and auto-submits
-              your test after {MAX_INTEGRITY_VIOLATIONS} times.
-            </p>
-          </div>
-        )}
-        {canAnswer && violations > 0 && (
+        {examActive && violations > 0 && (
           <p className="hint error" style={{ marginTop: 10 }}>
             {violations}/{MAX_INTEGRITY_VIOLATIONS} integrity warnings -- {MAX_INTEGRITY_VIOLATIONS - violations} more
             will auto-submit your test.

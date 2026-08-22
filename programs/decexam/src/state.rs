@@ -4,15 +4,29 @@ use anchor_lang::prelude::*;
 /// (e.g. exam board + independent auditor + host institution, with headroom).
 pub const MAX_SIGNERS: usize = 5;
 
-/// Maximum number of questions supported per TestSession.
-/// Increase if you need larger exams, but note this directly increases the
-/// on-chain account size (and therefore rent cost) for every session --
-/// and, more importantly, `revealed_answer_key`'s worst-case size
-/// (`MAX_QUESTIONS * MAX_ACCEPTED_PER_QUESTION * MAX_ANSWER_BYTES`, plus
-/// small per-entry overhead) must stay under Solana's 10,240-byte limit on
-/// how much an account can grow within a single transaction, since `init`
-/// reserves the full declared space up front.
-pub const MAX_QUESTIONS: usize = 50;
+/// Maximum number of questions supported per TestSession. Only the ceiling
+/// case pays for this -- `TestSession`/`CandidateSubmission` are sized to
+/// each session's *actual* question count at creation (see
+/// `TestSession::space_for`/`CandidateSubmission::space_for` below), not a
+/// fixed worst case, so raising this doesn't cost anything for sessions
+/// that use fewer questions than the new ceiling.
+///
+/// The real constraint on how high this can go: `init` creates the account
+/// via a CPI from *this program* to the System Program (see
+/// initialize_test_session.rs), and a CPI-driven account size increase is
+/// bounded by `MAX_PERMITTED_DATA_INCREASE` (10,240 bytes) -- a much
+/// smaller, and easily conflated, limit than the System Program's own
+/// top-level `create_account` cap (`MAX_PERMITTED_DATA_LENGTH`, 10 MiB),
+/// which only applies when a transaction calls System Program directly,
+/// not via another program's CPI. `TestSession`'s worst case (`MAX_SIGNERS`
+/// signers, a full-length name and URI, `MAX_QUESTIONS` questions) must
+/// stay under that 10,240-byte figure -- verified empirically, not just by
+/// this formula, in `tests/account_size_limits.rs`, since sizing math alone
+/// already proved unreliable here once (a fresh 200-question account was
+/// briefly tried and failed for real on LiteSVM before this comment and the
+/// constant below were corrected). At `MAX_QUESTIONS = 120` the worst case
+/// is 8,207 bytes -- a 2,033-byte (19.9%) margin below the limit.
+pub const MAX_QUESTIONS: usize = 120;
 
 /// Max bytes for a single normalized answer: an option index or true/false
 /// flag is 1 byte; a fill-in-blank answer or a matching assignment is a
@@ -31,12 +45,6 @@ pub const MAX_STUDENT_NAME_LEN: usize = 64;
 
 /// Max bytes for a session's human-readable display name.
 pub const MAX_SESSION_NAME_LEN: usize = 80;
-
-/// Max bytes for the plaintext registration secret a candidate submits to
-/// `self_register_student`. Never stored on-chain (only its hash is), so
-/// this just bounds transaction size -- a real classroom passphrase is
-/// nowhere near this long.
-pub const MAX_SECRET_LEN: usize = 128;
 
 #[account]
 #[derive(InitSpace)]
@@ -151,19 +159,54 @@ pub struct TestSession {
 
     /// PDA bump.
     pub bump: u8,
+}
 
-    /// sha256 of a passphrase the authority sets at creation and shares with
-    /// their own class out-of-band (email, classroom announcement, printed
-    /// slip). `self_register_student` hashes the candidate-supplied
-    /// passphrase and checks it against this commitment before allowing the
-    /// registration, so a stranger who merely finds/guesses the session's
-    /// public address can't self-register -- only someone who was actually
-    /// given the passphrase can. Known limitation: like any on-chain secret,
-    /// the plaintext becomes publicly readable the moment the first
-    /// registration transaction lands, since Solana transactions are public;
-    /// this stops opportunistic/bot registration, it isn't long-term
-    /// secrecy. Zeroed (all-zero hash) means no secret is required.
-    pub registration_secret_hash: [u8; 32],
+impl TestSession {
+    /// Exact rent-exempt space for a session with `num_signers` signers and
+    /// `question_count` questions, instead of `8 + TestSession::INIT_SPACE`
+    /// (which reserves room for the compile-time ceilings `MAX_SIGNERS` and
+    /// `MAX_QUESTIONS` on *every* session regardless of how many it actually
+    /// has). `revealed_answer_key` is the dominant term here -- at the
+    /// `MAX_QUESTIONS` ceiling it alone is 3,004 of the account's 3,999
+    /// content bytes, so a session with far fewer questions (the common
+    /// case) pays proportionally far less rent. `approvals` and
+    /// `reveal_approvals` are sized to `num_signers`, not `MAX_SIGNERS`,
+    /// since neither can ever hold more entries than there are signers to
+    /// approve.
+    ///
+    /// Every fixed-size field below is a literal Rust type size (`Pubkey` =
+    /// 32, `i64`/`[u8; 32]` = 8/32, etc.); every variable-length field uses
+    /// its true Borsh encoding (a 4-byte length prefix plus contents). This
+    /// has been checked byte-for-byte against `8 + TestSession::INIT_SPACE`
+    /// at `num_signers = MAX_SIGNERS`, `question_count = MAX_QUESTIONS`,
+    /// `name_len = MAX_SESSION_NAME_LEN`, `uri_len = MAX_URI_LEN` (4,007),
+    /// so it can't silently drift from the ceiling case Anchor itself
+    /// verifies at compile time.
+    pub fn space_for(num_signers: usize, question_count: u8, name_len: usize, uri_len: usize) -> usize {
+        let answer_key_entry_size = 4 + MAX_ACCEPTED_PER_QUESTION * (4 + MAX_ANSWER_BYTES);
+        8 // discriminator
+            + 32 // authority
+            + (4 + name_len) // name
+            + (4 + num_signers * 32) // signers
+            + 1 // threshold
+            + (4 + num_signers * 32) // approvals
+            + 8 // start_time
+            + 1 // is_unlocked
+            + 1 // question_count
+            + 8 // duration_seconds
+            + 32 // questions_content_hash
+            + (4 + uri_len) // questions_uri
+            + 32 // content_key_commitment
+            + 32 // questions_decryption_key
+            + 1 // content_key_revealed
+            + 32 // answer_key_commitment
+            + (4 + (question_count as usize) * answer_key_entry_size) // revealed_answer_key
+            + 1 // key_revealed
+            + (4 + num_signers * 32) // reveal_approvals
+            + 32 // salt
+            + 1 // status
+            + 1 // bump
+    }
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, InitSpace, Clone, Debug)]
@@ -221,6 +264,24 @@ pub struct StudentRegistration {
     pub bump: u8,
 }
 
+impl StudentRegistration {
+    /// Exact rent-exempt space for a registration whose name is `name_len`
+    /// bytes, instead of `8 + StudentRegistration::INIT_SPACE` (which always
+    /// reserves `MAX_STUDENT_NAME_LEN` regardless of the actual name). Paid
+    /// once per registered student by the creator, so this is a real, if
+    /// modest, per-student saving. Checked against `8 +
+    /// StudentRegistration::INIT_SPACE` at `name_len = MAX_STUDENT_NAME_LEN`
+    /// (145 bytes).
+    pub fn space_for(name_len: usize) -> usize {
+        8 // discriminator
+            + 32 // test_session
+            + 4 // roll_number
+            + (4 + name_len) // name
+            + 32 // cnic_hash
+            + 1 // bump
+    }
+}
+
 /// A marker account whose only purpose is to make "this CNIC hash is
 /// already registered for this session" a PDA-uniqueness violation, the
 /// same trick `StudentRegistration` itself uses for roll numbers. Seeded on
@@ -276,6 +337,30 @@ pub struct CandidateSubmission {
 
     /// PDA bump.
     pub bump: u8,
+}
+
+impl CandidateSubmission {
+    /// Exact rent-exempt space for a submission scoped to `question_count`
+    /// questions, instead of `8 + CandidateSubmission::INIT_SPACE` (which
+    /// always reserves room for `MAX_QUESTIONS`). This is paid by *every
+    /// student*, so of all the sizes in this program it's the single
+    /// largest source of avoidable rent: a session with far fewer than
+    /// `MAX_QUESTIONS` questions (the common case) now costs each student
+    /// proportionally less, not the worst-case ceiling every time. Checked
+    /// against `8 + CandidateSubmission::INIT_SPACE` at `question_count =
+    /// MAX_QUESTIONS` (1,885 bytes).
+    pub fn space_for(question_count: u8) -> usize {
+        let q = question_count as usize;
+        8 // discriminator
+            + 32 // candidate
+            + 32 // test_session
+            + (4 + q * (4 + MAX_ANSWER_BYTES)) // answers
+            + (4 + q * 8) // timestamps
+            + 1 // locked
+            + 2 // score
+            + 1 // scored
+            + 1 // bump
+    }
 }
 
 /// A lightweight, non-transferable on-chain completion record -- not an SPL

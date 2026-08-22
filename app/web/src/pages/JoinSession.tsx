@@ -30,8 +30,8 @@ export default function JoinSession() {
     <section className="card">
       <h2>Join a test</h2>
       <p className="hint">
-        Pick the test session your teacher told you about, then register with your name and CNIC -- no wallet
-        needed. You'll get a roll number to use every time you come back to answer questions or check your result.
+        Pick the test session your teacher registered you for, then enter the same name and CNIC they registered
+        you with to begin -- no wallet needed, no roll number to remember.
       </p>
 
       {sessions === null && <p className="hint">loading open sessions...</p>}
@@ -53,7 +53,7 @@ export default function JoinSession() {
                     </Badge>
                   </td>
                   <td>
-                    <Link to={`/session/${s.pubkey.toBase58()}/join`}>Register</Link>
+                    <Link to={`/session/${s.pubkey.toBase58()}/take`}>Take test</Link>
                   </td>
                 </tr>
               ))}

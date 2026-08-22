@@ -34,10 +34,23 @@
   --l-warning: #a16207;
   --l-warning-soft: rgba(161, 98, 7, 0.08);
   --l-radius-sm: 8px;
+  --l-radius-control: 10px;
   --l-radius-md: 14px;
   --l-radius-lg: 22px;
   --l-serif: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
   --l-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* One shared shadow scale so every card/button picks from the same few
+     recipes instead of hand-rolling its own -- mirrors App.css's own
+     --shadow-card/--shadow-pop naming precedent for the dashboard theme. */
+  --l-shadow-xs: 0 2px 6px -1px rgba(15, 14, 10, 0.05);
+  --l-shadow-sm: 0 4px 12px -3px rgba(15, 14, 10, 0.08);
+  --l-shadow-cta: 0 4px 16px -4px rgba(15, 14, 10, 0.25);
+  --l-shadow-hover: 0 8px 24px -6px rgba(109, 94, 248, 0.2);
+  --l-shadow-hero: 0 20px 50px -15px rgba(15, 14, 10, 0.35);
+  --l-shadow-hero-hover: 0 30px 60px -10px rgba(15, 14, 10, 0.4);
+  --l-shadow-ring: 0 0 0 3px rgba(109, 94, 248, 0.08);
+  --l-shadow-ring-hover: 0 0 0 3px rgba(109, 94, 248, 0.15);
 
   min-height: 100vh;
   width: 100%;
@@ -102,7 +115,7 @@
   justify-content: center;
   width: 26px;
   height: 26px;
-  border-radius: 7px;
+  border-radius: var(--l-radius-control);
   background: var(--l-dark);
   color: #fff;
   font-size: 0.8rem;
@@ -111,6 +124,7 @@
 .landing-nav-links {
   display: flex;
   gap: 22px;
+  flex-wrap: wrap;
 }
 
 /* Every interactive rule below is scoped under `.landing` (rather than
@@ -176,9 +190,10 @@
 .landing-hero-highlights {
   flex: 1 1 240px;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 20px 16px;
+  align-content: start;
 }
 
 .landing-hero-highlight {
@@ -199,12 +214,18 @@
   flex-shrink: 0;
 }
 
-.landing-hero-highlight p {
+.landing-hero-highlight-label {
   margin: 0;
-  padding-top: 4px;
-  font-size: 0.84rem;
-  line-height: 1.55;
-  color: var(--l-ink-soft);
+  font-size: 0.86rem;
+  font-weight: 750;
+  color: var(--l-ink);
+}
+
+.landing-hero-highlight-body {
+  margin: 2px 0 0;
+  font-size: 0.76rem;
+  line-height: 1.4;
+  color: var(--l-ink-faint);
 }
 
 .landing-hero-subsections {
@@ -271,7 +292,7 @@
 
 .landing .landing-btn-primary,
 .landing .landing-btn-outline {
-  border-radius: 12px;
+  border-radius: var(--l-radius-control);
   padding: 13px 24px;
   font-family: var(--font-sans);
   font-weight: 700;
@@ -287,12 +308,12 @@
   background: var(--l-dark);
   color: #fff;
   border: 1px solid var(--l-dark);
-  box-shadow: 0 4px 16px -4px rgba(15, 14, 10, 0.25);
+  box-shadow: var(--l-shadow-cta);
 }
 
 .landing .landing-btn-primary:hover {
   transform: translateY(-2px);
-  box-shadow: 0 8px 24px -6px rgba(109, 94, 248, 0.35);
+  box-shadow: var(--l-shadow-hover);
   background: #1a1915;
 }
 
@@ -304,13 +325,13 @@
   background: transparent;
   color: var(--l-ink);
   border: 2px solid var(--l-accent);
-  box-shadow: 0 0 0 3px rgba(109, 94, 248, 0.08);
+  box-shadow: var(--l-shadow-ring);
 }
 
 .landing .landing-btn-outline:hover {
   background: var(--l-accent-lighter);
   border-color: #4f5bdb;
-  box-shadow: 0 0 0 3px rgba(109, 94, 248, 0.15);
+  box-shadow: var(--l-shadow-ring-hover);
 }
 
 .landing .landing-btn-sm {
@@ -319,7 +340,7 @@
 }
 
 .landing .landing-nav-cta {
-  border-radius: 10px;
+  border-radius: var(--l-radius-control);
   padding: 10px 18px;
   font-family: var(--font-sans);
   font-weight: 700;
@@ -335,7 +356,7 @@
 
 .landing .landing-nav-cta:hover {
   transform: translateY(-2px);
-  box-shadow: 0 6px 16px -2px rgba(109, 94, 248, 0.4);
+  box-shadow: var(--l-shadow-hover);
 }
 
 /* ---------------------------------------------------------------------- */
@@ -374,15 +395,19 @@
   color: #f5f3ed;
   border-radius: var(--l-radius-lg);
   padding: 26px;
-  box-shadow: 0 20px 50px -15px rgba(15, 14, 10, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.08) inset;
+  box-shadow: var(--l-shadow-hero);
   transform: rotate(2deg);
   transition: transform 0.35s var(--l-ease), box-shadow 0.35s var(--l-ease);
   border: 1px solid rgba(255, 255, 255, 0.06);
 }
 
+/* The one deliberate large hover-lift on the page (-8px, vs. the standard
+   -4px every other card uses) -- paired with the rotate-to-flat effect,
+   this is the single "wow" hero visual, not a repeated affordance, so it
+   isn't folded into the standard card hover lift below. */
 .landing-cert-card:hover {
   transform: rotate(0deg) translateY(-8px);
-  box-shadow: 0 30px 60px -10px rgba(15, 14, 10, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.12) inset;
+  box-shadow: var(--l-shadow-hero-hover);
 }
 
 .landing-cert-head {
@@ -539,7 +564,7 @@
   border-radius: var(--l-radius-lg);
   background: var(--l-surface);
   border: 1px solid var(--l-border);
-  box-shadow: 0 4px 12px -3px rgba(15, 14, 10, 0.08);
+  box-shadow: var(--l-shadow-sm);
 }
 
 .landing-demo-label {
@@ -729,13 +754,13 @@
   background: var(--l-surface);
   border: 1px solid var(--l-border);
   transition: border-color 0.2s var(--l-ease), transform 0.2s var(--l-ease), box-shadow 0.2s var(--l-ease);
-  box-shadow: 0 2px 6px -1px rgba(15, 14, 10, 0.05);
+  box-shadow: var(--l-shadow-xs);
 }
 
 .landing-stat:hover {
   border-color: var(--l-accent);
-  transform: translateY(-3px);
-  box-shadow: 0 8px 20px -6px rgba(109, 94, 248, 0.12);
+  transform: translateY(-4px);
+  box-shadow: var(--l-shadow-hover);
 }
 
 .landing-stat-icon {
@@ -744,7 +769,7 @@
   justify-content: center;
   width: 40px;
   height: 40px;
-  border-radius: 10px;
+  border-radius: var(--l-radius-control);
   background: var(--l-accent-gradient);
   color: #fff;
   flex-shrink: 0;
@@ -761,200 +786,6 @@
   font-size: 0.76rem;
   color: var(--l-ink-soft);
   margin-top: 2px;
-}
-
-/* ---------------------------------------------------------------------- */
-/* By-the-numbers -- sourced India exam-fraud data. Modern card design with
-   color-coded categories, improved visual hierarchy, and better data viz.    */
-/* ---------------------------------------------------------------------- */
-
-.landing-trend-card {
-  max-width: 100%;
-  margin-top: 14px;
-  padding: 28px;
-  border-radius: var(--l-radius-lg);
-  background: var(--l-surface);
-  border: 1px solid var(--l-border);
-  transition: all 0.3s var(--l-ease);
-  box-shadow: 0 4px 16px -4px rgba(15, 14, 10, 0.08);
-  position: relative;
-  overflow: hidden;
-}
-
-.landing-trend-card::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 3px;
-  background: linear-gradient(90deg, transparent, rgba(109, 94, 248, 0.3), transparent);
-}
-
-.landing-trend-card:hover {
-  border-color: var(--l-accent);
-  box-shadow: 0 12px 32px -8px rgba(109, 94, 248, 0.16);
-  transform: translateY(-2px);
-}
-
-/* Color-coded card variants */
-.landing-trend-card-accent::before {
-  background: linear-gradient(90deg, transparent, rgba(109, 94, 248, 0.5), transparent);
-}
-
-.landing-trend-card-danger::before {
-  background: linear-gradient(90deg, transparent, rgba(220, 38, 38, 0.4), transparent);
-}
-
-.landing-trend-card-warning::before {
-  background: linear-gradient(90deg, transparent, rgba(234, 179, 8, 0.4), transparent);
-}
-
-.landing-trend-card-info::before {
-  background: linear-gradient(90deg, transparent, rgba(59, 130, 246, 0.4), transparent);
-}
-
-.landing-trend-header {
-  margin-bottom: 24px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.landing-trend-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  border-radius: 6px;
-  font-size: 0.70rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  width: fit-content;
-}
-
-.landing-trend-badge-trending {
-  background: rgba(34, 197, 94, 0.12);
-  color: var(--l-success);
-}
-
-.landing-trend-badge-alert {
-  background: rgba(220, 38, 38, 0.12);
-  color: var(--l-danger);
-}
-
-.landing-trend-badge-warning {
-  background: rgba(234, 179, 8, 0.12);
-  color: var(--l-warning);
-}
-
-.landing-trend-badge-info {
-  background: rgba(59, 130, 246, 0.12);
-  color: var(--l-info);
-}
-
-.landing-trend-title {
-  font-size: 0.95rem;
-  font-weight: 700;
-  color: var(--l-ink);
-  margin: 0;
-  line-height: 1.4;
-}
-
-/* Trend comparison layout for before/after */
-.landing-trend-comparison {
-  display: flex;
-  gap: 24px;
-  margin-bottom: 24px;
-  align-items: flex-end;
-}
-
-.landing-trend-column {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-}
-
-.landing-trend-column-accent {
-  opacity: 1;
-}
-
-.landing-trend-label {
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: var(--l-ink-soft);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-
-.landing-trend-bars-container {
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  height: 120px;
-  min-width: 40px;
-}
-
-.landing-trend-bar {
-  width: 28px;
-  border-radius: 6px 6px 0 0;
-}
-
-.landing-trend-bar-before {
-  background: linear-gradient(180deg, rgba(109, 94, 248, 0.4) 0%, rgba(109, 94, 248, 0.2) 100%);
-}
-
-.landing-trend-bar-after {
-  background: linear-gradient(180deg, var(--l-accent) 0%, rgba(109, 94, 248, 0.7) 100%);
-}
-
-.landing-trend-stat {
-  font-size: 1.8rem;
-  font-weight: 800;
-  color: var(--l-ink);
-  letter-spacing: -0.02em;
-}
-
-.landing-trend-stat-highlight {
-  color: var(--l-accent);
-  font-size: 2rem;
-}
-
-.landing-trend-metric {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 16px 16px;
-  background: linear-gradient(135deg, rgba(220, 38, 38, 0.08) 0%, rgba(220, 38, 38, 0.04) 100%);
-  border-radius: 8px;
-  margin-bottom: 16px;
-}
-
-.landing-trend-delta-badge {
-  font-size: 1.2rem;
-  font-weight: 800;
-  color: var(--l-danger);
-  min-width: 60px;
-}
-
-.landing-trend-delta-label {
-  font-size: 0.85rem;
-  color: var(--l-ink-soft);
-  font-weight: 600;
-}
-
-.landing-source {
-  font-size: 0.78rem;
-  color: var(--l-ink-faint);
-  margin-top: 18px;
-}
-
-.landing-source a {
-  color: var(--l-accent);
-  text-decoration: underline;
 }
 
 .landing-stat-source {
@@ -987,261 +818,6 @@
   .landing-chart-grid {
     grid-template-columns: 1fr;
   }
-
-  .landing-trend-card {
-    padding: 20px;
-  }
-
-  .landing-trend-comparison {
-    gap: 16px;
-  }
-
-  .landing-trend-bars-container {
-    height: 100px;
-  }
-
-  .landing-trend-stat {
-    font-size: 1.5rem;
-  }
-
-  .landing-trend-stat-highlight {
-    font-size: 1.75rem;
-  }
-
-  .landing-trend-badge {
-    font-size: 0.65rem;
-    padding: 5px 10px;
-  }
-
-  .landing-hero-stat {
-    padding: 16px 20px;
-  }
-
-  .landing-hero-number {
-    font-size: 2.4rem;
-  }
-
-  .landing-outcome-legend {
-    gap: 12px;
-    font-size: 0.76rem;
-  }
-
-  .landing-cost-row {
-    padding: 12px;
-    gap: 12px;
-  }
-
-  .landing-cost-icon {
-    width: 32px;
-    height: 32px;
-    min-width: 32px;
-    font-size: 0.9rem;
-  }
-}
-
-/* Outcome bar for the accountability chart -- improved visual design */
-.landing-outcome-bar {
-  display: flex;
-  height: 36px;
-  border-radius: 8px;
-  overflow: hidden;
-  background: var(--l-bg-alt);
-  margin-bottom: 18px;
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.05);
-}
-
-.landing-outcome-segment {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 0.75rem;
-  font-weight: 700;
-  color: #fff;
-  text-align: center;
-  padding: 0 8px;
-}
-
-.landing-outcome-segment-convicted {
-  background: linear-gradient(135deg, var(--l-success) 0%, rgba(34, 197, 94, 0.8) 100%);
-}
-
-.landing-outcome-segment-pending {
-  background: linear-gradient(135deg, var(--l-ink-soft) 0%, rgba(107, 114, 128, 0.8) 100%);
-}
-
-.landing-outcome-label {
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.landing-outcome-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 18px;
-  font-size: 0.80rem;
-  color: var(--l-ink-soft);
-}
-
-.landing-outcome-legend-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-weight: 500;
-}
-
-.landing-outcome-legend-dot {
-  display: inline-block;
-  width: 11px;
-  height: 11px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.landing-outcome-legend-dot-convicted {
-  background: var(--l-success);
-}
-
-.landing-outcome-legend-dot-pending {
-  background: var(--l-ink-soft);
-}
-
-/* Hero stat for time-to-accountability card */
-.landing-hero-stat {
-  margin: 20px 0 24px;
-  padding: 24px;
-  background: linear-gradient(135deg, rgba(59, 130, 246, 0.08) 0%, rgba(59, 130, 246, 0.04) 100%);
-  border-radius: 12px;
-  border-left: 4px solid var(--l-info);
-  text-align: center;
-}
-
-.landing-hero-number {
-  font-size: 3rem;
-  font-weight: 900;
-  color: var(--l-ink);
-  letter-spacing: -0.03em;
-  line-height: 1;
-}
-
-.landing-hero-unit {
-  font-size: 0.85rem;
-  font-weight: 600;
-  color: var(--l-ink-soft);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  margin-top: 8px;
-}
-
-.landing-time-value {
-  font-size: 2.8rem;
-  font-weight: 900;
-  color: var(--l-ink);
-  letter-spacing: -0.02em;
-  margin: 0;
-}
-
-.landing-time-desc {
-  font-size: 0.87rem;
-  color: var(--l-ink-soft);
-  margin: 14px 0 0;
-  line-height: 1.6;
-}
-
-/* Warning/alert box for critical information */
-.landing-warning-box {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 14px 16px;
-  background: linear-gradient(135deg, rgba(234, 179, 8, 0.08) 0%, rgba(234, 179, 8, 0.04) 100%);
-  border: 1px solid rgba(234, 179, 8, 0.2);
-  border-radius: 8px;
-  margin-top: 16px;
-  font-size: 0.87rem;
-  color: var(--l-ink);
-  line-height: 1.5;
-}
-
-.landing-warning-box svg {
-  color: var(--l-warning);
-  flex-shrink: 0;
-  margin-top: 1px;
-}
-
-/* Individual-case cost figures -- improved visual styling */
-.landing-cost-caveat {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 0.80rem;
-  color: var(--l-ink-soft);
-  margin: 0 0 18px;
-  padding: 12px;
-  background: var(--l-bg-alt);
-  border-radius: 6px;
-}
-
-.landing-cost-caveat svg {
-  color: var(--l-info);
-  flex-shrink: 0;
-}
-
-.landing-cost-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-
-.landing-cost-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 16px;
-  padding: 16px 16px;
-  background: linear-gradient(135deg, var(--l-bg-alt) 0%, rgba(109, 94, 248, 0.03) 100%);
-  border: 1px solid var(--l-border);
-  border-radius: 8px;
-  transition: all 0.2s var(--l-ease);
-}
-
-.landing-cost-row:hover {
-  border-color: var(--l-accent);
-  background: linear-gradient(135deg, var(--l-bg-alt) 0%, rgba(109, 94, 248, 0.06) 100%);
-  box-shadow: 0 4px 12px -2px rgba(109, 94, 248, 0.1);
-}
-
-.landing-cost-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  min-width: 36px;
-  background: linear-gradient(135deg, rgba(109, 94, 248, 0.15) 0%, rgba(109, 94, 248, 0.08) 100%);
-  border-radius: 8px;
-  font-size: 1rem;
-  font-weight: 700;
-  color: var(--l-accent);
-}
-
-.landing-cost-content {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  flex: 1;
-}
-
-.landing-cost-value {
-  font-size: 1.05rem;
-  font-weight: 800;
-  color: var(--l-ink);
-  letter-spacing: -0.01em;
-}
-
-.landing-cost-desc {
-  font-size: 0.82rem;
-  color: var(--l-ink-soft);
-  line-height: 1.4;
 }
 
 /* ---------------------------------------------------------------------- */
@@ -1260,7 +836,7 @@
   align-items: center;
   gap: 6px;
   padding: 8px 14px 8px 8px;
-  border-radius: 10px;
+  border-radius: var(--l-radius-control);
   border: 2px solid var(--l-border);
   background: var(--l-surface);
   color: var(--l-ink-soft);
@@ -1326,10 +902,10 @@
   gap: 14px;
   padding: 22px;
   border-radius: var(--l-radius-md);
-  background: linear-gradient(135deg, var(--l-surface) 0%, var(--l-bg-alt) 100%);
+  background: var(--l-surface);
   border: 1px solid var(--l-border);
   animation: landing-fade-up 0.3s var(--l-ease) both;
-  box-shadow: 0 4px 12px -3px rgba(109, 94, 248, 0.08);
+  box-shadow: var(--l-shadow-sm);
 }
 
 @keyframes landing-fade-up {
@@ -1349,7 +925,7 @@
   justify-content: center;
   width: 44px;
   height: 44px;
-  border-radius: 10px;
+  border-radius: var(--l-radius-control);
   background: var(--l-accent-gradient);
   color: #fff;
   flex-shrink: 0;
@@ -1370,7 +946,7 @@
 }
 
 /* ---------------------------------------------------------------------- */
-/* Card grids -- shared by Guarantees, Why it matters, and Get started.   */
+/* Card grids -- shared by Security, Why it matters, and Get started.     */
 /* ---------------------------------------------------------------------- */
 
 .landing-grid {
@@ -1379,12 +955,11 @@
   gap: 14px;
 }
 
-/* For a fixed 4-card grid (Security / Why it matters), auto-fit's
-   minmax(220px,1fr) fits exactly 3 columns across a wide mid-range of
-   widths (roughly 700-1000px), orphaning the 4th card alone on its own
-   row with two empty column tracks beside it. Explicit breakpoints that
-   jump straight from 2 columns to 4 (never landing on 3) keep every row
-   full at every width. */
+/* For a fixed 4-card grid (Why it matters), auto-fit's minmax(220px,1fr)
+   fits exactly 3 columns across a wide mid-range of widths (roughly
+   700-1000px), orphaning the 4th card alone on its own row with two empty
+   column tracks beside it. Explicit breakpoints that jump straight from 2
+   columns to 4 (never landing on 3) keep every row full at every width. */
 .landing-grid-4 {
   grid-template-columns: 1fr;
 }
@@ -1401,21 +976,22 @@
   }
 }
 
-/* ---------------------------------------------------------------------- */
-/* Risk flow -- the traditional exam pipeline as a vertical sequence of    */
-/* stages, each tagged with the specific vulnerability at that stage,      */
-/* paired against the DecExam flow beside it in .landing-flow-compare.     */
-/* ---------------------------------------------------------------------- */
-
-.landing-flow-compare {
-  display: grid;
+/* Same reasoning, for a fixed 6-card grid (Security): explicit breakpoints
+   land on 1 / 2 / 3 columns so 6 cards always end in full rows (3+3),
+   never orphaning a card on auto-fit's whims. */
+.landing-grid-3x2 {
   grid-template-columns: 1fr;
-  gap: 20px;
 }
 
-@media (min-width: 800px) {
-  .landing-flow-compare {
-    grid-template-columns: 1fr 1fr;
+@media (min-width: 640px) {
+  .landing-grid-3x2 {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (min-width: 960px) {
+  .landing-grid-3x2 {
+    grid-template-columns: repeat(3, 1fr);
   }
 }
 
@@ -1431,87 +1007,6 @@
   }
 }
 
-.landing-flow-label {
-  font-size: 0.72rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  margin: 0 0 10px;
-}
-
-.landing-flow-label-risk {
-  color: var(--l-danger);
-}
-
-.landing-flow-label-ok {
-  color: var(--l-success);
-}
-
-.landing-risk-flow {
-  height: 100%;
-  background: var(--l-surface);
-  border: 1px solid var(--l-border);
-  border-radius: var(--l-radius-lg);
-  padding: 8px 24px;
-}
-
-.landing-risk-flow-step {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 16px 0;
-}
-
-.landing-risk-flow-step:not(:last-child)::after {
-  content: "";
-  position: absolute;
-  left: 19px;
-  top: 55px;
-  width: 1px;
-  height: 24px;
-  background: var(--l-border-strong);
-}
-
-.landing-risk-flow-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 38px;
-  height: 38px;
-  border-radius: 999px;
-  background: var(--l-accent-soft);
-  color: var(--l-accent);
-  flex-shrink: 0;
-}
-
-.landing-risk-flow-stage {
-  font-size: 0.92rem;
-  font-weight: 700;
-  color: var(--l-ink);
-  margin: 0 0 6px;
-}
-
-.landing-risk-flow-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 10px;
-  border-radius: 999px;
-  font-size: 0.76rem;
-  font-weight: 650;
-}
-
-.landing-risk-flow-tag-risk {
-  background: var(--l-danger-soft);
-  color: var(--l-danger);
-}
-
-.landing-risk-flow-tag-ok {
-  background: var(--l-success-soft);
-  color: var(--l-success);
-}
-
 .landing-grid-card {
   display: flex;
   flex-direction: column;
@@ -1521,13 +1016,13 @@
   background: var(--l-surface);
   border: 1px solid var(--l-border);
   transition: border-color 0.2s var(--l-ease), transform 0.2s var(--l-ease), box-shadow 0.2s var(--l-ease);
-  box-shadow: 0 2px 8px -2px rgba(15, 14, 10, 0.06);
+  box-shadow: var(--l-shadow-xs);
 }
 
 .landing-grid-card:hover {
   border-color: var(--l-accent);
   transform: translateY(-4px);
-  box-shadow: 0 12px 24px -6px rgba(109, 94, 248, 0.15);
+  box-shadow: var(--l-shadow-hover);
 }
 
 .landing-grid-card-icon {
@@ -1536,7 +1031,7 @@
   justify-content: center;
   width: 40px;
   height: 40px;
-  border-radius: 10px;
+  border-radius: var(--l-radius-control);
 }
 
 .landing-grid-card-icon-accent {
@@ -1582,7 +1077,7 @@
   border: 2px solid var(--l-border);
   border-radius: var(--l-radius-lg);
   transition: all 0.25s var(--l-ease);
-  box-shadow: 0 4px 12px -3px rgba(15, 14, 10, 0.08);
+  box-shadow: var(--l-shadow-sm);
 }
 
 .landing-role-card::before {
@@ -1598,7 +1093,7 @@
 
 .landing-role-card:hover {
   border-color: var(--l-accent);
-  box-shadow: 0 12px 32px -8px rgba(109, 94, 248, 0.2);
+  box-shadow: var(--l-shadow-hover);
   transform: translateY(-4px);
 }
 
@@ -1612,7 +1107,7 @@
   justify-content: center;
   width: 48px;
   height: 48px;
-  border-radius: 12px;
+  border-radius: var(--l-radius-control);
   background: var(--l-accent-gradient);
   color: #fff;
   margin-bottom: 16px;
@@ -1646,7 +1141,6 @@
   color: var(--l-ink-faint);
   font-size: 0.8rem;
   border-top: 1px solid var(--l-border);
-  background: linear-gradient(180deg, transparent, rgba(109, 94, 248, 0.02));
 }
 
 @media (max-width: 640px) {

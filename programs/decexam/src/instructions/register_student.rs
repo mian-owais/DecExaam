@@ -60,10 +60,11 @@ pub struct RegisterStudent<'info> {
     )]
     pub test_session: Account<'info, TestSession>,
 
+    // Sized to this student's actual name length, not MAX_STUDENT_NAME_LEN.
     #[account(
         init,
         payer = authority,
-        space = 8 + StudentRegistration::INIT_SPACE,
+        space = StudentRegistration::space_for(name.len()),
         seeds = [b"roster", test_session.key().as_ref(), &roll_number.to_le_bytes()],
         bump
     )]

@@ -1,58 +1,93 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { PublicKey } from "@solana/web3.js";
+import { findStudentSessions, type StudentSessionMatch } from "../rollNumber";
+import { describeError, readOnlyProgram } from "../solana";
 
-function parseRoll(value: string): number | null {
-  const n = parseInt(value, 10);
-  return Number.isFinite(n) && n > 0 ? n : null;
-}
+type MatchWithName = StudentSessionMatch & { sessionName: string };
 
 export default function TakerLogin() {
   const navigate = useNavigate();
-  const [pdaInput, setPdaInput] = useState("");
-  const [rollInput, setRollInput] = useState("");
+  const [nameInput, setNameInput] = useState("");
+  const [cnicInput, setCnicInput] = useState("");
+  const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [choices, setChoices] = useState<MatchWithName[] | null>(null);
 
-  const continueTest = () => {
-    let pda: PublicKey;
-    try {
-      pda = new PublicKey(pdaInput.trim());
-    } catch {
-      setError("that doesn't look like a valid session pubkey");
+  const goToTest = (m: StudentSessionMatch) =>
+    navigate(`/session/${m.sessionPda.toBase58()}/take?roll=${m.rollNumber}`);
+
+  const continueLogin = async () => {
+    const name = nameInput.trim();
+    const cnic = cnicInput.trim();
+    if (!name || !cnic) {
+      setError("enter your name and CNIC");
       return;
     }
-    const roll = parseRoll(rollInput);
-    if (roll === null) {
-      setError("enter a valid roll number");
-      return;
-    }
+    setChecking(true);
     setError(null);
-    navigate(`/session/${pda.toBase58()}/take?roll=${roll}`);
+    setChoices(null);
+    try {
+      const matches = await findStudentSessions(name, cnic);
+      if (matches.length === 0) {
+        setError("No registration found for that name and CNIC. Ask your teacher to register you.");
+        return;
+      }
+      if (matches.length === 1) {
+        goToTest(matches[0]);
+        return;
+      }
+      // Registered under this name+CNIC in more than one session -- fetch
+      // each one's display name so they can be told apart, rather than
+      // guessing which test to open.
+      const withNames = await Promise.all(
+        matches.map(async (m) => {
+          const acc = await readOnlyProgram.account.testSession.fetch(m.sessionPda).catch(() => null);
+          return { ...m, sessionName: (acc as { name?: string } | null)?.name || m.sessionPda.toBase58() };
+        })
+      );
+      setChoices(withNames);
+    } catch (err) {
+      setError(`couldn't check your registration -- ${describeError(err)}`);
+    } finally {
+      setChecking(false);
+    }
   };
 
   return (
     <section className="card">
       <h2>Welcome back</h2>
       <p className="hint">
-        Your roll number is your only credential -- enter the session you registered for and the roll number you
-        were given.
+        Enter the same name and CNIC your teacher registered you with -- you'll go straight to your test, no
+        session pubkey or roll number to remember.
       </p>
       <div className="row wrap" style={{ marginTop: 8 }}>
-        <input value={pdaInput} onChange={(e) => setPdaInput(e.target.value)} placeholder="session pubkey" />
+        <input value={nameInput} onChange={(e) => setNameInput(e.target.value)} placeholder="full name" />
         <input
-          value={rollInput}
-          onChange={(e) => setRollInput(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && continueTest()}
-          placeholder="roll number"
-          type="number"
-          min={1}
-          style={{ maxWidth: 130 }}
+          value={cnicInput}
+          onChange={(e) => setCnicInput(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && continueLogin()}
+          placeholder="CNIC (e.g. 42101-1234567-1)"
         />
-        <button onClick={continueTest}>Continue</button>
+        <button disabled={checking} onClick={continueLogin}>
+          Continue
+        </button>
       </div>
+      {checking && <p className="hint">checking your registration...</p>}
       {error && <p className="hint error">{error}</p>}
+      {choices && (
+        <div style={{ marginTop: 12 }}>
+          <p className="hint">You're registered under this name and CNIC for more than one test -- pick one:</p>
+          <div className="row wrap">
+            {choices.map((c) => (
+              <button key={c.sessionPda.toBase58()} type="button" onClick={() => goToTest(c)}>
+                {c.sessionName}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <p className="hint" style={{ marginTop: 12 }}>
-        Haven't registered yet? <Link to="/join">Browse open tests instead</Link>.
+        Don't know if you're registered? <Link to="/join">Browse open tests instead</Link>.
       </p>
     </section>
   );

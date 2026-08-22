@@ -5,44 +5,51 @@ import {
   LAMPORTS_PER_SOL,
   PublicKey,
   Transaction,
+  TransactionExpiredBlockheightExceededError,
+  type Signer,
   type TransactionInstruction,
   type VersionedTransaction,
 } from "@solana/web3.js";
-import type { Decexam } from "../../../target/types/decexam";
-import idl from "../../../target/idl/decexam.json";
+import type { Decexam } from "./idl/decexam";
+import idl from "./idl/decexam.json";
 import type { TestSessionAccount } from "./hooks";
 
 /**
- * Read from the IDL rather than hardcoded separately -- `target/` (including
- * the program's deploy keypair) is gitignored, so every fresh clone that
- * runs `anchor build` gets its own randomly generated program keypair and
- * therefore its own actual on-chain program ID. A hardcoded literal here
- * would silently drift from that, and PDAs derived from the wrong program
- * ID point at accounts that don't exist (`AccountNotInitialized`) even
- * though the program itself is invoked correctly, since Anchor's own
- * client-side account auto-resolution (e.g. in `initializeTestSession`)
- * already reads the program ID from this same IDL. Reading it once here
- * keeps every PDA helper in this file consistent with that, regardless of
- * which keypair actually got deployed locally.
+ * Read from the IDL rather than hardcoded separately -- a hardcoded literal
+ * here would risk drifting from whatever's actually deployed, and PDAs
+ * derived from the wrong program ID point at accounts that don't exist
+ * (`AccountNotInitialized`) even though the program itself is invoked
+ * correctly, since Anchor's own client-side account auto-resolution (e.g.
+ * in `initializeTestSession`) already reads the program ID from this same
+ * IDL. Reading it once here keeps every PDA helper in this file consistent
+ * with that.
+ *
+ * `./idl/decexam.json` and `./idl/decexam.ts` are committed *copies* of
+ * `anchor build`'s output (`target/idl/`, `target/types/` -- gitignored,
+ * and outside this deployable app/web directory anyway), kept in sync by
+ * hand: re-copy both after any program rebuild whose schema changed before
+ * the next frontend deploy.
  */
 export const PROGRAM_ID = new PublicKey(idl.address);
 
-// Points directly at the local surfpool instance -- no cloudflared tunnel
-// in the loop, so nothing to keep alive or go stale. Only reachable from
-// this same machine; phone/other-device testing needs a tunnel again
-// (`cloudflared tunnel --url http://localhost:8899`, then update this and
-// WS_ENDPOINT below to the printed URLs). "127.0.0.1" also happens to
-// satisfy wallet-standard's getChainForEndpoint() regex, correctly
-// declaring "localnet" to a connecting wallet instead of silently
-// defaulting to "mainnet".
-export const RPC_ENDPOINT = "http://127.0.0.1:8899";
+// Defaults to the local surfpool instance -- no cloudflared tunnel in the
+// loop, so nothing to keep alive or go stale, for local dev with zero
+// config. Set VITE_RPC_ENDPOINT/VITE_WS_ENDPOINT (e.g. as Vercel project
+// environment variables, never committed) to point a deployed build at a
+// remote cluster instead. "127.0.0.1" also happens to satisfy
+// wallet-standard's getChainForEndpoint() regex, correctly declaring
+// "localnet" to a connecting wallet instead of silently defaulting to
+// "mainnet" -- a remote RPC hostname containing "devnet" gets the same
+// benefit for that cluster.
+export const RPC_ENDPOINT = import.meta.env.VITE_RPC_ENDPOINT ?? "http://127.0.0.1:8899";
 
-// surfpool serves its pub/sub WebSocket (used by connection.confirmTransaction
-// to learn when a signature lands) on a *separate* port from the JSON-RPC
-// HTTP port -- Connection can't infer that on its own, so without this it
-// silently never learns of confirmation and always times out at 30s even
-// when the transaction actually landed.
-const WS_ENDPOINT = "ws://127.0.0.1:8900";
+// surfpool (and most remote providers) serve their pub/sub WebSocket (used
+// by connection.confirmTransaction to learn when a signature lands) on a
+// *separate* endpoint from the JSON-RPC HTTP one -- Connection can't infer
+// that on its own, so without this it silently never learns of
+// confirmation and always times out at 30s even when the transaction
+// actually landed.
+const WS_ENDPOINT = import.meta.env.VITE_WS_ENDPOINT ?? "ws://127.0.0.1:8900";
 
 export const connection = new Connection(RPC_ENDPOINT, { commitment: "confirmed", wsEndpoint: WS_ENDPOINT });
 
@@ -80,9 +87,64 @@ export const readOnlyProgram: Program<Decexam> = new anchor.Program<Decexam>(
   new anchor.AnchorProvider(connection, unsignableWallet, { commitment: "confirmed" })
 );
 
+function isBlockhashExpiredError(err: unknown): boolean {
+  if (err instanceof TransactionExpiredBlockheightExceededError) return true;
+  const message = err instanceof Error ? err.message : String(err);
+  return /blockhash not found/i.test(message) || /block height exceeded/i.test(message);
+}
+
+/**
+ * Two independent reasons a fresh blockhash can still get rejected as
+ * "not found" at send time, both worth guarding against:
+ *
+ * 1. AnchorProvider's default sendAndConfirm fetches the blockhash
+ *    *immediately before* asking the wallet to sign (see sendAndConfirm in
+ *    @coral-xyz/anchor's provider.ts) -- if a real wallet-extension popup
+ *    sits open for longer than that blockhash's ~60-90s validity window
+ *    (routine for a first-time user actually reading the approval screen),
+ *    it's genuinely expired by send time.
+ * 2. Third-party RPC providers (Helius included) load-balance requests
+ *    across multiple backend nodes that aren't perfectly in sync with each
+ *    other -- the node that answers a *simulate* (preflight) call an
+ *    instant later can lag behind the node that issued the blockhash,
+ *    rejecting it as unrecognized even though it's only seconds old and
+ *    nothing about the user's timing was actually slow.
+ *
+ * skipPreflight sidesteps #2 entirely (no simulate call, so no lagging
+ * node's opinion to disagree with) -- the transaction is submitted
+ * directly and confirmTransaction's own polling/websocket confirmation
+ * determines whether it actually landed. The retry loop remains as a
+ * backstop for #1 (and for a blockhash that's expired for real, which
+ * surfaces distinctly via TransactionExpiredBlockheightExceededError once
+ * skipPreflight removes the false-positive simulate failures) -- each
+ * retry re-invokes the whole fetch-blockhash -> sign -> send sequence from
+ * scratch on the same Transaction object (the standard @solana/web3.js
+ * retry idiom, since a signature is only ever valid for the exact
+ * blockhash it signed, so each attempt necessarily asks the wallet to
+ * sign again).
+ */
+class RetryingAnchorProvider extends anchor.AnchorProvider {
+  async sendAndConfirm(
+    tx: Transaction,
+    signers?: Signer[],
+    opts?: anchor.web3.ConfirmOptions
+  ): Promise<string> {
+    const resolvedOpts = { skipPreflight: true, ...opts };
+    const maxAttempts = 3;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        return await super.sendAndConfirm(tx, signers, resolvedOpts);
+      } catch (err) {
+        if (!isBlockhashExpiredError(err) || attempt === maxAttempts) throw err;
+      }
+    }
+    throw new Error("unreachable");
+  }
+}
+
 /** Builds a Program that signs via the connected wallet-adapter wallet. */
 export function programFor(wallet: SigningWallet): Program<Decexam> {
-  const provider = new anchor.AnchorProvider(connection, wallet, { commitment: "confirmed" });
+  const provider = new RetryingAnchorProvider(connection, wallet, { commitment: "confirmed" });
   return new anchor.Program<Decexam>(idl as Decexam, provider);
 }
 
@@ -98,10 +160,21 @@ export async function sha256(...parts: Uint8Array[]): Promise<Uint8Array> {
   return new Uint8Array(digest);
 }
 
+// Airdrops go through a plain public devnet Connection, not `connection`
+// itself -- most third-party RPC providers (including Helius) disable
+// requestAirdrop as an abuse-prone method even on devnet, so a deployed
+// build pointed at one of those would otherwise fail here specifically,
+// even though every other call through `connection` works fine. Locally
+// (the default, unconfigured RPC_ENDPOINT), this is the very same
+// surfpool instance everything else already talks to.
+const airdropConnection = import.meta.env.VITE_RPC_ENDPOINT
+  ? new Connection("https://api.devnet.solana.com", { commitment: "confirmed" })
+  : connection;
+
 export async function airdrop(pubkey: PublicKey, sol = 5): Promise<void> {
-  const sig = await connection.requestAirdrop(pubkey, sol * LAMPORTS_PER_SOL);
-  const latest = await connection.getLatestBlockhash();
-  await connection.confirmTransaction({ signature: sig, ...latest });
+  const sig = await airdropConnection.requestAirdrop(pubkey, sol * LAMPORTS_PER_SOL);
+  const latest = await airdropConnection.getLatestBlockhash();
+  await airdropConnection.confirmTransaction({ signature: sig, ...latest });
 }
 
 export function testSessionPda(authority: PublicKey, testId: anchor.BN): PublicKey {
@@ -138,41 +211,40 @@ export function certificatePda(testSession: PublicKey, candidate: PublicKey): Pu
  * and hang trying to consume it, so a try/catch around decode alone isn't
  * enough of a guard either.
  *
- * `init` allocates a TestSession's full declared space up front and never
- * reallocates it, so every account created under a given program version
- * has an identical byte size regardless of its actual content (number of
- * signers, question count, etc.) -- filtering by `dataSize` server-side,
- * before any decoding happens, is a cheap and exact way to only ever see
- * accounts matching the *current* layout.
+ * TestSession accounts are no longer a fixed size -- `init` sizes each one
+ * to its actual signer count, question count, name and URI length (see
+ * `TestSession::space_for` in programs/decexam/src/state.rs), so a session
+ * with 10 questions is a different byte size than one with 50. That rules
+ * out the exact `dataSize` filter this used to rely on: two accounts of the
+ * *same current layout* can legitimately have different sizes now. The
+ * discriminator `memcmp` filter below still scopes the RPC call to
+ * TestSession-typed accounts specifically (a cryptographic hash match, not
+ * a size heuristic), and `MIN_TEST_SESSION_SIZE` -- the smallest any
+ * genuine TestSession could ever be (1 signer, 1 question, empty name and
+ * URI) -- cheaply rules out the pathological "garbage-length hang" case
+ * client-side, before decode is ever attempted, without needing every
+ * account to match one exact size.
  */
-// 8 (discriminator) + TestSession::INIT_SPACE in programs/decexam/src/state.rs
-// -- NOT the same as the Anchor JS coder's own `.size()`, which computes
-// each Vec/String field as if empty (ignoring `#[max_len(...)]` entirely)
-// and so undercounts by thousands of bytes. `init` allocates this exact
-// amount up front regardless of actual content, so every account under
-// the current program version has precisely this many bytes; keep this
-// number in sync by hand whenever TestSession's fields change.
-// 4007 + 32 (registration_secret_hash: [u8; 32])
-const TEST_SESSION_ACCOUNT_SIZE = 4039;
+// TestSession::space_for(1, 1, 0, 0) in programs/decexam/src/state.rs -- the
+// smallest byte size any valid current-layout TestSession could have.
+const MIN_TEST_SESSION_SIZE = 403;
 
 export async function listTestSessions(): Promise<{ pubkey: PublicKey; account: TestSessionAccount }[]> {
   const coder = readOnlyProgram.coder.accounts;
   const filter = coder.memcmp("testSession");
   const resp = await connection.getProgramAccounts(PROGRAM_ID, {
-    filters: [
-      ...(filter?.offset !== undefined && filter?.bytes !== undefined ? [{ memcmp: filter }] : []),
-      { dataSize: TEST_SESSION_ACCOUNT_SIZE },
-    ],
+    filters: [...(filter?.offset !== undefined && filter?.bytes !== undefined ? [{ memcmp: filter }] : [])],
   });
 
   const sessions: { pubkey: PublicKey; account: TestSessionAccount }[] = [];
   for (const { pubkey, account } of resp) {
+    if (account.data.length < MIN_TEST_SESSION_SIZE) continue;
     try {
       sessions.push({ pubkey, account: coder.decode("testSession", account.data) as unknown as TestSessionAccount });
     } catch {
-      // Belt-and-suspenders: the dataSize filter above should already
-      // guarantee a decodable layout, but skip rather than fail the whole
-      // list if that assumption is ever wrong.
+      // Belt-and-suspenders: the size floor above should already guarantee
+      // a decodable layout, but skip rather than fail the whole list if
+      // that assumption is ever wrong.
     }
   }
   return sessions.sort((a, b) => b.account.startTime.toNumber() - a.account.startTime.toNumber());
@@ -247,29 +319,55 @@ export function describeError(err: unknown): string {
  * Returns the number of transactions actually sent, so callers can report
  * "N signature(s)" accurately.
  */
+async function buildBatchTx(
+  wallet: SigningWallet,
+  chunk: TransactionInstruction[]
+): Promise<{ tx: Transaction; blockhash: string; lastValidBlockHeight: number }> {
+  const tx = new Transaction();
+  tx.add(...chunk);
+  tx.feePayer = wallet.publicKey;
+  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash();
+  tx.recentBlockhash = blockhash;
+  return { tx, blockhash, lastValidBlockHeight };
+}
+
 export async function sendInBatches(
   wallet: SigningWallet,
   instructions: TransactionInstruction[],
   batchSize = 10
 ): Promise<number> {
-  const pending: { tx: Transaction; blockhash: string; lastValidBlockHeight: number }[] = [];
+  const chunks: TransactionInstruction[][] = [];
   for (let i = 0; i < instructions.length; i += batchSize) {
-    const chunk = instructions.slice(i, i + batchSize);
-    const tx = new Transaction();
-    tx.add(...chunk);
-    tx.feePayer = wallet.publicKey;
-    const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash();
-    tx.recentBlockhash = blockhash;
-    pending.push({ tx, blockhash, lastValidBlockHeight });
+    chunks.push(instructions.slice(i, i + batchSize));
   }
 
-  const signed = await wallet.signAllTransactions(pending.map((p) => p.tx));
+  const built = await Promise.all(chunks.map((chunk) => buildBatchTx(wallet, chunk)));
+  const signed = await wallet.signAllTransactions(built.map((b) => b.tx));
+
   for (let i = 0; i < signed.length; i++) {
-    const signature = await connection.sendRawTransaction(signed[i].serialize());
-    await connection.confirmTransaction(
-      { signature, blockhash: pending[i].blockhash, lastValidBlockHeight: pending[i].lastValidBlockHeight },
-      "confirmed"
-    );
+    const maxAttempts = 3;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        // skipPreflight for the same reason as RetryingAnchorProvider above:
+        // avoids a lagging RPC-provider node's simulate call falsely
+        // rejecting a blockhash the node that issued it considers fine.
+        const signature = await connection.sendRawTransaction(signed[i].serialize(), { skipPreflight: true });
+        await connection.confirmTransaction(
+          { signature, blockhash: built[i].blockhash, lastValidBlockHeight: built[i].lastValidBlockHeight },
+          "confirmed"
+        );
+        break;
+      } catch (err) {
+        if (!isBlockhashExpiredError(err) || attempt === maxAttempts) throw err;
+        // Same blockhash-expiry idiom as RetryingAnchorProvider above: the
+        // batch-signed signature for this transaction is only valid for
+        // the blockhash it was signed against, so a retry re-fetches a
+        // fresh one and asks the wallet to sign just this one transaction
+        // again (not the whole batch -- the others already sent fine).
+        built[i] = await buildBatchTx(wallet, chunks[i]);
+        signed[i] = await wallet.signTransaction(built[i].tx);
+      }
+    }
   }
   return signed.length;
 }

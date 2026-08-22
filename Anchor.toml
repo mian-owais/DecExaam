@@ -10,6 +10,9 @@ skip-lint = false
 [programs.localnet]
 decexam = "DExzNgkZctaxHEcCFL1haLD6QLR46pic38Uq3nwpcGJc"
 
+[programs.devnet]
+decexam = "DExzNgkZctaxHEcCFL1haLD6QLR46pic38Uq3nwpcGJc"
+
 [provider]
 cluster = "localnet"
 wallet = "~/.config/solana/id.json"

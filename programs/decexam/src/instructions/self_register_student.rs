@@ -1,5 +1,4 @@
 use anchor_lang::prelude::*;
-use solana_program::hash::hash; // SHA256
 
 use crate::errors::DecExamError;
 use crate::events::StudentRegistered;
@@ -13,18 +12,11 @@ use crate::state::*;
 /// or duplicate CNIC hash within a session simply fails to `init`), so the
 /// on-chain guarantees are identical; the only difference is who signs and
 /// pays.
-///
-/// If the session was created with a non-zero `registration_secret_hash`,
-/// the candidate must supply the matching passphrase (shared out-of-band by
-/// the authority) -- otherwise anyone who finds the session's public
-/// address could self-register. A zeroed commitment means the authority
-/// opted out of the secret and registration stays open to anyone.
 pub fn handler(
     ctx: Context<SelfRegisterStudent>,
     roll_number: u32,
     name: String,
     cnic_hash: [u8; 32],
-    secret: String,
 ) -> Result<()> {
     let test_session = &ctx.accounts.test_session;
     require!(
@@ -35,14 +27,6 @@ pub fn handler(
         name.len() <= MAX_STUDENT_NAME_LEN,
         DecExamError::NameTooLong
     );
-    require!(secret.len() <= MAX_SECRET_LEN, DecExamError::SecretTooLong);
-    if test_session.registration_secret_hash != [0u8; 32] {
-        let computed = hash(secret.as_bytes()).to_bytes();
-        require!(
-            computed == test_session.registration_secret_hash,
-            DecExamError::InvalidRegistrationSecret
-        );
-    }
 
     let registration = &mut ctx.accounts.registration;
     registration.test_session = test_session.key();

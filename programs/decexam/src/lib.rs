@@ -17,9 +17,7 @@ pub mod decexam {
     /// Create a new TestSession. Commits the question-paper content hash
     /// and the answer-key commitment on-chain before any candidate can
     /// access anything, and configures the multi-sig signer set, approval
-    /// threshold, scheduled start time, and the shared exam duration. A
-    /// non-zero `registration_secret_hash` also gates `self_register_student`
-    /// behind a passphrase the authority shares with their own class.
+    /// threshold, scheduled start time, and the shared exam duration.
     pub fn initialize_test_session(
         ctx: Context<InitializeTestSession>,
         test_id: u64,
@@ -33,7 +31,6 @@ pub mod decexam {
         questions_uri: String,
         content_key_commitment: [u8; 32],
         answer_key_commitment: [u8; 32],
-        registration_secret_hash: [u8; 32],
     ) -> Result<()> {
         instructions::initialize_test_session::handler(
             ctx,
@@ -48,7 +45,6 @@ pub mod decexam {
             questions_uri,
             content_key_commitment,
             answer_key_commitment,
-            registration_secret_hash,
         )
     }
 
@@ -89,16 +85,14 @@ pub mod decexam {
     /// Permissionless: a candidate registers themselves for an existing
     /// session, no wallet or authority approval needed -- signed by their
     /// own roll-number-derived keypair (see `studentIdentity.ts`). Same
-    /// on-chain uniqueness guarantees as `register_student`. If the session
-    /// was created with a registration secret, `secret` must match it.
+    /// on-chain uniqueness guarantees as `register_student`.
     pub fn self_register_student(
         ctx: Context<SelfRegisterStudent>,
         roll_number: u32,
         name: String,
         cnic_hash: [u8; 32],
-        secret: String,
     ) -> Result<()> {
-        instructions::self_register_student::handler(ctx, roll_number, name, cnic_hash, secret)
+        instructions::self_register_student::handler(ctx, roll_number, name, cnic_hash)
     }
 
     /// Authority removes a student's registration, freeing their roll

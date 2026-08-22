@@ -257,11 +257,11 @@ export default function RegisterStudents() {
       <section className="card">
         <h2>Register students</h2>
         <p className="hint">
-          Each name gets the next available roll number. Students use only their roll number to take the test and
-          view their result -- no wallet needed.
+          Each name gets the next available roll number, but students never need to know it: they log in to take
+          the test and view their result with the same name and CNIC entered here -- no wallet needed.
         </p>
         <p className="hint">
-          Anyone who knows a registered roll number can act as that student (submit answers, see their result) --
+          Anyone who knows a registered name and CNIC can act as that student (submit answers, see their result) --
           there's no separate password. Fine for a classroom setting; don't rely on this for anything higher-stakes.
         </p>
         <p className="hint">

@@ -11,7 +11,6 @@ import CreateSession from "./pages/CreateSession";
 import SessionDashboard from "./pages/SessionDashboard";
 import RegisterStudents from "./pages/RegisterStudents";
 import JoinSession from "./pages/JoinSession";
-import RegisterSelf from "./pages/RegisterSelf";
 import TakeTest from "./pages/TakeTest";
 import ResultsPage from "./pages/ResultsPage";
 import CertificatePage from "./pages/CertificatePage";
@@ -112,14 +111,6 @@ export default function App() {
             <RequireCreator>
               <RegisterStudents />
             </RequireCreator>
-          }
-        />
-        <Route
-          path="/session/:pda/join"
-          element={
-            <RequireTaker>
-              <RegisterSelf />
-            </RequireTaker>
           }
         />
         <Route

@@ -55,10 +55,13 @@ pub struct SubmitAnswer<'info> {
 
     pub test_session: Account<'info, TestSession>,
 
+    // Sized to this session's actual question_count, not MAX_QUESTIONS --
+    // this account is paid for by the student, so it's the single largest
+    // avoidable cost in the whole program.
     #[account(
         init_if_needed,
         payer = candidate,
-        space = 8 + CandidateSubmission::INIT_SPACE,
+        space = CandidateSubmission::space_for(test_session.question_count),
         seeds = [b"submission", test_session.key().as_ref(), candidate.key().as_ref()],
         bump
     )]

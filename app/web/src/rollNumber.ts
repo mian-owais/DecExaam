@@ -74,6 +74,42 @@ export async function deriveStudentKeypair(sessionPda: PublicKey, rollNumber: nu
   return Keypair.fromSeed(new Uint8Array(digest));
 }
 
+/**
+ * Looks up which roll number a CNIC hash was registered under, for a given
+ * session -- the reverse direction of `fetchRegistration` (which needs the
+ * roll number already). This is what lets a student log in with just their
+ * name and CNIC instead of needing to already know their roll number: the
+ * `CnicMarker` PDA is seeded on `(sessionPda, cnicHash)` specifically so
+ * this lookup is a single direct account fetch, not a scan.
+ */
+export async function fetchRollNumberByCnic(sessionPda: PublicKey, cnicHash: Uint8Array): Promise<number | null> {
+  try {
+    const acc = await readOnlyProgram.account.cnicMarker.fetch(cnicMarkerPda(sessionPda, cnicHash));
+    return (acc as unknown as { rollNumber: number }).rollNumber;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolves a student's roll number from the name and CNIC they log in
+ * with -- the CNIC hash finds a candidate roll number via `CnicMarker`,
+ * then the name on that roll number's registration is checked against the
+ * entered name, case-insensitively, as a second factor. Returns null for
+ * every kind of mismatch (CNIC not registered here, or name doesn't match
+ * that CNIC's registration) -- deliberately the same null either way, so a
+ * wrong guess can't be used to probe which CNICs are registered for this
+ * session.
+ */
+export async function resolveStudentLogin(sessionPda: PublicKey, name: string, cnic: string): Promise<number | null> {
+  const cnicHash = await hashCnic(cnic);
+  const rollNumber = await fetchRollNumberByCnic(sessionPda, cnicHash);
+  if (rollNumber === null) return null;
+  const reg = await fetchRegistration(sessionPda, rollNumber);
+  if (!reg || reg.name.trim().toLowerCase() !== name.trim().toLowerCase()) return null;
+  return rollNumber;
+}
+
 /** Fetches a roll number's registration, or null if that roll number isn't registered for this session. */
 export async function fetchRegistration(
   sessionPda: PublicKey,
@@ -95,4 +131,35 @@ export async function listRegistrations(sessionPda: PublicKey): Promise<StudentR
   return (accounts.map((a) => a.account) as unknown as StudentRegistrationAccount[]).sort(
     (a, b) => a.rollNumber - b.rollNumber
   );
+}
+
+export type StudentSessionMatch = { sessionPda: PublicKey; rollNumber: number };
+
+/**
+ * Finds every session a given name+CNIC is registered under, with no
+ * session already known -- unlike `resolveStudentLogin`/`fetchRollNumberByCnic`,
+ * which both need the session first to derive `CnicMarker`'s PDA.
+ * `CnicMarker` only exists to make a duplicate CNIC *within one session* a
+ * PDA-uniqueness violation; it was never meant as a cross-session index,
+ * and a PDA can't be reversed back to the seed (the session) that produced
+ * it. So this scans every `StudentRegistration` on the program instead and
+ * filters client-side by CNIC hash and case-insensitive name -- the only
+ * way to answer "which session(s) is this person registered for" without
+ * already knowing the answer. Fine at this app's scale (a testing tool
+ * with, realistically, dozens to a few hundred registrations total); a
+ * large multi-tenant deployment would want a real off-chain index instead
+ * of scanning every registration on every login.
+ */
+export async function findStudentSessions(name: string, cnic: string): Promise<StudentSessionMatch[]> {
+  const cnicHash = await hashCnic(cnic);
+  const normalizedName = name.trim().toLowerCase();
+  const all = await readOnlyProgram.account.studentRegistration.all();
+  const matches: StudentSessionMatch[] = [];
+  for (const { account } of all) {
+    const reg = account as unknown as StudentRegistrationAccount;
+    if (reg.name.trim().toLowerCase() !== normalizedName) continue;
+    if (reg.cnicHash.length !== cnicHash.length || !reg.cnicHash.every((b, i) => b === cnicHash[i])) continue;
+    matches.push({ sessionPda: reg.testSession, rollNumber: reg.rollNumber });
+  }
+  return matches;
 }

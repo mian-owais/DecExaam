@@ -5,7 +5,7 @@ export type Toast = { id: number; message: string; tone: "error" | "success" };
 type LogContextValue = {
   entries: string[];
   toasts: Toast[];
-  log: (msg: string) => void;
+  log: (msg: string, opts?: { silent?: boolean }) => void;
   dismissToast: (id: number) => void;
 };
 
@@ -23,8 +23,15 @@ export function LogProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const log = useCallback(
-    (msg: string) => {
+    (msg: string, opts?: { silent?: boolean }) => {
       setEntries((l) => [`${new Date().toLocaleTimeString()}  ${msg}`, ...l].slice(0, 50));
+
+      // `silent` still records to `entries` (so a full history is there if
+      // anyone opens the drawer later) but skips the toast -- for routine,
+      // high-frequency confirmations (e.g. "saved answer for question N"
+      // during a test) that would otherwise interrupt the screen once per
+      // action with nothing new to tell the user.
+      if (opts?.silent) return;
 
       // Every call site already prefixes failures with "error:" (the
       // established convention throughout this app) -- reuse that instead

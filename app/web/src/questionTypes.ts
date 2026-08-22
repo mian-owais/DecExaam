@@ -1,7 +1,7 @@
 // Mirrors programs/decexam/src/state.rs -- keep these in sync.
 export const MAX_ANSWER_BYTES = 24;
 export const MAX_ACCEPTED_PER_QUESTION = 2;
-export const MAX_QUESTIONS = 50;
+export const MAX_QUESTIONS = 120;
 
 export type QuestionType = "mcq" | "trueFalse" | "blank" | "matching";
 

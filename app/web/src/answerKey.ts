@@ -15,6 +15,19 @@ function normalizeBlankText(text: string): Uint8Array {
   return bytes;
 }
 
+/**
+ * Same normalization `normalizeBlankText` applies, without throwing --
+ * lets a caller check a candidate blank-answer string *before* committing
+ * to it (filtering an AI-generated `accepted` list, validating a teacher's
+ * manual entry) instead of only discovering it's too long when
+ * `canonicalizeAnswerKeyEntry` throws well after the fact. Note this is a
+ * byte, not character, count: accented/non-ASCII characters cost more than
+ * one byte each, so a 24-character string can still fail this.
+ */
+export function fitsBlankAnswerLimit(text: string): boolean {
+  return new TextEncoder().encode(text.trim().toLowerCase()).length <= MAX_ANSWER_BYTES;
+}
+
 /** Canonicalizes a candidate's raw answer into the bytes `submit_answer` sends on-chain. */
 export function canonicalizeAnswer(raw: RawAnswer): Uint8Array {
   switch (raw.type) {
