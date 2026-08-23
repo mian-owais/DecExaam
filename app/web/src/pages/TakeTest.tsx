@@ -7,9 +7,9 @@ import { useTestSessionState } from "../hooks";
 import { useLog } from "../log";
 import { bytesEqual, canonicalizeAnswer, decodeAnswer } from "../answerKey";
 import { decryptPaper } from "../paperCrypto";
-import { describeError, sha256, statusLabel } from "../solana";
+import { describeError, sendInBatches, sha256, statusLabel } from "../solana";
 import { storage } from "../storage";
-import { ensureStudentFunded, programForStudent } from "../studentIdentity";
+import { ensureStudentFunded, programForStudent, walletForStudent } from "../studentIdentity";
 import {
   deriveStudentKeypair,
   fetchRegistration,
@@ -239,10 +239,71 @@ export default function TakeTest() {
     }
   };
 
+  // Every answered-but-not-yet-on-chain question, compared against
+  // `submission.answers` the same way the "unsaved changes" badge already
+  // does -- so a "save one at a time" student flushing nothing new here
+  // costs zero transactions, not a redundant re-save.
+  const collectUnsavedAnswers = (): { index: number; bytes: Uint8Array }[] => {
+    if (!answers) return [];
+    const dirty: { index: number; bytes: Uint8Array }[] = [];
+    answers.forEach((a, i) => {
+      const bytes = canonicalizeAnswerSafe(a);
+      if (bytes.length === 0) return;
+      const saved = submission?.answers[i];
+      if (saved && bytesEqual(new Uint8Array(saved), bytes)) return;
+      dirty.push({ index: i, bytes });
+    });
+    return dirty;
+  };
+
+  // Batches every unsaved answer into as few transactions as possible (via
+  // sendInBatches, the same helper RegisterStudents.tsx uses) instead of
+  // one submitAnswer per question -- a 120-question exam answered end-to-
+  // end and saved once collapses from 120 signatures to ~12.
+  const flushUnsavedAnswers = async (): Promise<number> => {
+    if (!program || !studentKeypair || !sessionPda) return 0;
+    const dirty = collectUnsavedAnswers();
+    if (dirty.length === 0) return 0;
+    const wallet = walletForStudent(studentKeypair);
+    const instructions = await Promise.all(
+      dirty.map(({ index, bytes }) =>
+        program.methods
+          .submitAnswer(index, Buffer.from(bytes))
+          .accounts({ candidate: studentKeypair.publicKey, testSession: sessionPda })
+          .instruction()
+      )
+    );
+    await sendInBatches(wallet, instructions);
+    return dirty.length;
+  };
+
+  const handleSaveAll = async () => {
+    setBusy(true);
+    try {
+      const count = await flushUnsavedAnswers();
+      log(
+        count > 0
+          ? `saved ${count} answer${count === 1 ? "" : "s"}`
+          : "info: nothing to save -- every answered question is already saved",
+        { silent: true }
+      );
+    } catch (err) {
+      log(`error: ${describeError(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleSubmitTest = async () => {
     if (!program || !studentKeypair || !sessionPda) return;
     setBusy(true);
     try {
+      // Flush anything answered-but-unsaved first -- otherwise submitting
+      // straight away silently locks in only whatever was individually
+      // saved already, discarding any in-progress edits on the current
+      // question or answers a "save at the end" student never clicked
+      // "Save answer" for one at a time.
+      await flushUnsavedAnswers();
       await program.methods
         .submitTest()
         .accounts({ candidate: studentKeypair.publicKey, testSession: sessionPda })
@@ -458,9 +519,12 @@ export default function TakeTest() {
               disabled={!canAnswer || busy}
               onChange={(a) => setAnswers((prev) => prev && prev.map((old, i) => (i === currentIndex ? a : old)))}
             />
-            <div className="row" style={{ marginTop: 12 }}>
+            <div className="row wrap" style={{ marginTop: 12 }}>
               <button disabled={!canAnswer || busy} onClick={() => handleSave(currentIndex)}>
                 Save answer
+              </button>
+              <button type="button" disabled={!canAnswer || busy} onClick={handleSaveAll}>
+                Save all
               </button>
               {(() => {
                 const saved = submission?.answers[currentIndex];

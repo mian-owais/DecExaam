@@ -252,6 +252,10 @@ export type Decexam = {
               32
             ]
           }
+        },
+        {
+          "name": "answerByteCap",
+          "type": "u8"
         }
       ]
     },
@@ -1233,6 +1237,11 @@ export type Decexam = {
       "code": 6027,
       "name": "revealApprovalsNotMet",
       "msg": "Not enough signer approvals yet to reveal the answer key"
+    },
+    {
+      "code": 6028,
+      "name": "invalidAnswerByteCap",
+      "msg": "Answer byte cap must be between 1 and the program maximum"
     }
   ],
   "types": [
@@ -1289,12 +1298,15 @@ export type Decexam = {
           {
             "name": "timestamps",
             "docs": [
-              "On-chain timestamp of the most recent submission for each question,",
-              "used to cross-reference against camera/invigilation footage if a",
-              "timing anomaly is flagged."
+              "Seconds since `TestSession.start_time` of the most recent submission",
+              "for each question, used to cross-reference against camera/",
+              "invigilation footage if a timing anomaly is flagged. Relative to",
+              "`start_time` (not a raw unix timestamp) so it fits in `u32` instead",
+              "of `i64` -- an exam window measured in years, not seconds, would be",
+              "needed to overflow this, comfortably beyond any real exam duration."
             ],
             "type": {
-              "vec": "i64"
+              "vec": "u32"
             }
           },
           {
@@ -1909,6 +1921,22 @@ export type Decexam = {
                 "name": "testStatus"
               }
             }
+          },
+          {
+            "name": "answerByteCap",
+            "docs": [
+              "Max bytes any single answer in this session's key/submissions may",
+              "use, computed client-side at creation as the true longest accepted",
+              "answer across the whole key (mcq/trueFalse are always exactly 1 byte",
+              "-- see `canonicalizeAnswer` in answerKey.ts -- so an all-mcq/",
+              "trueFalse exam gets `answer_byte_cap = 1`), capped at",
+              "`MAX_ANSWER_BYTES`. Replaces the flat `MAX_ANSWER_BYTES` ceiling",
+              "every question previously paid for regardless of its actual type --",
+              "this is by far the largest lever on `CandidateSubmission`'s",
+              "(student-paid) rent, and a secondary one on this account's own",
+              "`revealed_answer_key` term below."
+            ],
+            "type": "u8"
           },
           {
             "name": "bump",

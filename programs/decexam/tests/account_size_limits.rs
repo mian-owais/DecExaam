@@ -14,7 +14,9 @@
 mod common;
 
 use anchor_lang::{system_program, InstructionData, ToAccountMetas};
-use decexam::state::{QuestionAnswerKey, MAX_QUESTIONS, MAX_SESSION_NAME_LEN, MAX_SIGNERS, MAX_URI_LEN};
+use decexam::state::{
+    QuestionAnswerKey, MAX_ANSWER_BYTES, MAX_QUESTIONS, MAX_SESSION_NAME_LEN, MAX_SIGNERS, MAX_URI_LEN,
+};
 use litesvm::LiteSVM;
 use solana_keypair::Keypair;
 use solana_program::{hash::hash, instruction::Instruction};
@@ -62,6 +64,11 @@ fn try_init_worst_case(question_count: u8) -> litesvm::types::TransactionResult 
             questions_uri: uri,
             content_key_commitment: [4u8; 32],
             answer_key_commitment,
+            // The worst case only means anything at the answer-byte-cap
+            // ceiling too -- a smaller cap (the common case post cost-
+            // optimization) only ever shrinks `revealed_answer_key`,
+            // never grows it.
+            answer_byte_cap: MAX_ANSWER_BYTES as u8,
         }
         .data(),
         decexam::accounts::InitializeTestSession {
@@ -87,5 +94,39 @@ fn worst_case_test_session_init_fits_cpi_realloc_limit() {
         res.is_ok(),
         "TestSession's worst case (MAX_SIGNERS signers, full-length name/URI, MAX_QUESTIONS={MAX_QUESTIONS} \
          questions) no longer fits Solana's 10,240-byte CPI account-creation limit: {res:?}"
+    );
+}
+
+/// Same CPI-realloc-limit concern as above, but for `CandidateSubmission`
+/// (the student-paid account `submit_answer`'s `init_if_needed` creates) at
+/// its own worst case: MAX_QUESTIONS questions, each needing the full
+/// MAX_ANSWER_BYTES (an answer_byte_cap this large only happens for a real
+/// session if at least one question's accepted answer is itself
+/// MAX_ANSWER_BYTES long -- built explicitly here rather than relying on
+/// `common::new_session`'s short sample table, which would never exercise
+/// this ceiling). No test previously exercised `CandidateSubmission::
+/// space_for` at all.
+#[test]
+fn worst_case_candidate_submission_init_fits_cpi_realloc_limit() {
+    let table: Vec<QuestionAnswerKey> = (0..MAX_QUESTIONS as u8)
+        .map(|_| QuestionAnswerKey {
+            accepted: vec![vec![1u8; MAX_ANSWER_BYTES]],
+        })
+        .collect();
+    let mut ctx = common::new_session_with_answer_key(MAX_SIGNERS as u8, 1, MAX_QUESTIONS as u8, 3600, 0, table);
+    assert_eq!(
+        ctx.session().answer_byte_cap,
+        MAX_ANSWER_BYTES as u8,
+        "test setup didn't actually reach the answer-byte-cap ceiling"
+    );
+
+    ctx.unlock_fully();
+    let candidate = ctx.new_candidate();
+    let res = ctx.submit_answer(&candidate, 0, vec![1u8; MAX_ANSWER_BYTES]);
+    assert!(
+        res.is_ok(),
+        "CandidateSubmission's worst case (MAX_QUESTIONS={MAX_QUESTIONS} questions, \
+         MAX_ANSWER_BYTES={MAX_ANSWER_BYTES} answer-byte-cap) no longer fits Solana's \
+         10,240-byte CPI account-creation limit: {res:?}"
     );
 }

@@ -46,7 +46,7 @@ pub struct SubmitTest<'info> {
     #[account(
         init_if_needed,
         payer = candidate,
-        space = CandidateSubmission::space_for(test_session.question_count),
+        space = CandidateSubmission::space_for(test_session.question_count, test_session.answer_byte_cap),
         seeds = [b"submission", test_session.key().as_ref(), candidate.key().as_ref()],
         bump
     )]

@@ -20,13 +20,16 @@ pub fn handler(ctx: Context<SubmitAnswer>, question_index: u8, answer: Vec<u8>) 
         DecExamError::WrongQuestionIndex
     );
     require!(
-        answer.len() <= MAX_ANSWER_BYTES,
+        answer.len() <= test_session.answer_byte_cap as usize,
         DecExamError::AnswerTooLong
     );
 
     let now = Clock::get()?.unix_timestamp;
     let window_end = test_session.start_time + test_session.duration_seconds;
     require!(now <= window_end, DecExamError::ExamWindowClosed);
+    // Stored relative to start_time so it fits in u32 -- see the
+    // `timestamps` field doc comment on CandidateSubmission.
+    let elapsed = (now - test_session.start_time).max(0) as u32;
 
     let submission = &mut ctx.accounts.submission;
     if submission.candidate == Pubkey::default() {
@@ -43,7 +46,7 @@ pub fn handler(ctx: Context<SubmitAnswer>, question_index: u8, answer: Vec<u8>) 
 
     let idx = question_index as usize;
     submission.answers[idx] = answer;
-    submission.timestamps[idx] = now;
+    submission.timestamps[idx] = elapsed;
     Ok(())
 }
 
@@ -55,13 +58,14 @@ pub struct SubmitAnswer<'info> {
 
     pub test_session: Account<'info, TestSession>,
 
-    // Sized to this session's actual question_count, not MAX_QUESTIONS --
-    // this account is paid for by the student, so it's the single largest
-    // avoidable cost in the whole program.
+    // Sized to this session's actual question_count and answer_byte_cap,
+    // not MAX_QUESTIONS/MAX_ANSWER_BYTES -- this account is paid for by the
+    // student, so it's the single largest avoidable cost in the whole
+    // program.
     #[account(
         init_if_needed,
         payer = candidate,
-        space = CandidateSubmission::space_for(test_session.question_count),
+        space = CandidateSubmission::space_for(test_session.question_count, test_session.answer_byte_cap),
         seeds = [b"submission", test_session.key().as_ref(), candidate.key().as_ref()],
         bump
     )]

@@ -17,6 +17,7 @@ pub fn handler(
     questions_uri: String,
     content_key_commitment: [u8; 32],
     answer_key_commitment: [u8; 32],
+    answer_byte_cap: u8,
 ) -> Result<()> {
     require!(
         name.len() <= MAX_SESSION_NAME_LEN,
@@ -35,6 +36,10 @@ pub fn handler(
     require!(
         questions_uri.len() <= MAX_URI_LEN,
         DecExamError::TooManyItems
+    );
+    require!(
+        answer_byte_cap >= 1 && (answer_byte_cap as usize) <= MAX_ANSWER_BYTES,
+        DecExamError::InvalidAnswerByteCap
     );
 
     let test_session = &mut ctx.accounts.test_session;
@@ -57,6 +62,7 @@ pub fn handler(
     test_session.key_revealed = false;
     test_session.reveal_approvals = Vec::new();
     test_session.status = TestStatus::Created;
+    test_session.answer_byte_cap = answer_byte_cap;
     test_session.bump = ctx.bumps.test_session;
 
     // test_id only exists to let one authority derive many independent
@@ -87,14 +93,18 @@ pub fn handler(
     question_count: u8,
     duration_seconds: i64,
     questions_content_hash: [u8; 32],
-    questions_uri: String
+    questions_uri: String,
+    content_key_commitment: [u8; 32],
+    answer_key_commitment: [u8; 32],
+    answer_byte_cap: u8
 )]
 pub struct InitializeTestSession<'info> {
     #[account(mut)]
     pub authority: Signer<'info>,
 
-    // Sized to this session's actual signer count, question count, name and
-    // URI length -- not the `MAX_SIGNERS`/`MAX_QUESTIONS`/... ceilings `8 +
+    // Sized to this session's actual signer count, question count,
+    // answer-byte-cap, name and URI length -- not the `MAX_SIGNERS`/
+    // `MAX_QUESTIONS`/`MAX_ANSWER_BYTES`/... ceilings `8 +
     // TestSession::INIT_SPACE` would reserve regardless of content. If any
     // of these instruction args exceed their caps, the `require!` checks in
     // the handler below still reject the whole transaction -- and since
@@ -104,7 +114,7 @@ pub struct InitializeTestSession<'info> {
     #[account(
         init,
         payer = authority,
-        space = TestSession::space_for(signers.len(), question_count, name.len(), questions_uri.len()),
+        space = TestSession::space_for(signers.len(), question_count, answer_byte_cap, name.len(), questions_uri.len()),
         seeds = [b"test_session", authority.key().as_ref(), &test_id.to_le_bytes()],
         bump
     )]

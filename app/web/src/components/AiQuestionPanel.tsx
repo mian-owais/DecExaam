@@ -91,9 +91,8 @@ export default function AiQuestionPanel({
         <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">
           aistudio.google.com/apikey
         </a>
-        . Generates a mix of question types (multiple choice, true/false, fill in the blank, matching), not just
-        one. Generated questions land in the list below with everything else, fully editable -- review, edit, or
-        remove any of them before creating the session.
+        . Generates a mix of multiple-choice and true/false questions. Generated questions land in the list below
+        with everything else, fully editable -- review, edit, or remove any of them before creating the session.
       </p>
       <label>
         Gemini API key

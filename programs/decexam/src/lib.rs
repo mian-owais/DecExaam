@@ -31,6 +31,7 @@ pub mod decexam {
         questions_uri: String,
         content_key_commitment: [u8; 32],
         answer_key_commitment: [u8; 32],
+        answer_byte_cap: u8,
     ) -> Result<()> {
         instructions::initialize_test_session::handler(
             ctx,
@@ -45,6 +46,7 @@ pub mod decexam {
             questions_uri,
             content_key_commitment,
             answer_key_commitment,
+            answer_byte_cap,
         )
     }
 

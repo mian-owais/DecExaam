@@ -1,11 +1,4 @@
-import {
-  AnswerKeyEntry,
-  emptyAnswerKeyEntry,
-  MAX_ACCEPTED_PER_QUESTION,
-  newQuestion,
-  Question,
-  QuestionType,
-} from "../questionTypes";
+import { AnswerKeyEntry, emptyAnswerKeyEntry, newQuestion, Question, QuestionType } from "../questionTypes";
 
 export type Draft = { question: Question; answerKey: AnswerKeyEntry };
 
@@ -17,8 +10,6 @@ export function newDraft(type: QuestionType): Draft {
 const TYPE_LABELS: Record<QuestionType, string> = {
   mcq: "Multiple choice",
   trueFalse: "True / False",
-  blank: "Fill in the blank",
-  matching: "Matching",
 };
 
 export default function QuestionEditor({
@@ -119,41 +110,6 @@ export default function QuestionEditor({
           </label>
         </div>
       )}
-
-      {question.type === "blank" && answerKey.type === "blank" && (
-        <label>
-          Accepted answers (comma-separated, up to {MAX_ACCEPTED_PER_QUESTION})
-          <textarea
-            rows={1}
-            className="answer-input"
-            value={answerKey.accepted.join(", ")}
-            onChange={(e) =>
-              onChange({
-                ...draft,
-                answerKey: {
-                  type: "blank",
-                  accepted: e.target.value.split(",").slice(0, MAX_ACCEPTED_PER_QUESTION),
-                },
-              })
-            }
-            placeholder="colour, color"
-          />
-        </label>
-      )}
-
-      {question.type === "matching" && answerKey.type === "matching" && (
-        <MatchingEditor
-          left={question.left}
-          right={question.right}
-          correctRightIndices={answerKey.correctRightIndices}
-          onChange={(left, right, correctRightIndices) =>
-            onChange({
-              question: { ...question, left, right },
-              answerKey: { type: "matching", correctRightIndices },
-            })
-          }
-        />
-      )}
     </div>
   );
 }
@@ -202,95 +158,6 @@ function McqEditor({
       ))}
       <button type="button" onClick={() => onChange([...options, ""], correctOptionIndex)}>
         + option
-      </button>
-    </div>
-  );
-}
-
-function MatchingEditor({
-  left,
-  right,
-  correctRightIndices,
-  onChange,
-}: {
-  left: string[];
-  right: string[];
-  correctRightIndices: number[];
-  onChange: (left: string[], right: string[], correctRightIndices: number[]) => void;
-}) {
-  return (
-    <div>
-      {left.map((l, i) => (
-        <div className="row wrap" key={i} style={{ marginBottom: 6 }}>
-          <textarea
-            rows={1}
-            className="answer-input"
-            value={l}
-            onChange={(e) => {
-              const next = [...left];
-              next[i] = e.target.value;
-              onChange(next, right, correctRightIndices);
-            }}
-            placeholder={`Left item ${i + 1}`}
-          />
-          <span>matches</span>
-          <select
-            value={correctRightIndices[i] ?? 0}
-            onChange={(e) => {
-              const next = [...correctRightIndices];
-              next[i] = Number(e.target.value);
-              onChange(left, right, next);
-            }}
-          >
-            {right.map((r, ri) => (
-              <option key={ri} value={ri}>
-                {r || `Right item ${ri + 1}`}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            disabled={left.length <= 2}
-            onClick={() => {
-              onChange(
-                left.filter((_, li) => li !== i),
-                right,
-                correctRightIndices.filter((_, li) => li !== i)
-              );
-            }}
-          >
-            x
-          </button>
-        </div>
-      ))}
-      <p className="hint">Right-hand items (what students match against):</p>
-      {right.map((r, i) => (
-        <div className="row wrap" key={i} style={{ marginBottom: 6 }}>
-          <textarea
-            rows={1}
-            className="answer-input"
-            value={r}
-            onChange={(e) => {
-              const next = [...right];
-              next[i] = e.target.value;
-              onChange(left, next, correctRightIndices);
-            }}
-            placeholder={`Right item ${i + 1}`}
-          />
-          <button
-            type="button"
-            disabled={right.length <= 2}
-            onClick={() => onChange(left, right.filter((_, ri) => ri !== i), correctRightIndices)}
-          >
-            x
-          </button>
-        </div>
-      ))}
-      <button
-        type="button"
-        onClick={() => onChange([...left, ""], [...right, ""], [...correctRightIndices, right.length])}
-      >
-        + pair
       </button>
     </div>
   );

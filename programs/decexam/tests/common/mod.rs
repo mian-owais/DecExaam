@@ -120,6 +120,22 @@ pub fn commitment_hash(table: &[QuestionAnswerKey], salt: &[u8; 32]) -> [u8; 32]
     hash(&preimage).to_bytes()
 }
 
+/// Mirrors the real client's `computeAnswerByteCap` (answerKey.ts): the
+/// true longest accepted answer across the whole table, clamped to
+/// `MAX_ANSWER_BYTES`. Test tables built here are all short (mcq-style
+/// single bytes, or a handful of bytes for the fill-in-blank case), so this
+/// naturally lands well under the ceiling, same as a real all-mcq session.
+fn compute_answer_byte_cap(table: &[QuestionAnswerKey]) -> u8 {
+    table
+        .iter()
+        .flat_map(|q| q.accepted.iter())
+        .map(|a| a.len())
+        .max()
+        .unwrap_or(1)
+        .max(1)
+        .min(decexam::state::MAX_ANSWER_BYTES) as u8
+}
+
 /// Sets up a fresh `TestSession` with `num_signers` authorized multi-sig
 /// signers, `threshold` approvals required to unlock, `question_count`
 /// questions, a shared exam window of `duration_seconds` once unlocked, and
@@ -184,6 +200,7 @@ pub fn new_session_with_answer_key(
     );
 
     let start_time = clock_now(&svm) + start_offset;
+    let answer_byte_cap = compute_answer_byte_cap(&answer_key_table);
 
     let ix = Instruction::new_with_bytes(
         program_id,
@@ -199,6 +216,7 @@ pub fn new_session_with_answer_key(
             questions_uri: "mock://questions".to_string(),
             content_key_commitment,
             answer_key_commitment,
+            answer_byte_cap,
         }
         .data(),
         decexam::accounts::InitializeTestSession {
@@ -271,6 +289,7 @@ pub fn try_new_session_with_invalid_params(threshold: u8, question_count: u8) ->
             questions_uri: "mock://questions".to_string(),
             content_key_commitment: [4u8; 32],
             answer_key_commitment: [2u8; 32],
+            answer_byte_cap: 1,
         }
         .data(),
         decexam::accounts::InitializeTestSession {

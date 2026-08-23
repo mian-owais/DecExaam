@@ -157,33 +157,51 @@ pub struct TestSession {
     /// Current lifecycle stage of the exam.
     pub status: TestStatus,
 
+    /// Max bytes any single answer in this session's key/submissions may
+    /// use, computed client-side at creation as the true longest accepted
+    /// answer across the whole key (mcq/trueFalse are always exactly 1 byte
+    /// -- see `canonicalizeAnswer` in answerKey.ts -- so an all-mcq/
+    /// trueFalse exam gets `answer_byte_cap = 1`), capped at
+    /// `MAX_ANSWER_BYTES`. Replaces the flat `MAX_ANSWER_BYTES` ceiling
+    /// every question previously paid for regardless of its actual type --
+    /// this is by far the largest lever on `CandidateSubmission`'s
+    /// (student-paid) rent, and a secondary one on this account's own
+    /// `revealed_answer_key` term below.
+    pub answer_byte_cap: u8,
+
     /// PDA bump.
     pub bump: u8,
 }
 
 impl TestSession {
-    /// Exact rent-exempt space for a session with `num_signers` signers and
-    /// `question_count` questions, instead of `8 + TestSession::INIT_SPACE`
-    /// (which reserves room for the compile-time ceilings `MAX_SIGNERS` and
-    /// `MAX_QUESTIONS` on *every* session regardless of how many it actually
-    /// has). `revealed_answer_key` is the dominant term here -- at the
-    /// `MAX_QUESTIONS` ceiling it alone is 3,004 of the account's 3,999
-    /// content bytes, so a session with far fewer questions (the common
-    /// case) pays proportionally far less rent. `approvals` and
-    /// `reveal_approvals` are sized to `num_signers`, not `MAX_SIGNERS`,
-    /// since neither can ever hold more entries than there are signers to
-    /// approve.
+    /// Exact rent-exempt space for a session with `num_signers` signers,
+    /// `question_count` questions, and `answer_byte_cap` max bytes per
+    /// answer, instead of `8 + TestSession::INIT_SPACE` (which reserves
+    /// room for the compile-time ceilings `MAX_SIGNERS`/`MAX_QUESTIONS`/
+    /// `MAX_ANSWER_BYTES` on *every* session regardless of how many/how
+    /// large it actually needs). `revealed_answer_key` is the dominant term
+    /// here at the ceiling case, so a session with fewer questions or a
+    /// smaller answer-byte-cap (the common case) pays proportionally far
+    /// less rent. `approvals` and `reveal_approvals` are sized to
+    /// `num_signers`, not `MAX_SIGNERS`, since neither can ever hold more
+    /// entries than there are signers to approve.
     ///
     /// Every fixed-size field below is a literal Rust type size (`Pubkey` =
     /// 32, `i64`/`[u8; 32]` = 8/32, etc.); every variable-length field uses
     /// its true Borsh encoding (a 4-byte length prefix plus contents). This
     /// has been checked byte-for-byte against `8 + TestSession::INIT_SPACE`
     /// at `num_signers = MAX_SIGNERS`, `question_count = MAX_QUESTIONS`,
-    /// `name_len = MAX_SESSION_NAME_LEN`, `uri_len = MAX_URI_LEN` (4,007),
-    /// so it can't silently drift from the ceiling case Anchor itself
-    /// verifies at compile time.
-    pub fn space_for(num_signers: usize, question_count: u8, name_len: usize, uri_len: usize) -> usize {
-        let answer_key_entry_size = 4 + MAX_ACCEPTED_PER_QUESTION * (4 + MAX_ANSWER_BYTES);
+    /// `answer_byte_cap = MAX_ANSWER_BYTES`, `name_len = MAX_SESSION_NAME_LEN`,
+    /// `uri_len = MAX_URI_LEN`, so it can't silently drift from the ceiling
+    /// case Anchor itself verifies at compile time.
+    pub fn space_for(
+        num_signers: usize,
+        question_count: u8,
+        answer_byte_cap: u8,
+        name_len: usize,
+        uri_len: usize,
+    ) -> usize {
+        let answer_key_entry_size = 4 + MAX_ACCEPTED_PER_QUESTION * (4 + answer_byte_cap as usize);
         8 // discriminator
             + 32 // authority
             + (4 + name_len) // name
@@ -205,6 +223,7 @@ impl TestSession {
             + (4 + num_signers * 32) // reveal_approvals
             + 32 // salt
             + 1 // status
+            + 1 // answer_byte_cap
             + 1 // bump
     }
 }
@@ -318,11 +337,14 @@ pub struct CandidateSubmission {
     #[max_len(MAX_QUESTIONS, MAX_ANSWER_BYTES)]
     pub answers: Vec<Vec<u8>>,
 
-    /// On-chain timestamp of the most recent submission for each question,
-    /// used to cross-reference against camera/invigilation footage if a
-    /// timing anomaly is flagged.
+    /// Seconds since `TestSession.start_time` of the most recent submission
+    /// for each question, used to cross-reference against camera/
+    /// invigilation footage if a timing anomaly is flagged. Relative to
+    /// `start_time` (not a raw unix timestamp) so it fits in `u32` instead
+    /// of `i64` -- an exam window measured in years, not seconds, would be
+    /// needed to overflow this, comfortably beyond any real exam duration.
     #[max_len(MAX_QUESTIONS)]
-    pub timestamps: Vec<i64>,
+    pub timestamps: Vec<u32>,
 
     /// True once the candidate has clicked "submit test" or the exam
     /// window has closed -- either way, no further answer changes are
@@ -341,21 +363,23 @@ pub struct CandidateSubmission {
 
 impl CandidateSubmission {
     /// Exact rent-exempt space for a submission scoped to `question_count`
-    /// questions, instead of `8 + CandidateSubmission::INIT_SPACE` (which
-    /// always reserves room for `MAX_QUESTIONS`). This is paid by *every
-    /// student*, so of all the sizes in this program it's the single
-    /// largest source of avoidable rent: a session with far fewer than
-    /// `MAX_QUESTIONS` questions (the common case) now costs each student
-    /// proportionally less, not the worst-case ceiling every time. Checked
-    /// against `8 + CandidateSubmission::INIT_SPACE` at `question_count =
-    /// MAX_QUESTIONS` (1,885 bytes).
-    pub fn space_for(question_count: u8) -> usize {
+    /// questions and `answer_byte_cap` max bytes per answer, instead of
+    /// `8 + CandidateSubmission::INIT_SPACE` (which always reserves room
+    /// for `MAX_QUESTIONS` questions at the full `MAX_ANSWER_BYTES` each).
+    /// This is paid by *every student*, so of all the sizes in this program
+    /// it's the single largest source of avoidable rent -- a session with
+    /// fewer questions and/or a smaller answer-byte-cap than the ceiling
+    /// (the common case; an all-mcq/trueFalse exam needs `answer_byte_cap
+    /// = 1`, not 24) now costs each student proportionally less, not the
+    /// worst case every time. `timestamps` is `u32` (seconds since
+    /// `TestSession.start_time`), not `i64`, halving its own contribution.
+    pub fn space_for(question_count: u8, answer_byte_cap: u8) -> usize {
         let q = question_count as usize;
         8 // discriminator
             + 32 // candidate
             + 32 // test_session
-            + (4 + q * (4 + MAX_ANSWER_BYTES)) // answers
-            + (4 + q * 8) // timestamps
+            + (4 + q * (4 + answer_byte_cap as usize)) // answers
+            + (4 + q * 4) // timestamps (u32)
             + 1 // locked
             + 2 // score
             + 1 // scored

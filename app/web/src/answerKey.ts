@@ -5,28 +5,10 @@ import { AnswerKeyEntry, MAX_ANSWER_BYTES, Question, RawAnswer } from "./questio
  * the program only ever compares raw bytes for equality, so the *same*
  * rules have to produce the *same* bytes whether they're building the
  * teacher's answer key or normalizing a candidate's submitted answer.
- * Question type never reaches the chain -- only these bytes do.
+ * Question type never reaches the chain -- only these bytes do. Only mcq
+ * and trueFalse exist as question types -- both always exactly 1 byte, by
+ * construction, so there's no variable-length encoding left to normalize.
  */
-function normalizeBlankText(text: string): Uint8Array {
-  const bytes = new TextEncoder().encode(text.trim().toLowerCase());
-  if (bytes.length > MAX_ANSWER_BYTES) {
-    throw new Error(`answer exceeds ${MAX_ANSWER_BYTES} bytes once normalized`);
-  }
-  return bytes;
-}
-
-/**
- * Same normalization `normalizeBlankText` applies, without throwing --
- * lets a caller check a candidate blank-answer string *before* committing
- * to it (filtering an AI-generated `accepted` list, validating a teacher's
- * manual entry) instead of only discovering it's too long when
- * `canonicalizeAnswerKeyEntry` throws well after the fact. Note this is a
- * byte, not character, count: accented/non-ASCII characters cost more than
- * one byte each, so a 24-character string can still fail this.
- */
-export function fitsBlankAnswerLimit(text: string): boolean {
-  return new TextEncoder().encode(text.trim().toLowerCase()).length <= MAX_ANSWER_BYTES;
-}
 
 /** Canonicalizes a candidate's raw answer into the bytes `submit_answer` sends on-chain. */
 export function canonicalizeAnswer(raw: RawAnswer): Uint8Array {
@@ -35,10 +17,6 @@ export function canonicalizeAnswer(raw: RawAnswer): Uint8Array {
       return new Uint8Array([raw.selectedOptionIndex]);
     case "trueFalse":
       return new Uint8Array([raw.value ? 1 : 0]);
-    case "blank":
-      return normalizeBlankText(raw.text);
-    case "matching":
-      return new Uint8Array(raw.rightIndices);
   }
 }
 
@@ -49,10 +27,6 @@ export function canonicalizeAnswerKeyEntry(entry: AnswerKeyEntry): Uint8Array[] 
       return [new Uint8Array([entry.correctOptionIndex])];
     case "trueFalse":
       return [new Uint8Array([entry.correct ? 1 : 0])];
-    case "blank":
-      return entry.accepted.filter((s) => s.trim().length > 0).map(normalizeBlankText);
-    case "matching":
-      return [new Uint8Array(entry.correctRightIndices)];
   }
 }
 
@@ -76,10 +50,6 @@ export function decodeAnswer(question: Question, bytes: Uint8Array): RawAnswer {
         return { type: "mcq", selectedOptionIndex: -1 };
       case "trueFalse":
         return { type: "trueFalse", value: true };
-      case "blank":
-        return { type: "blank", text: "" };
-      case "matching":
-        return { type: "matching", rightIndices: question.left.map(() => -1) };
     }
   }
   switch (question.type) {
@@ -87,10 +57,6 @@ export function decodeAnswer(question: Question, bytes: Uint8Array): RawAnswer {
       return { type: "mcq", selectedOptionIndex: bytes[0] };
     case "trueFalse":
       return { type: "trueFalse", value: bytes[0] === 1 };
-    case "blank":
-      return { type: "blank", text: new TextDecoder().decode(bytes) };
-    case "matching":
-      return { type: "matching", rightIndices: Array.from(bytes) };
   }
 }
 
@@ -129,6 +95,28 @@ export function serializeAnswerKeyTable(table: Uint8Array[][]): Uint8Array {
     }
   }
   return concatBytes(parts);
+}
+
+/**
+ * The true longest accepted answer across a session's whole key, clamped to
+ * `MAX_ANSWER_BYTES` -- becomes `TestSession.answer_byte_cap` on-chain,
+ * replacing a flat `MAX_ANSWER_BYTES` reservation on every question
+ * regardless of type. mcq/trueFalse are always exactly 1 byte (see
+ * `canonicalizeAnswerKeyEntry` above), so an all-mcq/trueFalse session gets
+ * `answer_byte_cap = 1`; one with any `blank`/`matching` question gets
+ * whatever that session's longest actual accepted answer needs, never a
+ * one-size-fits-all ceiling. Mirrored by `compute_answer_byte_cap` in the
+ * Rust test suite (programs/decexam/tests/common/mod.rs) -- keep both in
+ * sync if this logic changes.
+ */
+export function computeAnswerByteCap(entries: AnswerKeyEntry[]): number {
+  let max = 1;
+  for (const entry of entries) {
+    for (const variant of canonicalizeAnswerKeyEntry(entry)) {
+      max = Math.max(max, variant.length);
+    }
+  }
+  return Math.min(max, MAX_ANSWER_BYTES);
 }
 
 /** sha256(borsh(table) || salt) -- must match `initialize_test_session`'s `answer_key_commitment`. */

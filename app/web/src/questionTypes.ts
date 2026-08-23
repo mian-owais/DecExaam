@@ -3,28 +3,24 @@ export const MAX_ANSWER_BYTES = 24;
 export const MAX_ACCEPTED_PER_QUESTION = 2;
 export const MAX_QUESTIONS = 120;
 
-export type QuestionType = "mcq" | "trueFalse" | "blank" | "matching";
+// Fill-in-the-blank and matching were removed: both allowed long/variable-
+// length free-text answers, which is exactly what forced every question's
+// on-chain answer slot to reserve MAX_ANSWER_BYTES regardless of type (see
+// TestSession.answer_byte_cap in state.rs). mcq/trueFalse are always
+// exactly 1 byte, so restricting to just these two is what lets a session's
+// answer-byte-cap actually stay at its minimum.
+export type QuestionType = "mcq" | "trueFalse";
 
-/** What a candidate sees -- prompt + options/blanks/pairs, never the answer. */
-export type Question =
-  | { type: "mcq"; prompt: string; options: string[] }
-  | { type: "trueFalse"; prompt: string }
-  | { type: "blank"; prompt: string }
-  | { type: "matching"; prompt: string; left: string[]; right: string[] };
+/** What a candidate sees -- prompt + options, never the answer. */
+export type Question = { type: "mcq"; prompt: string; options: string[] } | { type: "trueFalse"; prompt: string };
 
 /** The teacher's accepted answer(s) for one question -- kept secret until reveal. */
 export type AnswerKeyEntry =
   | { type: "mcq"; correctOptionIndex: number }
-  | { type: "trueFalse"; correct: boolean }
-  | { type: "blank"; accepted: string[] }
-  | { type: "matching"; correctRightIndices: number[] };
+  | { type: "trueFalse"; correct: boolean };
 
-/** What a candidate has selected/typed for one question while taking the test. */
-export type RawAnswer =
-  | { type: "mcq"; selectedOptionIndex: number }
-  | { type: "trueFalse"; value: boolean }
-  | { type: "blank"; text: string }
-  | { type: "matching"; rightIndices: number[] };
+/** What a candidate has selected for one question while taking the test. */
+export type RawAnswer = { type: "mcq"; selectedOptionIndex: number } | { type: "trueFalse"; value: boolean };
 
 /** A fresh question of the given type, for the test-builder's "+ add question". */
 export function newQuestion(type: QuestionType): Question {
@@ -33,10 +29,6 @@ export function newQuestion(type: QuestionType): Question {
       return { type: "mcq", prompt: "", options: ["", ""] };
     case "trueFalse":
       return { type: "trueFalse", prompt: "" };
-    case "blank":
-      return { type: "blank", prompt: "" };
-    case "matching":
-      return { type: "matching", prompt: "", left: ["", ""], right: ["", ""] };
   }
 }
 
@@ -47,10 +39,6 @@ export function emptyAnswerKeyEntry(question: Question): AnswerKeyEntry {
       return { type: "mcq", correctOptionIndex: 0 };
     case "trueFalse":
       return { type: "trueFalse", correct: true };
-    case "blank":
-      return { type: "blank", accepted: [""] };
-    case "matching":
-      return { type: "matching", correctRightIndices: question.left.map((_, i) => i) };
   }
 }
 
@@ -61,9 +49,5 @@ export function emptyRawAnswer(question: Question): RawAnswer {
       return { type: "mcq", selectedOptionIndex: -1 };
     case "trueFalse":
       return { type: "trueFalse", value: true };
-    case "blank":
-      return { type: "blank", text: "" };
-    case "matching":
-      return { type: "matching", rightIndices: question.left.map(() => -1) };
   }
 }

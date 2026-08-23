@@ -63,3 +63,8 @@ export async function ensureStudentFunded(kp: Keypair, minSol = 0.05): Promise<v
 export function programForStudent(kp: Keypair): Program<Decexam> {
   return programFor(new KeypairWallet(kp));
 }
+
+/** The signing wallet backing `programForStudent`, for callers that need to batch (see `sendInBatches` in solana.ts). */
+export function walletForStudent(kp: Keypair): SigningWallet {
+  return new KeypairWallet(kp);
+}

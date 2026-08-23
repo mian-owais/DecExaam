@@ -1,4 +1,3 @@
-import { fitsBlankAnswerLimit } from "./answerKey";
 import type { Draft } from "./components/QuestionEditor";
 import type { QuestionType } from "./questionTypes";
 
@@ -50,10 +49,6 @@ type RawGenerated = {
   options?: unknown;
   correctOptionIndex?: unknown;
   correct?: unknown;
-  accepted?: unknown;
-  left?: unknown;
-  right?: unknown;
-  correctRightIndices?: unknown;
 };
 
 // The schema Gemini's structured-output feature enforces on its own reply
@@ -84,47 +79,32 @@ const RESPONSE_SCHEMA = {
       items: {
         type: "object",
         properties: {
-          type: { type: "string", enum: ["mcq", "trueFalse", "blank", "matching"] },
+          type: { type: "string", enum: ["mcq", "trueFalse"] },
           prompt: { type: "string" },
           options: { type: "array", items: { type: "string" } },
           correctOptionIndex: { type: "integer" },
           correct: { type: "boolean" },
-          accepted: { type: "array", items: { type: "string" } },
-          left: { type: "array", items: { type: "string" } },
-          right: { type: "array", items: { type: "string" } },
-          correctRightIndices: { type: "array", items: { type: "integer" } },
         },
-        required: [
-          "type",
-          "prompt",
-          "options",
-          "correctOptionIndex",
-          "correct",
-          "accepted",
-          "left",
-          "right",
-          "correctRightIndices",
-        ],
+        required: ["type", "prompt", "options", "correctOptionIndex", "correct"],
       },
     },
   },
   required: ["questions"],
 };
 
-// A test should skew heavily MCQ with a light seasoning of the other
-// three types, not an even split -- 70/10/10/10.
+// Only mcq and trueFalse exist as question types (fill-in-the-blank and
+// matching were removed -- both allowed long/variable-length free-text
+// answers, which is exactly what forced every question to reserve the full
+// on-chain answer-byte ceiling regardless of type; see
+// TestSession.answer_byte_cap in state.rs).
 const TYPE_SHARE: { type: QuestionType; share: number }[] = [
-  { type: "mcq", share: 0.7 },
-  { type: "blank", share: 0.1 },
-  { type: "matching", share: 0.1 },
-  { type: "trueFalse", share: 0.1 },
+  { type: "mcq", share: 0.8 },
+  { type: "trueFalse", share: 0.2 },
 ];
 
 const TYPE_LABEL: Record<QuestionType, string> = {
   mcq: "multiple-choice",
   trueFalse: "true/false",
-  blank: "fill-in-the-blank",
-  matching: "matching",
 };
 
 /**
@@ -169,17 +149,11 @@ function buildPrompt(topic: string, difficulty: Difficulty, count: number, hasPd
     `Generate exactly ${count} quiz questions based on ${source} at ${difficulty} difficulty, with exactly this ` +
     `mix of question types: ${breakdown}. ` +
     grounding +
-    `Every item needs a "type" field set to one of "mcq", "trueFalse", "blank", or "matching" (matching the exact ` +
-    `counts above), plus a "prompt". Every item must also include ALL of these fields, even on a type that ` +
-    `doesn't use them -- put an empty array [], empty string, false, or 0 in whichever ones don't apply to that ` +
-    `item's type:\n` +
+    `Every item needs a "type" field set to either "mcq" or "trueFalse" (matching the exact counts above), plus a ` +
+    `"prompt". Every item must also include ALL of these fields, even on a type that doesn't use them -- put an ` +
+    `empty array [], false, or 0 in whichever ones don't apply to that item's type:\n` +
     `- "options" (mcq: exactly 4 short, distinct answer strings) and "correctOptionIndex" (mcq: 0-based index of the correct one).\n` +
     `- "correct" (trueFalse: true or false).\n` +
-    `- "accepted" (blank: 1-2 short strings that count as correct for the blank -- a single word or very short ` +
-    `phrase, well under 20 characters; the blank being filled in should be a term or short phrase, never something ` +
-    `that needs a full sentence to answer).\n` +
-    `- "left" and "right" (matching: each 3-5 short strings, same length as each other), and "correctRightIndices" ` +
-    `(matching: one integer per "left" item, the index into "right" it correctly pairs with).\n` +
     `Keep prompts and options concise. Return only the structured data requested.`
   );
 }
@@ -259,37 +233,6 @@ function validateItem(raw: RawGenerated): Draft | null {
       return {
         question: { type: "trueFalse", prompt },
         answerKey: { type: "trueFalse", correct: raw.correct },
-      };
-    }
-
-    case "blank": {
-      // The model is only ever asked for "short" accepted strings (see
-      // buildPrompt) -- a prompt-level hint, not an enforced constraint, and
-      // it sometimes returns a full phrase instead of a word. Anything that
-      // won't fit on-chain (MAX_ANSWER_BYTES once normalized, see
-      // fitsBlankAnswerLimit) is dropped here rather than passed through:
-      // same "drop, don't coerce" rule as everywhere else in this function,
-      // and it means an over-long answer never reaches CreateSession.tsx to
-      // fail there instead, well after generation, with no indication of
-      // which question caused it.
-      const accepted = cleanStrings(raw.accepted).filter(fitsBlankAnswerLimit);
-      if (accepted.length === 0) return null;
-      return {
-        question: { type: "blank", prompt },
-        answerKey: { type: "blank", accepted },
-      };
-    }
-
-    case "matching": {
-      const left = cleanStrings(raw.left);
-      const right = cleanStrings(raw.right);
-      if (left.length < 2 || right.length < 2) return null;
-      if (!Array.isArray(raw.correctRightIndices) || raw.correctRightIndices.length !== left.length) return null;
-      const correctRightIndices = raw.correctRightIndices.map((n) => (typeof n === "number" ? Math.trunc(n) : NaN));
-      if (correctRightIndices.some((idx) => !Number.isFinite(idx) || idx < 0 || idx >= right.length)) return null;
-      return {
-        question: { type: "matching", prompt, left, right },
-        answerKey: { type: "matching", correctRightIndices },
       };
     }
 
@@ -392,35 +335,6 @@ function rebalanceMcqAnswerPositions(drafts: Draft[]): Draft[] {
 }
 
 /**
- * Same failure mode as MCQ answer position, different shape: the
- * student-facing dropdown (AnswerInput.tsx) lists `right` in whatever
- * array order the question was given, unshuffled -- so if the model
- * generates `right` already aligned with `left` (`correctRightIndices ===
- * [0, 1, 2, ...]`, i.e. "row i's dropdown answer is the i-th option"),
- * every row's correct answer is trivially "same position, top to
- * bottom," no actual matching needed. Shuffles the `right` list's display
- * order per question and recomputes `correctRightIndices` to track where
- * each originally-correct item ended up, so position no longer leaks the
- * answer.
- */
-function shuffleMatchingRightOrder(drafts: Draft[]): Draft[] {
-  return drafts.map((draft) => {
-    if (draft.question.type !== "matching" || draft.answerKey.type !== "matching") return draft;
-
-    const tagged = shuffleArray(draft.question.right.map((text, originalIndex) => ({ text, originalIndex })));
-    const right = tagged.map((t) => t.text);
-    const correctRightIndices = draft.answerKey.correctRightIndices.map((originalIndex) =>
-      tagged.findIndex((t) => t.originalIndex === originalIndex)
-    );
-
-    return {
-      question: { ...draft.question, right },
-      answerKey: { ...draft.answerKey, correctRightIndices },
-    };
-  });
-}
-
-/**
  * Requests `count` questions of mixed types in a single call (never one
  * call per question -- stays well inside free-tier rate limits). Invalid
  * items are dropped, not coerced -- a silently-wrong answer key is worse
@@ -500,6 +414,6 @@ export async function generateQuestionDrafts({
     if (draft) drafts.push(draft);
   }
 
-  const shuffled = shuffleMatchingRightOrder(rebalanceMcqAnswerPositions(drafts));
+  const shuffled = rebalanceMcqAnswerPositions(drafts);
   return { drafts: interleaveByType(shuffled), requested: count };
 }

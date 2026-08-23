@@ -58,4 +58,6 @@ pub enum DecExamError {
     ContentKeyMismatch,
     #[msg("Not enough signer approvals yet to reveal the answer key")]
     RevealApprovalsNotMet,
+    #[msg("Answer byte cap must be between 1 and the program maximum")]
+    InvalidAnswerByteCap,
 }

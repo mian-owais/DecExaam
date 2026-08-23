@@ -52,11 +52,6 @@ function describeRawAnswer(question: Question, answer: RawAnswer): string {
       : "(unanswered)";
   }
   if (answer.type === "trueFalse") return answer.value ? "True" : "False";
-  if (answer.type === "blank") return answer.text || "(unanswered)";
-  if (answer.type === "matching" && question.type === "matching") {
-    if (answer.rightIndices.every((i) => i < 0)) return "(unanswered)";
-    return answer.rightIndices.map((ri, li) => `${question.left[li]} -> ${question.right[ri] ?? "?"}`).join(", ");
-  }
   return "";
 }
 

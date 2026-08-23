@@ -54,45 +54,5 @@ export default function AnswerInput({
     );
   }
 
-  if (question.type === "blank" && answer.type === "blank") {
-    return (
-      <input
-        disabled={disabled}
-        value={answer.text}
-        onChange={(e) => onChange({ type: "blank", text: e.target.value })}
-        placeholder="your answer"
-      />
-    );
-  }
-
-  if (question.type === "matching" && answer.type === "matching") {
-    return (
-      <div>
-        {question.left.map((l, i) => (
-          <div className="row wrap" key={i} style={{ marginBottom: 6 }}>
-            <span style={{ minWidth: 120 }}>{l}</span>
-            <span>matches</span>
-            <select
-              disabled={disabled}
-              value={answer.rightIndices[i] ?? -1}
-              onChange={(e) => {
-                const next = [...answer.rightIndices];
-                next[i] = Number(e.target.value);
-                onChange({ type: "matching", rightIndices: next });
-              }}
-            >
-              <option value={-1}>-- choose --</option>
-              {question.right.map((r, ri) => (
-                <option key={ri} value={ri}>
-                  {r}
-                </option>
-              ))}
-            </select>
-          </div>
-        ))}
-      </div>
-    );
-  }
-
   return null;
 }
