@@ -37,9 +37,24 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   if (req.method === "GET") {
-    // Content-addressed pathname (addRandomSuffix: false above) means the
-    // exact `key` stored under can be looked up via a prefix match,
-    // without needing to know or store the blob store's own base hostname.
+    // `list()` is billed as a Vercel Blob "Advanced Operation" (a low
+    // free-tier quota -- 2,000/month on Hobby); a plain fetch of the
+    // public blob URL is a much cheaper "Simple Operation". Every question-
+    // paper GET (once per student per page load, in TakeTest.tsx/
+    // ResultsPage.tsx) was paying the advanced-operation cost just to
+    // rediscover a URL that's actually deterministic: `addRandomSuffix:
+    // false` at PUT time means the pathname is always exactly `key`, so
+    // once the store's own base hostname is known, the full URL never
+    // needs looking up. Set BLOB_BASE_URL (Vercel dashboard -> Storage ->
+    // the blob store -> "Base URL") as a project env var to skip list()
+    // entirely; without it, this falls back to the original list()-based
+    // lookup so nothing breaks before that's configured.
+    const baseUrl = process.env.BLOB_BASE_URL;
+    if (baseUrl) {
+      res.redirect(302, `${baseUrl.replace(/\/$/, "")}/${key}`);
+      return;
+    }
+
     const { blobs } = await list({ prefix: key, limit: 1 });
     const match = blobs.find((b) => b.pathname === key);
     if (!match) {
