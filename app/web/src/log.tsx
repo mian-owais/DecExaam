@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 
-export type Toast = { id: number; message: string; tone: "error" | "success" };
+export type Toast = { id: number; message: string; tone: "error" | "success" | "info" };
 
 type LogContextValue = {
   entries: string[];
@@ -36,8 +36,11 @@ export function LogProvider({ children }: { children: ReactNode }) {
       // Every call site already prefixes failures with "error:" (the
       // established convention throughout this app) -- reuse that instead
       // of a separate tone argument, so existing log(...) call sites get
-      // visible feedback with no changes of their own.
-      const tone: Toast["tone"] = /^error:/i.test(msg.trim()) ? "error" : "success";
+      // visible feedback with no changes of their own. "info:" is the same
+      // idea for a message that's neither a failure nor a completed
+      // success (e.g. "waiting for one more approval").
+      const trimmed = msg.trim();
+      const tone: Toast["tone"] = /^error:/i.test(trimmed) ? "error" : /^info:/i.test(trimmed) ? "info" : "success";
       const id = nextId.current++;
       setToasts((ts) => [...ts, { id, message: msg, tone }]);
       window.setTimeout(() => dismissToast(id), TOAST_LIFETIME_MS);

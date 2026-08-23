@@ -334,7 +334,12 @@ async function buildBatchTx(
 export async function sendInBatches(
   wallet: SigningWallet,
   instructions: TransactionInstruction[],
-  batchSize = 10
+  batchSize = 10,
+  // Fired once per transaction right after it's actually sent (before
+  // confirmation) -- lets a caller like a transaction-confirmation modal
+  // show a real signature/Explorer link as soon as one exists, rather than
+  // waiting for every chunk in the batch to fully confirm first.
+  onSignature?: (signature: string) => void
 ): Promise<number> {
   const chunks: TransactionInstruction[][] = [];
   for (let i = 0; i < instructions.length; i += batchSize) {
@@ -352,6 +357,7 @@ export async function sendInBatches(
         // avoids a lagging RPC-provider node's simulate call falsely
         // rejecting a blockhash the node that issued it considers fine.
         const signature = await connection.sendRawTransaction(signed[i].serialize(), { skipPreflight: true });
+        onSignature?.(signature);
         await connection.confirmTransaction(
           { signature, blockhash: built[i].blockhash, lastValidBlockHeight: built[i].lastValidBlockHeight },
           "confirmed"
@@ -370,6 +376,19 @@ export async function sendInBatches(
     }
   }
   return signed.length;
+}
+
+/**
+ * Solana Explorer link for a transaction signature -- branches the same way
+ * `airdropConnection` does: a deployed build (VITE_RPC_ENDPOINT set) is
+ * assumed to be pointed at devnet, while local dev (unset, surfpool on
+ * 127.0.0.1) needs Explorer's "custom" cluster pointed at that RPC URL
+ * directly, since Explorer has no built-in notion of a local validator.
+ */
+export function explorerUrl(signature: string): string {
+  return import.meta.env.VITE_RPC_ENDPOINT
+    ? `https://explorer.solana.com/tx/${signature}?cluster=devnet`
+    : `https://explorer.solana.com/tx/${signature}?cluster=custom&customUrl=${encodeURIComponent(RPC_ENDPOINT)}`;
 }
 
 export function statusLabel(status: unknown): string {

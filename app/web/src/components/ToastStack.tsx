@@ -18,9 +18,9 @@ export default function ToastStack() {
       {toasts.map((t) => (
         <div key={t.id} className={`toast toast-${t.tone}`}>
           <span className="toast-icon">
-            <Icon name={t.tone === "error" ? "alert" : "check"} size={16} />
+            <Icon name={t.tone === "error" ? "alert" : t.tone === "info" ? "info" : "check"} size={16} />
           </span>
-          <p className="toast-message">{t.tone === "error" ? t.message.replace(/^error:\s*/i, "") : t.message}</p>
+          <p className="toast-message">{t.message.replace(/^(error|info):\s*/i, "")}</p>
           <button type="button" className="toast-dismiss" aria-label="Dismiss" onClick={() => dismissToast(t.id)}>
             <Icon name="x" size={13} />
           </button>

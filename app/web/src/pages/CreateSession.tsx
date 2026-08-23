@@ -96,6 +96,7 @@ export default function CreateSession() {
   const anchorWallet = useAnchorWallet();
   const { log } = useLog();
   const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
 
   const [sessionName, setSessionName] = useState("");
   const [signersText, setSignersText] = useState("");
@@ -156,6 +157,7 @@ export default function CreateSession() {
       // upload: the storage layer only ever sees ciphertext, so serving it
       // to anyone at any time reveals nothing until the key is separately
       // revealed via reveal_content_key.
+      setStatus("Uploading question paper…");
       const questionsContentHash = await sha256(paperBytes);
       const { key: contentKey, ciphertext } = await encryptPaper(paperBytes);
       const { uri: questionsUri } = await storage.put(ciphertext);
@@ -171,6 +173,7 @@ export default function CreateSession() {
         throw new Error("scheduled start must be in the future");
       }
 
+      setStatus("Waiting for wallet approval…");
       await program.methods
         .initializeTestSession(
           testId,
@@ -202,6 +205,7 @@ export default function CreateSession() {
       log(`error: ${describeError(err)}`);
     } finally {
       setBusy(false);
+      setStatus(null);
     }
   };
 
@@ -316,8 +320,9 @@ export default function CreateSession() {
 
       <section className="card">
         <button disabled={busy || !publicKey || !startDateValid || !sessionName.trim()} onClick={handleInitialize}>
-          Initialize session
+          {status ?? "Initialize session"}
         </button>
+        {status && <p className="hint">This can take a few seconds on a slow connection.</p>}
       </section>
     </>
   );

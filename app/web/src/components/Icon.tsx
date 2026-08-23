@@ -16,6 +16,7 @@ const paths: Record<string, string> = {
   chevron: "m9 6 6 6-6 6",
   wallet: "M3 7a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v1H5a2 2 0 0 0 0 4v6a2 2 0 0 0 2 2h12a1 1 0 0 0 1-1v-3M16 12h.01",
   alert: "M12 3 2 20h20L12 3ZM12 9v5M12 17h.01",
+  info: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 11v6M12 7h.01",
   shield: "M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3Z",
   fileX: "M7 3h7l4 4v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM14 3v4h4M10 13l4 4M14 13l-4 4",
   eyeOff:

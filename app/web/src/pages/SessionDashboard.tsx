@@ -1,18 +1,20 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
-import Badge from "../components/Badge";
-import { KeyValueList, KeyValueRow } from "../components/KeyValue";
-import { TileGrid, TileLink } from "../components/Tile";
+import Badge, { type BadgeTone } from "../components/Badge";
 import Stepper from "../components/Stepper";
+import ApprovalProgress from "../components/ApprovalProgress";
+import EmptyState from "../components/EmptyState";
+import Skeleton from "../components/Skeleton";
+import TransactionModal, { type TxPhase } from "../components/TransactionModal";
 import { useTestSessionState } from "../hooks";
 import { useLog } from "../log";
 import { loadAnswerKey } from "../answerKeyStore";
 import { loadPaperKey } from "../paperKeyStore";
 import { saveRecentSession } from "../recentSession";
 import { canonicalizeAnswerKeyEntry } from "../answerKey";
-import { deriveCandidatePdas, listRegistrations, type StudentRegistrationAccount } from "../rollNumber";
+import { deriveCandidatePdas, fetchSessionRosterStats, listRegistrations, type SessionRosterStats, type StudentRegistrationAccount } from "../rollNumber";
 import { describeError, programFor, readOnlyProgram, sendInBatches, statusLabel } from "../solana";
 
 const REVEAL_CHUNK_SIZE = 10;
@@ -23,6 +25,42 @@ const LIFECYCLE_STEPS = [
   { key: "ended", label: "Ended" },
   { key: "completed", label: "Completed" },
 ];
+
+function shorten(base58: string): string {
+  return `${base58.slice(0, 6)}...${base58.slice(-6)}`;
+}
+
+function statusTone(status: string | null): BadgeTone {
+  switch (status) {
+    case "unlocked":
+      return "accent";
+    case "ended":
+      return "warning";
+    case "completed":
+      return "success";
+    default:
+      return "neutral";
+  }
+}
+
+function formatDuration(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return h > 0 ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
+}
+
+type StepState = "done" | "current" | "locked";
+
+type ActionStep = {
+  key: string;
+  title: string;
+  reason: string;
+  state: StepState;
+  primary: { label: string; onClick: () => void; disabled: boolean };
+};
 
 export default function SessionDashboard() {
   const { pda } = useParams<{ pda: string }>();
@@ -40,6 +78,12 @@ export default function SessionDashboard() {
   const { log } = useLog();
   const [busy, setBusy] = useState(false);
   const [roster, setRoster] = useState<StudentRegistrationAccount[]>([]);
+  const [rosterLoaded, setRosterLoaded] = useState(false);
+  const [stats, setStats] = useState<SessionRosterStats | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [modal, setModal] = useState<{ title: string; summary: string[]; phase: TxPhase; retry: () => void } | null>(
+    null
+  );
 
   useEffect(() => {
     if (sessionPda) saveRecentSession(sessionPda.toBase58());
@@ -48,42 +92,88 @@ export default function SessionDashboard() {
   const refreshRoster = useCallback(() => {
     if (!sessionPda) return;
     listRegistrations(sessionPda)
-      .then(setRoster)
-      .catch((err) => log(`failed to load roster: ${describeError(err)}`));
+      .then((r) => {
+        setRoster(r);
+        setRosterLoaded(true);
+      })
+      .catch((err) => {
+        log(`error: failed to load roster: ${describeError(err)}`);
+        setRosterLoaded(true);
+      });
   }, [sessionPda, log]);
 
   useEffect(() => {
     refreshRoster();
   }, [refreshRoster]);
 
-  const run = async (action: () => Promise<void>, okMsg: string) => {
-    setBusy(true);
-    try {
-      await action();
-      log(okMsg);
-      // Otherwise the dashboard only reflects this until the next 2s poll
-      // tick happens to land -- reads as a stuck/non-updating button
-      // (e.g. Finalize staying disabled right after End test) unless the
-      // page is manually reloaded.
-      refresh();
-    } catch (err) {
-      log(`error: ${describeError(err)}`);
-    } finally {
-      setBusy(false);
-    }
+  const refreshStats = useCallback(() => {
+    if (!sessionPda) return;
+    fetchSessionRosterStats(sessionPda)
+      .then(setStats)
+      .catch(() => {
+        // Best-effort -- the hero/metric cards fall back to `roster.length` alone.
+      });
+  }, [sessionPda]);
+
+  useEffect(() => {
+    refreshStats();
+  }, [refreshStats, roster]);
+
+  const handleCopyPda = () => {
+    if (!sessionPda) return;
+    navigator.clipboard.writeText(sessionPda.toBase58()).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    });
   };
+
+  const closeModal = () => setModal(null);
 
   const requireProgram = () => {
     if (!anchorWallet || !publicKey) throw new Error("connect a wallet first");
     return { program: programFor(anchorWallet), publicKey, wallet: anchorWallet };
   };
 
+  const runSimple = async (
+    title: string,
+    summary: string[],
+    action: () => Promise<string>,
+    successMessage: string,
+    retry: () => void
+  ) => {
+    setBusy(true);
+    setModal({ title, summary, phase: { kind: "awaiting-wallet" }, retry });
+    try {
+      const sig = await action();
+      log(successMessage, { silent: true });
+      setModal({ title, summary, phase: { kind: "success", signatures: [sig], message: successMessage }, retry });
+      refresh();
+      refreshStats();
+    } catch (err) {
+      const message = describeError(err);
+      log(`error: ${message}`, { silent: true });
+      setModal({ title, summary, phase: { kind: "error", message }, retry });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleApprove = () =>
-    run(async () => {
-      const { program, publicKey } = requireProgram();
-      if (!sessionPda) throw new Error("invalid session");
-      await program.methods.approveUnlock().accounts({ signer: publicKey, testSession: sessionPda }).rpc();
-    }, "approved as connected wallet");
+    runSimple(
+      "Approve unlock",
+      [
+        "Record your authority approval on Solana",
+        "Move the session one approval closer to unlock",
+        "Be permanently recorded in the on-chain audit trail",
+      ],
+      async () => {
+        const { program, publicKey } = requireProgram();
+        if (!sessionPda) throw new Error("invalid session");
+        return program.methods.approveUnlock().accounts({ signer: publicKey, testSession: sessionPda }).rpc();
+      },
+      "approved as connected wallet",
+      handleApprove
+    );
 
   // Dual-purpose: pre-unlock, this both unlocks and (when the connected
   // wallet is the authority and this browser holds the question-paper key
@@ -95,6 +185,14 @@ export default function SessionDashboard() {
   // someone else's wallet triggered the unlock before this one could.
   const handleUnlock = async () => {
     setBusy(true);
+    const title = session?.isUnlocked ? "Reveal question-paper key" : "Unlock session";
+    const summary = session?.isUnlocked
+      ? ["Reveal this browser's copy of the question-paper decryption key on-chain"]
+      : [
+          "Flip the session to Unlocked once threshold approvals and the start time are both met",
+          "If this browser holds the question-paper key, reveal it in the same transaction",
+        ];
+    setModal({ title, summary, phase: { kind: "awaiting-wallet" }, retry: handleUnlock });
     try {
       const { program, publicKey, wallet } = requireProgram();
       if (!sessionPda) throw new Error("invalid session");
@@ -114,36 +212,49 @@ export default function SessionDashboard() {
       }
 
       if (instructions.length === 0) {
-        log(
-          session.isUnlocked
-            ? "nothing to do -- question-paper key already revealed, or this browser doesn't hold it"
-            : "nothing to do"
-        );
+        const message = session.isUnlocked
+          ? "Nothing to do -- the question-paper key is already revealed, or this browser doesn't hold it."
+          : "Nothing to do.";
+        log(`info: ${message}`, { silent: true });
+        setModal({ title, summary, phase: { kind: "info", message }, retry: handleUnlock });
         return;
       }
 
-      await sendInBatches(wallet, instructions);
-      log(
-        !session.isUnlocked
-          ? paperKey
-            ? "session unlocked and question-paper key revealed"
-            : "session unlocked"
-          : "question-paper key revealed"
-      );
+      const signatures: string[] = [];
+      await sendInBatches(wallet, instructions, 10, (sig) => signatures.push(sig));
+      const successMessage = !session.isUnlocked
+        ? paperKey
+          ? "Session unlocked and question-paper key revealed."
+          : "Session unlocked."
+        : "Question-paper key revealed.";
+      log(successMessage, { silent: true });
+      setModal({ title, summary, phase: { kind: "success", signatures, message: successMessage }, retry: handleUnlock });
       refresh();
+      refreshStats();
     } catch (err) {
-      log(`error: ${describeError(err)}`);
+      const message = describeError(err);
+      log(`error: ${message}`, { silent: true });
+      setModal({ title, summary, phase: { kind: "error", message }, retry: handleUnlock });
     } finally {
       setBusy(false);
     }
   };
 
   const handleEndTest = () =>
-    run(async () => {
-      const { program } = requireProgram();
-      if (!sessionPda) throw new Error("invalid session");
-      await program.methods.endTest().accounts({ testSession: sessionPda }).rpc();
-    }, "test ended");
+    runSimple(
+      "End examination",
+      [
+        "Flip the session status to Ended once the exam window has passed",
+        "Be permanently recorded in the on-chain audit trail",
+      ],
+      async () => {
+        const { program } = requireProgram();
+        if (!sessionPda) throw new Error("invalid session");
+        return program.methods.endTest().accounts({ testSession: sessionPda }).rpc();
+      },
+      "test ended",
+      handleEndTest
+    );
 
   // Combines approve_reveal (if useful) + reveal + score + certify into one
   // batched wallet approval, instead of up to four separate ones. Safe to
@@ -164,6 +275,13 @@ export default function SessionDashboard() {
   // (or a still-short approval threshold) just picks up where it left off.
   const handleFinalizeAll = async () => {
     setBusy(true);
+    const title = "Finalize results";
+    const summary = [
+      "Cast this wallet's reveal approval, if it's a configured signer and hasn't approved yet",
+      "Once threshold is met, reveal the answer key on-chain",
+      "Score every submitted student and issue their certificates",
+    ];
+    setModal({ title, summary, phase: { kind: "awaiting-wallet" }, retry: handleFinalizeAll });
     try {
       const { program, publicKey, wallet } = requireProgram();
       if (!sessionPda) throw new Error("invalid session");
@@ -172,6 +290,7 @@ export default function SessionDashboard() {
       const instructions: TransactionInstruction[] = [];
       const willReveal = !session.keyRevealed;
       const isAuthority = session.authority.equals(publicKey);
+      const signatures: string[] = [];
 
       if (willReveal) {
         const isSigner = session.signers.some((s) => s.equals(publicKey));
@@ -190,23 +309,30 @@ export default function SessionDashboard() {
         // non-authority signer stops here even if their own approval just
         // crossed the threshold; the authority finishes it from their end.
         if (!isAuthority || projectedApprovals < session.threshold) {
+          let message: string;
           if (instructions.length > 0) {
-            await sendInBatches(wallet, instructions);
-            log(
-              `approved reveal as connected wallet (${projectedApprovals}/${session.threshold})` +
-                (isAuthority
-                  ? " -- ask more signers to approve, then Finalize again"
-                  : " -- the session authority will finish finalizing once threshold is met")
-            );
+            await sendInBatches(wallet, instructions, 10, (sig) => signatures.push(sig));
+            message =
+              `Approved reveal as connected wallet (${projectedApprovals}/${session.threshold}).` +
+              (isAuthority
+                ? " Ask more signers to approve, then Finalize again."
+                : " The session authority will finish finalizing once threshold is met.");
             refresh();
+            refreshStats();
           } else if (!isAuthority && !isSigner) {
-            log("connected wallet is neither the session authority nor a configured signer -- nothing to do here");
+            message = "Connected wallet is neither the session authority nor a configured signer -- nothing to do here.";
           } else {
-            log(
-              `not enough reveal approvals yet (${session.revealApprovals.length}/${session.threshold}) -- ` +
-                "connect an authorized signer wallet and click Finalize to add its approval"
-            );
+            message =
+              `Not enough reveal approvals yet (${session.revealApprovals.length}/${session.threshold}) -- ` +
+              "connect an authorized signer wallet and click Finalize to add its approval.";
           }
+          log(`info: ${message}`, { silent: true });
+          setModal({
+            title,
+            summary,
+            phase: { kind: "info", message, signatures: signatures.length ? signatures : undefined },
+            retry: handleFinalizeAll,
+          });
           return;
         }
 
@@ -256,18 +382,24 @@ export default function SessionDashboard() {
       }
 
       if (instructions.length === 0) {
-        log("nothing to finalize -- answer key already revealed and every registered student already certified");
+        const message = "Nothing to finalize -- answer key already revealed and every registered student already certified.";
+        log(`info: ${message}`, { silent: true });
+        setModal({ title, summary, phase: { kind: "info", message }, retry: handleFinalizeAll });
         return;
       }
 
-      const batches = await sendInBatches(wallet, instructions);
-      log(
-        `finalized in ${batches} signature${batches === 1 ? "" : "s"}: ` +
-          `${willReveal ? "answer key revealed, " : ""}${scoredCount} scored, ${issuedCount} certificate${issuedCount === 1 ? "" : "s"} issued`
-      );
+      const batches = await sendInBatches(wallet, instructions, 10, (sig) => signatures.push(sig));
+      const message =
+        `Finalized in ${batches} signature${batches === 1 ? "" : "s"}: ` +
+        `${willReveal ? "answer key revealed, " : ""}${scoredCount} scored, ${issuedCount} certificate${issuedCount === 1 ? "" : "s"} issued.`;
+      log(message, { silent: true });
+      setModal({ title, summary, phase: { kind: "success", signatures, message }, retry: handleFinalizeAll });
       refresh();
+      refreshStats();
     } catch (err) {
-      log(`error: ${describeError(err)}`);
+      const message = describeError(err);
+      log(`error: ${message}`, { silent: true });
+      setModal({ title, summary, phase: { kind: "error", message }, retry: handleFinalizeAll });
     } finally {
       setBusy(false);
     }
@@ -288,106 +420,239 @@ export default function SessionDashboard() {
   const durationNum = session ? session.durationSeconds.toNumber() : null;
   const secondsUntilStart = startTimeNum !== null && now !== null ? startTimeNum - now : null;
   const secondsLeftInExam =
-    startTimeNum !== null && durationNum !== null && now !== null
-      ? startTimeNum + durationNum - now
-      : null;
+    startTimeNum !== null && durationNum !== null && now !== null ? startTimeNum + durationNum - now : null;
   const stepIndex = Math.max(
     LIFECYCLE_STEPS.findIndex((s) => s.key === status),
     0
   );
   const base = `/session/${sessionPda.toBase58()}`;
+  const timeReached = startTimeNum !== null && now !== null ? now >= startTimeNum : false;
+  const approvalsMet = session ? approvalsCount >= session.threshold : false;
+  const unlockDone = !!session?.isUnlocked && !!session?.contentKeyRevealed;
+  const endDone = status === "ended" || status === "completed";
+
+  const steps: ActionStep[] = session
+    ? [
+        {
+          key: "approve",
+          title: "Approve unlock",
+          state: session.isUnlocked ? "done" : "current",
+          reason: session.isUnlocked
+            ? "Unlock threshold was met."
+            : `${approvalsCount} / ${session.threshold} signer approvals so far.`,
+          primary: { label: "Approve unlock", onClick: handleApprove, disabled: busy || !connected || session.isUnlocked },
+        },
+        {
+          key: "unlock",
+          title: session.isUnlocked ? "Reveal question-paper key" : "Unlock session",
+          state: unlockDone ? "done" : session.isUnlocked || (approvalsMet && timeReached) ? "current" : "locked",
+          reason: unlockDone
+            ? "Question-paper key is revealed."
+            : session.isUnlocked
+              ? "Waiting for this browser's copy of the question-paper key to be revealed."
+              : approvalsMet
+                ? timeReached
+                  ? "Ready -- threshold met and the scheduled start has passed."
+                  : "Threshold met -- waiting for the scheduled start time."
+                : "Waiting for enough signer approvals first.",
+          primary: {
+            label: session.isUnlocked ? "Reveal question-paper key" : "Unlock session",
+            onClick: handleUnlock,
+            disabled: busy || !connected || unlockDone,
+          },
+        },
+        {
+          key: "end",
+          title: "End examination",
+          state: endDone
+            ? "done"
+            : status === "unlocked" && secondsLeftInExam !== null && secondsLeftInExam <= 0
+              ? "current"
+              : "locked",
+          reason: endDone
+            ? "Exam window is closed."
+            : status !== "unlocked"
+              ? "Available once the session is unlocked."
+              : secondsLeftInExam !== null && secondsLeftInExam > 0
+                ? `Available once the exam window ends (${formatDuration(secondsLeftInExam)} left).`
+                : "Exam window has elapsed -- ready to end.",
+          primary: {
+            label: "End examination",
+            onClick: handleEndTest,
+            disabled: busy || !connected || status !== "unlocked" || secondsLeftInExam === null || secondsLeftInExam > 0,
+          },
+        },
+        {
+          key: "finalize",
+          title: "Finalize results",
+          state: status === "ended" || status === "completed" ? "current" : "locked",
+          reason:
+            status === "ended" || status === "completed"
+              ? `${roster.length} student${roster.length === 1 ? "" : "s"} registered -- reveals the answer key, scores submissions, and issues certificates.`
+              : "Available once the examination has ended.",
+          primary: {
+            label: `Finalize (${roster.length} registered)`,
+            onClick: handleFinalizeAll,
+            disabled: busy || !connected || !(status === "ended" || status === "completed"),
+          },
+        },
+      ]
+    : [];
+
+  const currentStep = steps.find((s) => s.state === "current") ?? steps[steps.length - 1];
 
   return (
     <>
       <section className="card">
-        <h2>{session?.name || "Session dashboard"}</h2>
-        <p className="mono">{sessionPda.toBase58()}</p>
+        <div className="session-header-row">
+          <h2 style={{ marginBottom: 4 }}>{session?.name || "Session dashboard"}</h2>
+          {status && <Badge tone={statusTone(status)}>{status}</Badge>}
+        </div>
+        <div className="session-id-row">
+          <span className="mono">{shorten(sessionPda.toBase58())}</span>
+          <button type="button" className="copy-btn" onClick={handleCopyPda}>
+            {copied ? "Copied" : "Copy"}
+          </button>
+        </div>
+
+        {session && (
+          <div className="action-current">
+            <div className="action-current-head">
+              <Badge tone="accent">Next required action</Badge>
+            </div>
+            <h3 style={{ marginBottom: 4 }}>{currentStep.title}</h3>
+            <p className="hint" style={{ marginBottom: 14 }}>
+              {currentStep.reason}
+            </p>
+            <button disabled={currentStep.primary.disabled} onClick={currentStep.primary.onClick}>
+              {currentStep.primary.label}
+            </button>
+          </div>
+        )}
+
         {session ? (
-          <>
-            <Stepper steps={LIFECYCLE_STEPS} activeIndex={stepIndex} />
-            <KeyValueList>
-              <KeyValueRow label="Approvals">
-                {approvalsCount} / {session.threshold}
-              </KeyValueRow>
-              <KeyValueRow label="Questions">{session.questionCount}</KeyValueRow>
-              {secondsUntilStart !== null && secondsUntilStart > 0 && (
-                <KeyValueRow label="Starts in">{secondsUntilStart}s</KeyValueRow>
-              )}
-              {session.isUnlocked && secondsLeftInExam !== null && (
-                <KeyValueRow label="Exam window">{Math.max(secondsLeftInExam, 0)}s left</KeyValueRow>
-              )}
-              <KeyValueRow label="Reveal approvals">
-                {session.revealApprovals.length} / {session.threshold}
-              </KeyValueRow>
-              <KeyValueRow label="Question-paper key revealed">
-                <Badge tone={session.contentKeyRevealed ? "success" : "neutral"}>
-                  {String(session.contentKeyRevealed)}
-                </Badge>
-              </KeyValueRow>
-              <KeyValueRow label="Answer key revealed">
-                <Badge tone={session.keyRevealed ? "success" : "neutral"}>{String(session.keyRevealed)}</Badge>
-              </KeyValueRow>
-            </KeyValueList>
-          </>
+          <Stepper steps={LIFECYCLE_STEPS} activeIndex={stepIndex} />
         ) : (
-          <p>loading (or this session doesn't exist)...</p>
+          <p className="hint">loading (or this session doesn't exist)...</p>
+        )}
+
+        <div className="hero-stats">
+          <div className="hero-stat">
+            <span className="hero-stat-value">{session ? roster.length : <Skeleton width={48} height={30} />}</span>
+            <span className="hero-stat-label">Registered</span>
+          </div>
+          <div className="hero-stat">
+            <span className="hero-stat-value">
+              {stats ? stats.submitted : session ? <Skeleton width={48} height={30} /> : "-"}
+            </span>
+            <span className="hero-stat-label">Submitted</span>
+          </div>
+          <div className="hero-stat">
+            <span className="hero-stat-value">{session ? `${approvalsCount}/${session.threshold}` : "-"}</span>
+            <span className="hero-stat-label">Unlock approvals</span>
+          </div>
+          <div className="hero-stat">
+            <span className="hero-stat-value">
+              {session && secondsUntilStart !== null && secondsUntilStart > 0
+                ? formatDuration(secondsUntilStart)
+                : session?.isUnlocked && secondsLeftInExam !== null
+                  ? formatDuration(Math.max(secondsLeftInExam, 0))
+                  : "--:--"}
+            </span>
+            <span className="hero-stat-label">
+              {session && secondsUntilStart !== null && secondsUntilStart > 0 ? "Starts in" : "Exam window left"}
+            </span>
+          </div>
+        </div>
+
+        {session && (
+          <div className="approval-progress-grid">
+            <div>
+              <div className="approval-progress-subhead">
+                <span>Question-paper key</span>
+                <Badge tone={session.contentKeyRevealed ? "success" : "neutral"}>
+                  {session.contentKeyRevealed ? "Revealed" : "Encrypted"}
+                </Badge>
+              </div>
+              <ApprovalProgress
+                label="Unlock approvals"
+                signers={session.signers}
+                approvals={session.approvals}
+                threshold={session.threshold}
+                connectedPubkey={publicKey}
+              />
+            </div>
+            {(status === "ended" || status === "completed") && (
+              <div>
+                <div className="approval-progress-subhead">
+                  <span>Answer key</span>
+                  <Badge tone={session.keyRevealed ? "success" : "neutral"}>
+                    {session.keyRevealed ? "Revealed" : "Encrypted"}
+                  </Badge>
+                </div>
+                <ApprovalProgress
+                  label="Reveal approvals"
+                  signers={session.signers}
+                  approvals={session.revealApprovals}
+                  threshold={session.threshold}
+                  connectedPubkey={publicKey}
+                />
+              </div>
+            )}
+          </div>
+        )}
+
+        {session && (
+          <>
+            <ul className="action-step-list">
+              {steps
+                .filter((s) => s.key !== currentStep.key)
+                .map((s) => (
+                  <li key={s.key} className={`action-step action-step-${s.state}`}>
+                    <div className="action-step-info">
+                      <Badge tone={s.state === "done" ? "success" : s.state === "locked" ? "neutral" : "accent"}>
+                        {s.state === "done" ? "Done" : s.state === "locked" ? "Locked" : "Current"}
+                      </Badge>
+                      <div>
+                        <p className="action-step-title">{s.title}</p>
+                        <p className="hint">{s.reason}</p>
+                      </div>
+                    </div>
+                    {s.state !== "done" && (
+                      <button type="button" disabled={s.primary.disabled} onClick={s.primary.onClick}>
+                        {s.primary.label}
+                      </button>
+                    )}
+                  </li>
+                ))}
+            </ul>
+            <p className="hint" style={{ marginTop: 12 }}>
+              Different roles need different wallets connected -- disconnect and switch accounts/extensions between
+              steps if you're testing a multi-party approval.
+            </p>
+          </>
         )}
       </section>
 
-      <TileGrid>
-        <TileLink to={`${base}/register`} icon="users" title="Register students" description="Allot roll numbers" />
-        <TileLink to={`${base}/take`} icon="edit" title="Student view" description="Take the test" />
-        <TileLink to={`${base}/results`} icon="bar" title="Results" description="Scores + key verification" />
-        <TileLink to={`${base}/certificate`} icon="award" title="Certificate" description="Completion record" />
-        <TileLink to={`${base}/audit`} icon="activity" title="Audit log" description="On-chain event history" />
-      </TileGrid>
+      {rosterLoaded && roster.length === 0 && (
+        <section className="card">
+          <EmptyState
+            icon="users"
+            title="No students registered yet"
+            description="Share the registration link to start accepting candidates."
+            action={<Link to={`${base}/register`}>Register students</Link>}
+          />
+        </section>
+      )}
 
-      <section className="card">
-        <h2>Actions (as your connected wallet)</h2>
-        <p className="hint">
-          Different roles need different wallets connected -- disconnect and switch accounts/extensions between
-          steps if you're testing a multi-party approval.
-        </p>
-
-        <div className="row wrap action-row">
-          <button disabled={busy || !connected || !!session?.isUnlocked} onClick={handleApprove}>
-            Approve unlock
-          </button>
-          <button
-            disabled={busy || !connected || (!!session?.isUnlocked && !!session?.contentKeyRevealed)}
-            onClick={handleUnlock}
-          >
-            {session?.isUnlocked ? "Reveal question-paper key" : "Unlock session"}
-          </button>
-          <button
-            disabled={
-              busy || !connected || status !== "unlocked" || secondsLeftInExam === null || secondsLeftInExam > 0
-            }
-            onClick={handleEndTest}
-          >
-            End test
-          </button>
-          <button
-            disabled={busy || !connected || !(status === "ended" || status === "completed")}
-            onClick={handleFinalizeAll}
-          >
-            Finalize ({roster.length} registered)
-          </button>
-        </div>
-        <p className="hint" style={{ marginTop: 12 }}>
-          Every action here batches as much as it safely can into a single wallet approval. "Unlock session" also
-          reveals the question-paper key in the same transaction when the connected wallet is the authority and
-          this is the browser that created the session -- it relabels to "Reveal question-paper key" afterward, as
-          a fallback for whenever that didn't happen automatically (e.g. someone else's wallet triggered the
-          unlock). "Finalize" similarly casts the connected wallet's own reveal approval first if it's one of the
-          configured signers and hasn't approved yet, then -- once threshold approvals and the authority's own
-          wallet are both in play -- reveals the answer key, scores every registered student who submitted, and
-          issues their certificates. A co-signer's wallet that isn't the authority can click Finalize too; it'll
-          just cast that signer's approval and stop there, leaving the rest for the authority. Everything here is
-          safe to re-run: anything already done is skipped, so a partial failure (or a still-short approval
-          threshold) just picks up where it left off.
-        </p>
-      </section>
+      <TransactionModal
+        open={modal !== null}
+        onClose={closeModal}
+        title={modal?.title ?? ""}
+        summary={modal?.summary ?? []}
+        phase={modal?.phase ?? null}
+        onRetry={modal?.retry}
+      />
     </>
   );
 }

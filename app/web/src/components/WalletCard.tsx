@@ -37,9 +37,22 @@ export default function WalletCard() {
         </span>
         <span className="sidebar-wallet-balance">{balance === null ? "..." : (balance / 1e9).toFixed(3)} SOL</span>
       </div>
-      <button type="button" disabled={busy} onClick={handleAirdrop}>
-        Airdrop 5 SOL
-      </button>
+      {import.meta.env.DEV ? (
+        // Direct airdrop only works against the local surfpool validator's
+        // own always-succeeds faucet. Pointed at devnet (every deployed
+        // build), this hits the same public faucet the relay-fund system
+        // was built to route around for students -- it rate-limits fast
+        // and was surfacing a raw 429 to creators with no real recourse.
+        // The public faucet's own error message already names the right
+        // fallback, so that's what production links to instead.
+        <button type="button" disabled={busy} onClick={handleAirdrop}>
+          Airdrop 5 SOL
+        </button>
+      ) : (
+        <a href="https://faucet.solana.com" target="_blank" rel="noreferrer">
+          Get devnet SOL
+        </a>
+      )}
     </div>
   );
 }

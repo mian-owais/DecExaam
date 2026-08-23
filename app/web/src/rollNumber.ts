@@ -188,18 +188,25 @@ export async function deriveCandidatePdas(
   );
 }
 
-export type SessionRosterStats = { registered: number; certificatesIssued: number };
+export type SessionRosterStats = { registered: number; submitted: number; certificatesIssued: number };
 
 /**
- * Registered-student and issued-certificate counts for one session -- the
- * read-only rollup the creator dashboard needs. Only fetches `certificate`
- * accounts (not `candidateSubmission`), since counting is all that's
- * needed here -- half the RPC load of the finalize flow's full derivation.
+ * Registered/submitted/issued-certificate counts for one session -- the
+ * read-only rollup the creator dashboard and session dashboard hero both
+ * need. Only fetches `candidateSubmission` and `certificate` accounts (not
+ * full submission contents), since counting is all that's needed here.
  */
 export async function fetchSessionRosterStats(sessionPda: PublicKey): Promise<SessionRosterStats> {
   const roster = await listRegistrations(sessionPda);
-  if (roster.length === 0) return { registered: 0, certificatesIssued: 0 };
+  if (roster.length === 0) return { registered: 0, submitted: 0, certificatesIssued: 0 };
   const candidates = await deriveCandidatePdas(sessionPda, roster);
-  const certificates = await readOnlyProgram.account.certificate.fetchMultiple(candidates.map((c) => c.certificate));
-  return { registered: roster.length, certificatesIssued: certificates.filter(Boolean).length };
+  const [submissions, certificates] = await Promise.all([
+    readOnlyProgram.account.candidateSubmission.fetchMultiple(candidates.map((c) => c.submission)),
+    readOnlyProgram.account.certificate.fetchMultiple(candidates.map((c) => c.certificate)),
+  ]);
+  return {
+    registered: roster.length,
+    submitted: submissions.filter(Boolean).length,
+    certificatesIssued: certificates.filter(Boolean).length,
+  };
 }
