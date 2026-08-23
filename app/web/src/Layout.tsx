@@ -87,6 +87,11 @@ export default function Layout() {
           Create session
         </SidebarLink>
       )}
+      {isCreator && (
+        <SidebarLink to="/dashboard/creator" icon="grid" onNavigate={closeNav}>
+          Your sessions
+        </SidebarLink>
+      )}
       {!isCreator && (
         <SidebarLink to="/join" icon="users" onNavigate={closeNav}>
           Join a test

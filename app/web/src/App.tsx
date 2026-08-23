@@ -3,9 +3,8 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import Layout from "./Layout";
 import Home from "./pages/Home";
 import Login from "./pages/Login";
-import CreatorRegister from "./pages/CreatorRegister";
 import CreatorLogin from "./pages/CreatorLogin";
-import TakerRegister from "./pages/TakerRegister";
+import CreatorDashboard from "./pages/CreatorDashboard";
 import TakerLogin from "./pages/TakerLogin";
 import CreateSession from "./pages/CreateSession";
 import SessionDashboard from "./pages/SessionDashboard";
@@ -64,14 +63,6 @@ export default function App() {
       >
         <Route path="/" element={<Home />} />
         <Route
-          path="/register/creator"
-          element={
-            <RequireCreator>
-              <CreatorRegister />
-            </RequireCreator>
-          }
-        />
-        <Route
           path="/login/creator"
           element={
             <RequireCreator>
@@ -79,7 +70,14 @@ export default function App() {
             </RequireCreator>
           }
         />
-        <Route path="/register/taker" element={<TakerRegister />} />
+        <Route
+          path="/dashboard/creator"
+          element={
+            <RequireCreator>
+              <CreatorDashboard />
+            </RequireCreator>
+          }
+        />
         <Route path="/login/taker" element={<TakerLogin />} />
         <Route
           path="/create"

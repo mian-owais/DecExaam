@@ -34,8 +34,13 @@ export default function CreatorLogin() {
           Connected as <code>{publicKey.toBase58()}</code>.
         </p>
       )}
+      {publicKey && (
+        <button type="button" onClick={() => navigate("/dashboard/creator")} style={{ marginBottom: 14 }}>
+          View your sessions
+        </button>
+      )}
 
-      <h3 style={{ fontSize: "0.85rem", marginBottom: 6 }}>Open a session</h3>
+      <h3 style={{ fontSize: "0.85rem", marginBottom: 6 }}>Open a session by pubkey</h3>
       <div className="row wrap">
         <input
           value={pdaInput}

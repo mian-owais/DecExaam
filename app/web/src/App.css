@@ -1122,8 +1122,17 @@ details[open] summary {
 
 /* Answer-option rows are <label> elements for click-to-select accessibility,
    but they should pack their radio+text together on the left, not stretch
-   apart like the field-label/input pairs the generic `label` rule targets. */
+   apart like the field-label/input pairs the generic `label` rule targets.
+   flex-direction/align-items are repeated here (not just justify-content)
+   so this holds at every width: the mobile `label { flex-direction: column;
+   align-items: stretch }` override below (meant for stacking a field label
+   above its input on narrow screens) would otherwise apply here too, since
+   .row itself never declared those two properties for `label` to lose a
+   specificity fight over -- it would just silently inherit the mobile
+   rule's column/stretch and turn the radio+text row into a centered stack. */
 label.row {
+  flex-direction: row;
+  align-items: center;
   justify-content: flex-start;
 }
 

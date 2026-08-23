@@ -1,5 +1,5 @@
 import { Keypair, PublicKey } from "@solana/web3.js";
-import { PROGRAM_ID, readOnlyProgram } from "./solana";
+import { certificatePda, PROGRAM_ID, readOnlyProgram, submissionPda } from "./solana";
 
 // Mirrors MAX_STUDENT_NAME_LEN in programs/decexam/src/state.rs.
 export const MAX_STUDENT_NAME_LEN = 64;
@@ -162,4 +162,44 @@ export async function findStudentSessions(name: string, cnic: string): Promise<S
     matches.push({ sessionPda: reg.testSession, rollNumber: reg.rollNumber });
   }
   return matches;
+}
+
+export type CandidatePdas = { rollNumber: number; submission: PublicKey; certificate: PublicKey };
+
+/**
+ * Derives each registered student's submission/certificate PDA for a
+ * session -- the keypair-derivation step shared by SessionDashboard's
+ * finalize flow and the creator dashboard's aggregate stats, so neither
+ * duplicates the other.
+ */
+export async function deriveCandidatePdas(
+  sessionPda: PublicKey,
+  roster: StudentRegistrationAccount[]
+): Promise<CandidatePdas[]> {
+  return Promise.all(
+    roster.map(async (entry) => {
+      const kp = await deriveStudentKeypair(sessionPda, entry.rollNumber);
+      return {
+        rollNumber: entry.rollNumber,
+        submission: submissionPda(sessionPda, kp.publicKey),
+        certificate: certificatePda(sessionPda, kp.publicKey),
+      };
+    })
+  );
+}
+
+export type SessionRosterStats = { registered: number; certificatesIssued: number };
+
+/**
+ * Registered-student and issued-certificate counts for one session -- the
+ * read-only rollup the creator dashboard needs. Only fetches `certificate`
+ * accounts (not `candidateSubmission`), since counting is all that's
+ * needed here -- half the RPC load of the finalize flow's full derivation.
+ */
+export async function fetchSessionRosterStats(sessionPda: PublicKey): Promise<SessionRosterStats> {
+  const roster = await listRegistrations(sessionPda);
+  if (roster.length === 0) return { registered: 0, certificatesIssued: 0 };
+  const candidates = await deriveCandidatePdas(sessionPda, roster);
+  const certificates = await readOnlyProgram.account.certificate.fetchMultiple(candidates.map((c) => c.certificate));
+  return { registered: roster.length, certificatesIssued: certificates.filter(Boolean).length };
 }

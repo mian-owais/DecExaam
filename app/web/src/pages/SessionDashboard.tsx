@@ -12,16 +12,8 @@ import { loadAnswerKey } from "../answerKeyStore";
 import { loadPaperKey } from "../paperKeyStore";
 import { saveRecentSession } from "../recentSession";
 import { canonicalizeAnswerKeyEntry } from "../answerKey";
-import { deriveStudentKeypair, listRegistrations, type StudentRegistrationAccount } from "../rollNumber";
-import {
-  certificatePda,
-  describeError,
-  programFor,
-  readOnlyProgram,
-  sendInBatches,
-  statusLabel,
-  submissionPda,
-} from "../solana";
+import { deriveCandidatePdas, listRegistrations, type StudentRegistrationAccount } from "../rollNumber";
+import { describeError, programFor, readOnlyProgram, sendInBatches, statusLabel } from "../solana";
 
 const REVEAL_CHUNK_SIZE = 10;
 
@@ -232,16 +224,7 @@ export default function SessionDashboard() {
         }
       }
 
-      const candidates = await Promise.all(
-        roster.map(async (entry) => {
-          const kp = await deriveStudentKeypair(sessionPda, entry.rollNumber);
-          return {
-            rollNumber: entry.rollNumber,
-            submission: submissionPda(sessionPda, kp.publicKey),
-            certificate: certificatePda(sessionPda, kp.publicKey),
-          };
-        })
-      );
+      const candidates = await deriveCandidatePdas(sessionPda, roster);
       const [submissions, certificates] = await Promise.all([
         readOnlyProgram.account.candidateSubmission.fetchMultiple(candidates.map((c) => c.submission)),
         readOnlyProgram.account.certificate.fetchMultiple(candidates.map((c) => c.certificate)),

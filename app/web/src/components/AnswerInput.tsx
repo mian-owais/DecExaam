@@ -32,7 +32,7 @@ export default function AnswerInput({
   if (question.type === "trueFalse" && answer.type === "trueFalse") {
     return (
       <div className="row wrap">
-        <label>
+        <label className="row">
           <input
             type="radio"
             disabled={disabled}
@@ -41,7 +41,7 @@ export default function AnswerInput({
           />{" "}
           True
         </label>
-        <label>
+        <label className="row">
           <input
             type="radio"
             disabled={disabled}

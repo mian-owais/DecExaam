@@ -44,25 +44,35 @@ export default function QuestionEditor({
 
   return (
     <div className="card">
-      <div className="row wrap" style={{ justifyContent: "space-between" }}>
+      {/* A single two-item row (title left, Remove right) rather than
+          bundling Remove in with the type select on the right: with three
+          items and `flex-wrap`, a too-narrow screen wraps the whole
+          right-hand group onto its own line, and `justify-content:
+          space-between` has nothing left to distribute across a line
+          holding just one group -- both the select and Remove collapse to
+          the left instead of staying right-aligned. Two items on their own
+          row reliably keeps Remove pinned top-right at any width; the type
+          select gets a full-width row of its own below instead. */}
+      <div className="row" style={{ justifyContent: "space-between" }}>
         <label className="row" style={{ gap: 8 }}>
           {onToggleSelect && (
             <input type="checkbox" checked={!!selected} onChange={onToggleSelect} aria-label={`Select question ${index + 1}`} />
           )}
           <strong>Question {index + 1}</strong>
         </label>
-        <div className="row wrap">
-          <select value={question.type} onChange={(e) => setType(e.target.value as QuestionType)}>
-            {(Object.keys(TYPE_LABELS) as QuestionType[]).map((t) => (
-              <option key={t} value={t}>
-                {TYPE_LABELS[t]}
-              </option>
-            ))}
-          </select>
-          <button type="button" onClick={onRemove}>
-            Remove
-          </button>
-        </div>
+        <button type="button" onClick={onRemove}>
+          Remove
+        </button>
+      </div>
+
+      <div className="row wrap" style={{ marginTop: 10, marginBottom: 12 }}>
+        <select value={question.type} onChange={(e) => setType(e.target.value as QuestionType)}>
+          {(Object.keys(TYPE_LABELS) as QuestionType[]).map((t) => (
+            <option key={t} value={t}>
+              {TYPE_LABELS[t]}
+            </option>
+          ))}
+        </select>
       </div>
 
       <label>
@@ -91,7 +101,7 @@ export default function QuestionEditor({
 
       {question.type === "trueFalse" && answerKey.type === "trueFalse" && (
         <div className="row wrap">
-          <label>
+          <label className="row">
             <input
               type="radio"
               checked={answerKey.correct === true}
@@ -99,7 +109,7 @@ export default function QuestionEditor({
             />{" "}
             True
           </label>
-          <label>
+          <label className="row">
             <input
               type="radio"
               checked={answerKey.correct === false}

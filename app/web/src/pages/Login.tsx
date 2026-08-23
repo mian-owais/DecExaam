@@ -266,9 +266,13 @@ export default function Login() {
   const [activeStep, setActiveStep] = useState(0);
   const step = FLOW_STEPS[activeStep];
 
-  const go = (role: "creator" | "taker", mode: "register" | "login") => {
+  // No separate sign-up step for either role -- a creator's wallet and a
+  // taker's name+CNIC both work identically whether it's their first visit
+  // or their hundredth, so there's nothing for a distinct "Register" button
+  // to do that "Login" doesn't already cover.
+  const go = (role: "creator" | "taker") => {
     setRole(role);
-    navigate(`/${mode}/${role}`);
+    navigate(`/login/${role}`);
   };
 
   return (
@@ -527,9 +531,7 @@ export default function Login() {
                 <Icon name="check" size={14} /> Get started
               </span>
               <h2 className="landing-section-title">Build an exam people can verify</h2>
-              <p className="landing-section-desc">
-                Choose how you're using DecExam, and whether this is your first time.
-              </p>
+              <p className="landing-section-desc">Choose how you're using DecExam.</p>
               <div className="landing-grid">
                 <div className="landing-grid-card landing-role-card">
                   <span className="landing-role-card-icon">
@@ -538,15 +540,8 @@ export default function Login() {
                   <h3>Test Creator</h3>
                   <p>Author sessions, manage the roster, and run the exam lifecycle. Needs a wallet.</p>
                   <div className="landing-role-actions">
-                    <button className="landing-btn-primary landing-btn-sm" onClick={() => go("creator", "register")}>
-                      Register
-                    </button>
-                    <button
-                      className="landing-btn-outline landing-btn-sm"
-                      type="button"
-                      onClick={() => go("creator", "login")}
-                    >
-                      Login
+                    <button className="landing-btn-primary landing-btn-sm" onClick={() => go("creator")}>
+                      Continue
                     </button>
                   </div>
                 </div>
@@ -556,17 +551,10 @@ export default function Login() {
                     <Icon name="users" size={20} />
                   </span>
                   <h3>Test Taker</h3>
-                  <p>Register for a test and answer questions. No wallet, no password — just your name.</p>
+                  <p>Take a test with just your name and CNIC. No wallet, no password.</p>
                   <div className="landing-role-actions">
-                    <button className="landing-btn-primary landing-btn-sm" onClick={() => go("taker", "register")}>
-                      Register
-                    </button>
-                    <button
-                      className="landing-btn-outline landing-btn-sm"
-                      type="button"
-                      onClick={() => go("taker", "login")}
-                    >
-                      Login
+                    <button className="landing-btn-primary landing-btn-sm" onClick={() => go("taker")}>
+                      Continue
                     </button>
                   </div>
                 </div>
