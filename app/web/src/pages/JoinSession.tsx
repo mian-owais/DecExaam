@@ -23,7 +23,7 @@ export default function JoinSession() {
       .then((all) =>
         setSessions(all.filter((s) => ["created", "unlocked"].includes(statusLabel(s.account.status))))
       )
-      .catch((err) => log(`failed to load sessions: ${describeError(err)}`));
+      .catch((err) => log(`error: failed to load sessions: ${describeError(err)}`));
   }, [log]);
 
   return (

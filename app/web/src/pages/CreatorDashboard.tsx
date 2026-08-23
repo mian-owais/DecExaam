@@ -60,7 +60,7 @@ export default function CreatorDashboard() {
         });
       })
       .catch((err) => {
-        if (!cancelled) log(`failed to load your sessions: ${describeError(err)}`);
+        if (!cancelled) log(`error: failed to load your sessions: ${describeError(err)}`);
       });
 
     return () => {

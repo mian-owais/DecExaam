@@ -75,6 +75,7 @@ export default function RegisterStudents() {
   const { log } = useLog();
   const [busy, setBusy] = useState(false);
   const [students, setStudents] = useState<StudentEntry[]>([EMPTY_ENTRY]);
+  const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [roster, setRoster] = useState<StudentRegistrationAccount[]>([]);
   const [localCnics, setLocalCnics] = useState<Record<number, string>>({});
 
@@ -82,7 +83,7 @@ export default function RegisterStudents() {
     if (!sessionPda) return;
     listRegistrations(sessionPda)
       .then(setRoster)
-      .catch((err) => log(`failed to load roster: ${describeError(err)}`));
+      .catch((err) => log(`error: failed to load roster: ${describeError(err)}`));
     setLocalCnics(loadAllCnics(sessionPda));
   }, [sessionPda, log]);
 
@@ -106,7 +107,12 @@ export default function RegisterStudents() {
   const updateEntry = (i: number, patch: Partial<StudentEntry>) =>
     setStudents((ss) => ss.map((s, si) => (si === i ? { ...s, ...patch } : s)));
   const addRow = () => setStudents((ss) => [...ss, EMPTY_ENTRY]);
-  const removeRow = (i: number) => setStudents((ss) => ss.filter((_, si) => si !== i));
+  const removeRow = (i: number) => {
+    setStudents((ss) => ss.filter((_, si) => si !== i));
+    // Row indices shift after a removal -- a stale index would otherwise
+    // point at a different row than the one that was actually being edited.
+    setEditingIndex(null);
+  };
 
   const handleDownloadTemplate = () => {
     const csv = buildCsv([["Name", "CNIC"]]);
@@ -188,6 +194,7 @@ export default function RegisterStudents() {
         `registered ${toRegister.length} student(s) as roll ${startRoll}-${startRoll + toRegister.length - 1} in ${batches} signature${batches === 1 ? "" : "s"}`
       );
       setStudents([EMPTY_ENTRY]);
+      setEditingIndex(null);
       refresh();
     } catch (err) {
       log(`error: ${describeError(err)}`);
@@ -294,25 +301,67 @@ export default function RegisterStudents() {
           here -- rows load into the list below for a final check before you click Register.
         </p>
 
-        {students.map((s, i) => (
-          <div className="row wrap" key={i} style={{ marginBottom: 6 }}>
-            <span style={{ minWidth: 90 }}>Roll {nextRollNumber + i}</span>
-            <input
-              value={s.name}
-              onChange={(e) => updateEntry(i, { name: e.target.value })}
-              placeholder="student name"
-            />
-            <input
-              value={s.cnic}
-              onChange={(e) => updateEntry(i, { cnic: stripCnicDashes(e.target.value) })}
-              placeholder="CNIC (e.g. 4210112345671)"
-            />
-            <button type="button" disabled={students.length <= 1} onClick={() => removeRow(i)}>
-              x
-            </button>
-          </div>
-        ))}
-        <div className="row wrap">
+        <div className="table-scroll">
+          <table>
+            <tbody>
+              {students.map((s, i) => {
+                // A blank row (nothing typed yet) always stays in edit mode --
+                // otherwise adding a row would show an empty, un-clickable
+                // read-only row with nothing to click "Edit" on. Everything
+                // else (typed manually or loaded from a CSV) renders as plain
+                // text until explicitly clicked into -- 100+ rows of live
+                // `<input>`s was the actual "unwieldy to review" problem this
+                // replaces; a review pass over that many rows shouldn't also
+                // have to fight a text cursor in every cell.
+                const editing = editingIndex === i || (!s.name.trim() && !s.cnic.trim());
+                return (
+                  <tr key={i}>
+                    <td>{nextRollNumber + i}</td>
+                    {editing ? (
+                      <>
+                        <td>
+                          <input
+                            value={s.name}
+                            onChange={(e) => updateEntry(i, { name: e.target.value })}
+                            placeholder="student name"
+                          />
+                        </td>
+                        <td>
+                          <input
+                            value={s.cnic}
+                            onChange={(e) => updateEntry(i, { cnic: stripCnicDashes(e.target.value) })}
+                            placeholder="CNIC (e.g. 4210112345671)"
+                          />
+                        </td>
+                        <td>
+                          <button type="button" onClick={() => setEditingIndex(null)}>
+                            Done
+                          </button>
+                        </td>
+                      </>
+                    ) : (
+                      <>
+                        <td>{s.name}</td>
+                        <td className="mono">{s.cnic}</td>
+                        <td>
+                          <button type="button" onClick={() => setEditingIndex(i)}>
+                            Edit
+                          </button>
+                        </td>
+                      </>
+                    )}
+                    <td>
+                      <button type="button" disabled={students.length <= 1} onClick={() => removeRow(i)}>
+                        x
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <div className="row wrap" style={{ marginTop: 12 }}>
           <button type="button" onClick={addRow}>
             + add row
           </button>

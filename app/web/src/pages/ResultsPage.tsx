@@ -124,7 +124,7 @@ export default function ResultsPage() {
         setPaperVerified(bytesEqual(computed, new Uint8Array(session.questionsContentHash)));
         setQuestions(JSON.parse(new TextDecoder().decode(plaintext)) as Question[]);
       })
-      .catch((err) => log(`failed to load question paper: ${describeError(err)}`));
+      .catch((err) => log(`error: failed to load question paper: ${describeError(err)}`));
   }, [session, log]);
 
   const { connection } = useConnection();
