@@ -555,11 +555,10 @@
 }
 
 /* ---------------------------------------------------------------------- */
-/* Commit-reveal demo (pairs with components/CommitRevealDemo.tsx).       */
+/* Cost estimator (pairs with components/CostEstimatorDemo.tsx).          */
 /* ---------------------------------------------------------------------- */
 
-.landing-demo-card {
-  max-width: 480px;
+.landing-cost-card {
   padding: 26px;
   border-radius: var(--l-radius-lg);
   background: var(--l-surface);
@@ -567,94 +566,86 @@
   box-shadow: var(--l-shadow-sm);
 }
 
-.landing-demo-label {
-  display: block;
-  font-size: 0.72rem;
+.landing-cost-inputs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.landing-cost-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.74rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--l-ink-faint);
-  margin-bottom: 6px;
 }
 
-.landing .landing-demo-input {
+.landing .landing-cost-field input {
   width: 100%;
   padding: 9px 11px;
-  border-radius: var(--l-radius-sm);
+  border-radius: var(--l-radius-control);
   border: 1px solid var(--l-border-strong);
   background: var(--l-bg);
   color: var(--l-ink);
-  font-size: 0.88rem;
-  margin-bottom: 10px;
+  font-size: 0.95rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
-.landing .landing-demo-input:focus-visible {
+.landing .landing-cost-field input:focus-visible {
   outline: 2px solid var(--l-accent);
   outline-offset: 1px;
 }
 
-.landing-demo-note {
-  font-size: 0.8rem;
-  color: var(--l-ink-soft);
-  margin: 0 0 14px;
-}
-
-.landing-demo-note-warn {
-  color: var(--l-warning);
-  font-weight: 600;
-}
-
-.landing-demo-hash {
+.landing-cost-results {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 12px;
-  border-radius: var(--l-radius-sm);
-  background: var(--l-bg-alt);
-  margin-bottom: 14px;
+  gap: 2px;
+  border-radius: var(--l-radius-md);
+  overflow: hidden;
+  background: var(--l-border);
 }
 
-.landing-demo-hash-label {
-  font-size: 0.68rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+.landing-cost-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  background: var(--l-bg-alt);
+  font-size: 0.84rem;
+  color: var(--l-ink-soft);
+}
+
+.landing-cost-total {
+  background: var(--l-accent-soft);
+  color: var(--l-ink);
+  font-weight: 700;
+}
+
+.landing-cost-value {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+  color: var(--l-ink);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.landing-cost-usd {
+  font-weight: 500;
   color: var(--l-ink-faint);
 }
 
-.landing-demo-hash-value {
-  font-size: 0.78rem;
-  color: var(--l-ink);
-  word-break: break-all;
-}
-
-.landing-demo-actions {
-  display: flex;
-  gap: 10px;
-  margin-bottom: 16px;
-}
-
-.landing .landing-demo-actions button {
-  flex: 1;
-}
-
-.landing-demo-result {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 14px;
-  border-radius: var(--l-radius-sm);
-  font-size: 0.84rem;
-  font-weight: 600;
-}
-
-.landing-demo-result-ok {
-  background: var(--l-success-soft);
-  color: var(--l-success);
-}
-
-.landing-demo-result-bad {
-  background: var(--l-danger-soft);
-  color: var(--l-danger);
+@media (max-width: 480px) {
+  .landing-cost-inputs {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* ---------------------------------------------------------------------- */

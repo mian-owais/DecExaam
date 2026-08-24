@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import CommitRevealDemo from "../components/CommitRevealDemo";
+import CostEstimatorDemo from "../components/CostEstimatorDemo";
 import CountUp from "../components/CountUp";
 import Icon from "../components/Icon";
 import Reveal from "../components/Reveal";
@@ -385,13 +385,9 @@ export default function Login() {
             </div>
           </div>
 
-          <div className="landing-hero-subsection" id="demo">
-            <p className="landing-subheading">Try it yourself</p>
-            <p className="landing-section-desc">
-              This runs the same SHA-256 commit-reveal DecExam uses for the real answer key, entirely in your
-              browser, right now. Commit an answer key, edit it, then reveal — and watch tampering get caught.
-            </p>
-            <CommitRevealDemo />
+          <div className="landing-hero-subsection" id="cost-estimate">
+            <p className="landing-subheading">Estimate the cost</p>
+            <CostEstimatorDemo />
           </div>
         </div>
       </header>

@@ -386,12 +386,36 @@ export default function TakeTest() {
     const onFullscreenChange = () => {
       if (!document.fullscreenElement) registerViolation("exited fullscreen");
     };
+    // Genuinely blocks the clipboard write (unlike the others below, which
+    // can only detect, not prevent) -- there's nothing legitimate to copy
+    // on this page (see .exam-no-select in App.css), so any attempt is
+    // both stopped and counted.
+    const onCopy = (e: ClipboardEvent) => {
+      e.preventDefault();
+      registerViolation("attempted to copy exam content");
+    };
+    // Right-click is blocked outright (no "Copy"/"Save as..."/"Inspect"
+    // shortcut) but not counted on its own -- an accidental right-click
+    // isn't evidence of anything, unlike the others here.
+    const onContextMenu = (e: MouseEvent) => e.preventDefault();
+    // `window.print()` itself can't be blocked from script in most
+    // browsers, only detected after the fact -- `beforeprint` fires
+    // reliably whether triggered by Ctrl+P or the browser's own menu,
+    // unlike trying to catch specific key combinations (which vary by OS/
+    // browser and are trivial to miss).
+    const onBeforePrint = () => registerViolation("attempted to print the exam page");
 
     document.addEventListener("visibilitychange", onVisibility);
     document.addEventListener("fullscreenchange", onFullscreenChange);
+    document.addEventListener("copy", onCopy);
+    document.addEventListener("contextmenu", onContextMenu);
+    window.addEventListener("beforeprint", onBeforePrint);
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
       document.removeEventListener("fullscreenchange", onFullscreenChange);
+      document.removeEventListener("copy", onCopy);
+      document.removeEventListener("contextmenu", onContextMenu);
+      window.removeEventListener("beforeprint", onBeforePrint);
     };
   }, [examActive, log]);
 
@@ -439,8 +463,8 @@ export default function TakeTest() {
           <div className="fullscreen-gate-card">
             <h2 id="fullscreen-gate-title">Fullscreen required</h2>
             <p>
-              This exam must be taken in fullscreen. Leaving it (or switching tabs/apps) during the test is logged
-              and auto-submits your test after {MAX_INTEGRITY_VIOLATIONS} times.
+              This exam must be taken in fullscreen. Leaving it, switching tabs/apps, copying content, or printing
+              the page during the test is logged and auto-submits your test after {MAX_INTEGRITY_VIOLATIONS} times.
             </p>
             <button onClick={enterFullscreen}>Enter fullscreen and continue</button>
           </div>
@@ -499,7 +523,7 @@ export default function TakeTest() {
 
       {questions && answers && (
         <>
-          <section className="card">
+          <section className="card exam-no-select">
             <div className="question-nav">
               {questions.map((_, i) => (
                 <button
@@ -515,7 +539,7 @@ export default function TakeTest() {
             </div>
           </section>
 
-          <section className="card">
+          <section className="card exam-no-select">
             <h2>
               Question {currentIndex + 1} of {questions.length}
             </h2>

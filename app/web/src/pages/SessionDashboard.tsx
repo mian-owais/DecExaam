@@ -626,10 +626,6 @@ export default function SessionDashboard() {
                   </li>
                 ))}
             </ul>
-            <p className="hint" style={{ marginTop: 12 }}>
-              Different roles need different wallets connected -- disconnect and switch accounts/extensions between
-              steps if you're testing a multi-party approval.
-            </p>
           </>
         )}
       </section>

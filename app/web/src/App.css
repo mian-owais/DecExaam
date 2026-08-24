@@ -537,6 +537,19 @@ a {
   border-color: var(--border-strong);
 }
 
+/* Deterrent, not a real barrier -- no CSS/JS can stop an OS-level
+   screenshot or a second device's camera, same limit as the fullscreen
+   gate elsewhere on this page. Makes drag-selecting a question/option
+   pointless (there's nothing to paste), paired with the copy/contextmenu/
+   beforeprint handlers in TakeTest.tsx that also count an attempt as an
+   integrity violation. Safe to blanket the whole card now that mcq/
+   trueFalse (the only question types left) never need real text
+   selection -- nothing here is ever typed into. */
+.exam-no-select {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 @keyframes fade-up {
   from {
     opacity: 0;
