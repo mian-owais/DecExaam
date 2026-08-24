@@ -340,6 +340,8 @@
 }
 
 .landing .landing-nav-cta {
+  display: inline-flex;
+  align-items: center;
   border-radius: var(--l-radius-control);
   padding: 10px 18px;
   font-family: var(--font-sans);
@@ -347,6 +349,7 @@
   font-size: 0.85rem;
   background: var(--l-accent-gradient);
   color: #fff;
+  text-decoration: none;
   border: none;
   cursor: pointer;
   transition: transform 0.15s var(--l-ease), box-shadow 0.15s var(--l-ease);
@@ -937,6 +940,98 @@
 }
 
 /* ---------------------------------------------------------------------- */
+/* Flow chart -- clickable screenshot walkthrough on the Guide page.      */
+/* ---------------------------------------------------------------------- */
+
+.landing-flowchart {
+  margin-top: 28px;
+}
+
+.landing-flow-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.landing .landing-flow-tab {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px 7px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--l-border);
+  background: var(--l-surface);
+  color: var(--l-ink-faint);
+  font-family: var(--font-sans);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.18s var(--l-ease);
+}
+
+.landing .landing-flow-tab:hover {
+  color: var(--l-accent);
+  border-color: var(--l-accent);
+}
+
+.landing .landing-flow-tab.active,
+.landing .landing-flow-tab.active:hover {
+  color: var(--l-accent);
+  border-color: var(--l-accent);
+  background: var(--l-accent-lighter);
+}
+
+.landing-flow-tab-num {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--l-bg-alt);
+  border: 1px solid var(--l-border-strong);
+  font-size: 0.65rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.landing-flow-tab.active .landing-flow-tab-num {
+  background: var(--l-accent);
+  border-color: transparent;
+  color: #fff;
+}
+
+.landing-flow-preview {
+  border-radius: var(--l-radius-md);
+  border: 1px solid var(--l-border);
+  background: var(--l-bg-alt);
+  overflow: hidden;
+  box-shadow: var(--l-shadow-sm);
+}
+
+.landing-flow-preview-scroll {
+  max-height: 560px;
+  overflow-y: auto;
+  background: var(--l-bg-alt);
+}
+
+.landing-flow-preview img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.landing-flow-caption {
+  margin: 0;
+  padding: 12px 18px;
+  font-size: 0.82rem;
+  color: var(--l-ink-soft);
+  border-top: 1px solid var(--l-border);
+  background: var(--l-surface);
+}
+
+/* ---------------------------------------------------------------------- */
 /* Card grids -- shared by Security, Why it matters, and Get started.     */
 /* ---------------------------------------------------------------------- */
 
@@ -1120,6 +1215,20 @@
 .landing-role-actions {
   display: flex;
   gap: 10px;
+}
+
+.landing-role-guide-link {
+  display: inline-block;
+  margin-top: 12px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--l-ink-faint);
+  text-decoration: none;
+}
+
+.landing-role-guide-link:hover {
+  color: var(--l-accent);
+  text-decoration: underline;
 }
 
 /* ---------------------------------------------------------------------- */

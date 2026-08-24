@@ -436,8 +436,16 @@ export default function SessionDashboard() {
         {
           key: "approve",
           title: "Approve unlock",
-          state: session.isUnlocked ? "done" : "current",
-          reason: session.isUnlocked
+          // Done as soon as threshold is met, not only once someone's
+          // actually clicked "Unlock session" -- unlock_session itself
+          // requires threshold to already be met to succeed, so
+          // approvalsMet is really just an earlier, equivalent signal.
+          // Using session.isUnlocked here instead left this step (and the
+          // "Next required action" callout) stuck showing "Approve unlock"
+          // as current even after enough signers had already approved and
+          // the real next step was to unlock.
+          state: approvalsMet ? "done" : "current",
+          reason: approvalsMet
             ? "Unlock threshold was met."
             : `${approvalsCount} / ${session.threshold} signer approvals so far.`,
           primary: { label: "Approve unlock", onClick: handleApprove, disabled: busy || !connected || session.isUnlocked },
@@ -445,7 +453,7 @@ export default function SessionDashboard() {
         {
           key: "unlock",
           title: session.isUnlocked ? "Reveal question-paper key" : "Unlock session",
-          state: unlockDone ? "done" : session.isUnlocked || (approvalsMet && timeReached) ? "current" : "locked",
+          state: unlockDone ? "done" : approvalsMet ? "current" : "locked",
           reason: unlockDone
             ? "Question-paper key is revealed."
             : session.isUnlocked

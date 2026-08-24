@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import CostEstimatorDemo from "../components/CostEstimatorDemo";
 import CountUp from "../components/CountUp";
 import Icon from "../components/Icon";
@@ -298,6 +298,9 @@ export default function Login() {
             <button className="landing-nav-link" type="button" onClick={() => scrollToId("by-the-numbers")}>
               By the numbers
             </button>
+            <button className="landing-nav-link" type="button" onClick={() => navigate("/guide")}>
+              Guide
+            </button>
           </div>
           <button className="landing-nav-cta" type="button" onClick={() => scrollToId("get-started")}>
             Get started
@@ -540,6 +543,9 @@ export default function Login() {
                       Continue
                     </button>
                   </div>
+                  <Link to="/guide?role=creator" className="landing-role-guide-link">
+                    Need help? Read the Test Creator guide
+                  </Link>
                 </div>
 
                 <div className="landing-grid-card landing-role-card">
@@ -553,6 +559,9 @@ export default function Login() {
                       Continue
                     </button>
                   </div>
+                  <Link to="/guide?role=taker" className="landing-role-guide-link">
+                    Need help? Read the Test Taker guide
+                  </Link>
                 </div>
               </div>
             </div>

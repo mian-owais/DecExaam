@@ -3,6 +3,7 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import Layout from "./Layout";
 import Home from "./pages/Home";
 import Login from "./pages/Login";
+import Guide from "./pages/Guide";
 import CreatorLogin from "./pages/CreatorLogin";
 import CreatorDashboard from "./pages/CreatorDashboard";
 import TakerLogin from "./pages/TakerLogin";
@@ -54,6 +55,7 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/guide" element={<Guide />} />
       <Route
         element={
           <RequireRole>
