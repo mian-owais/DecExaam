@@ -11,11 +11,23 @@ use crate::state::*;
 /// `CnicMarker`, seeded on `(test_session, cnic_hash)` -- so the same
 /// government ID can't register twice under different names/roll numbers
 /// for this session, without the ID itself ever touching the chain.
+///
+/// Also funds the student's derived exam keypair (`candidate` below) with
+/// `fund_lamports`, straight from `authority`, in this same instruction --
+/// folding what used to be a separate System Program transfer instruction
+/// (see fundingConfig.ts/RegisterStudents.tsx) into this one, so
+/// registering and funding a student is one instruction, not two. That
+/// doubles how many students fit in a single batched transaction
+/// (sendInBatches' default batchSize=10) compared to needing a
+/// register-then-transfer pair per student. `fund_lamports = 0` is a valid,
+/// harmless no-op transfer, for a caller that wants to register without
+/// funding.
 pub fn handler(
     ctx: Context<RegisterStudent>,
     roll_number: u32,
     name: String,
     cnic_hash: [u8; 32],
+    fund_lamports: u64,
 ) -> Result<()> {
     let test_session = &ctx.accounts.test_session;
     require!(
@@ -38,6 +50,19 @@ pub fn handler(
     cnic_marker.test_session = test_session.key();
     cnic_marker.roll_number = roll_number;
     cnic_marker.bump = ctx.bumps.cnic_marker;
+
+    if fund_lamports > 0 {
+        anchor_lang::system_program::transfer(
+            CpiContext::new(
+                ctx.accounts.system_program.key(),
+                anchor_lang::system_program::Transfer {
+                    from: ctx.accounts.authority.to_account_info(),
+                    to: ctx.accounts.candidate.to_account_info(),
+                },
+            ),
+            fund_lamports,
+        )?;
+    }
 
     emit!(StudentRegistered {
         test_session: test_session.key(),
@@ -78,6 +103,15 @@ pub struct RegisterStudent<'info> {
         bump
     )]
     pub cnic_marker: Account<'info, CnicMarker>,
+
+    /// The student's derived exam keypair (rollNumber.ts's
+    /// deriveStudentKeypair) -- no on-chain state of its own, just a
+    /// System-owned address that receives `fund_lamports`. Not a PDA of
+    /// this program, so it can't be constrained by seeds here; the client
+    /// is trusted to pass the right address the same way it's already
+    /// trusted for `name`/`cnic_hash`.
+    #[account(mut)]
+    pub candidate: SystemAccount<'info>,
 
     pub system_program: Program<'info, System>,
 }

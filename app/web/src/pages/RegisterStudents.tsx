@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import * as anchor from "@coral-xyz/anchor";
 import { PublicKey } from "@solana/web3.js";
 import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
 import { useLog } from "../log";
 import { describeError, programFor, sendInBatches } from "../solana";
 import {
   cnicMarkerPda,
+  deriveStudentKeypair,
   hashCnic,
   listRegistrations,
   normalizeCnic,
@@ -13,6 +15,7 @@ import {
   MAX_STUDENT_NAME_LEN,
   type StudentRegistrationAccount,
 } from "../rollNumber";
+import { STUDENT_FUND_LAMPORTS } from "../fundingConfig";
 import { loadAllCnics, saveCnic } from "../cnicStore";
 import { buildCsv, parseCsv } from "../csv";
 import { downloadBlob } from "../certificateImage";
@@ -178,20 +181,32 @@ export default function RegisterStudents() {
       const program = programFor(anchorWallet);
       const startRoll = nextRollNumber;
       const cnicHashes = await Promise.all(toRegister.map((s) => hashCnic(s.cnic)));
+      // Registering also funds each student's derived exam keypair (see
+      // rollNumber.ts's deriveStudentKeypair/studentIdentity.ts) directly
+      // from this connected wallet, in the SAME instruction (register_student's
+      // fund_lamports arg + candidate account -- folded in on-chain rather
+      // than sent as a second, separate transfer instruction, so a batch
+      // fits twice as many students per transaction). This is the only
+      // funding path -- there's no self-registration and no shared
+      // treasury/relay fallback.
       const instructions = await Promise.all(
-        toRegister.map((s, i) =>
-          program.methods
-            .registerStudent(startRoll + i, s.name, Array.from(cnicHashes[i]))
-            .accounts({ testSession: sessionPda })
-            .instruction()
-        )
+        toRegister.map(async (s, i) => {
+          const rollNumber = startRoll + i;
+          const { publicKey: studentPubkey } = await deriveStudentKeypair(sessionPda, rollNumber);
+          return program.methods
+            .registerStudent(rollNumber, s.name, Array.from(cnicHashes[i]), new anchor.BN(STUDENT_FUND_LAMPORTS))
+            .accounts({ testSession: sessionPda, candidate: studentPubkey })
+            .instruction();
+        })
       );
       // Batched into as few transactions as possible: one wallet approval
       // covers every batch, not one per student.
       const batches = await sendInBatches(anchorWallet, instructions);
       toRegister.forEach((s, i) => saveCnic(sessionPda, startRoll + i, s.cnic));
+      const fundingSol = (STUDENT_FUND_LAMPORTS * toRegister.length) / 1_000_000_000;
       log(
-        `registered ${toRegister.length} student(s) as roll ${startRoll}-${startRoll + toRegister.length - 1} in ${batches} signature${batches === 1 ? "" : "s"}`
+        `registered ${toRegister.length} student(s) as roll ${startRoll}-${startRoll + toRegister.length - 1} ` +
+          `and funded their exam wallets with ${fundingSol.toFixed(4)} SOL total, in ${batches} signature${batches === 1 ? "" : "s"}`
       );
       setStudents([EMPTY_ENTRY]);
       setEditingIndex(null);
@@ -369,6 +384,10 @@ export default function RegisterStudents() {
             Register
           </button>
         </div>
+        <p className="hint" style={{ marginTop: 8 }}>
+          Registering also funds each student's exam wallet from your connected wallet ({(STUDENT_FUND_LAMPORTS / 1_000_000_000).toFixed(4)} SOL per student) -- students never need a wallet of their own,
+          and whatever's left over is returned once they submit.
+        </p>
       </section>
 
       <section className="card">

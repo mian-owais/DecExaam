@@ -1,32 +1,21 @@
 import { Program } from "@coral-xyz/anchor";
-import { Keypair, LAMPORTS_PER_SOL, PublicKey, Transaction, VersionedTransaction } from "@solana/web3.js";
+import {
+  Keypair,
+  PublicKey,
+  SystemProgram,
+  Transaction,
+  VersionedTransaction,
+  sendAndConfirmTransaction,
+} from "@solana/web3.js";
 import type { Decexam } from "./idl/decexam";
 import { airdrop, connection, programFor, type SigningWallet } from "./solana";
+import { STUDENT_ALREADY_FUNDED_THRESHOLD } from "./fundingConfig";
 
 /**
  * Students never touch a wallet extension. Their identity is a keypair
  * deterministically derived from their roll number (see `rollNumber.ts`),
  * auto-funded, signing silently -- no popups.
- *
- * Local dev keeps using the direct faucet airdrop (surfpool's local
- * validator approves these instantly, no rate limit worth worrying about).
- * A deployed build instead goes through a small relayer
- * (api/relay-fund/[pubkey].ts, only present once actually deployed) --
- * the public devnet airdrop faucet rate-limits per visiting browser's IP,
- * which broke almost immediately under real multi-visitor testing (every
- * browser competing for the same shared daily quota). The relayer
- * transfers from a dedicated treasury wallet funded once, out of band, so
- * each student gets funded independently of that shared quota. Still not
- * a real mainnet-grade design (a production deployment would want its own
- * abuse controls beyond the balance-check idempotency here -- see the
- * relayer's own doc comment), but solves the actual problem for a free
- * testing deployment.
  */
-async function relayFund(pubkey: PublicKey): Promise<void> {
-  const res = await fetch(`/api/relay-fund/${pubkey.toBase58()}`, { method: "POST" });
-  if (!res.ok) throw new Error(`relay funding failed: ${res.status}`);
-}
-
 class KeypairWallet implements SigningWallet {
   constructor(private readonly keypair: Keypair) {}
 
@@ -48,15 +37,27 @@ class KeypairWallet implements SigningWallet {
   }
 }
 
-/** Funds the student identity if its balance is too low to transact. */
-export async function ensureStudentFunded(kp: Keypair, minSol = 0.05): Promise<void> {
+/**
+ * Dev-only convenience top-up via the local validator's own free, instant
+ * faucet. Production has nothing equivalent to fall back to anymore: every
+ * student is funded directly by their session's creator, atomically
+ * alongside `registerStudent` (see RegisterStudents.tsx), so there's
+ * nothing left for this to do outside local development. The shared
+ * treasury/relay this used to fall back to (api/relay-fund/) has been
+ * removed entirely now that self-registration doesn't exist and every
+ * registration path funds the student directly -- a student who somehow
+ * still arrives underfunded in production (e.g. a registration from before
+ * this existed) will simply hit an on-chain insufficient-funds error the
+ * next time they try to transact, rather than being silently topped up.
+ */
+export async function ensureStudentFunded(
+  kp: Keypair,
+  minLamports = STUDENT_ALREADY_FUNDED_THRESHOLD
+): Promise<void> {
+  if (!import.meta.env.DEV) return;
   const balance = await connection.getBalance(kp.publicKey);
-  if (balance < minSol * LAMPORTS_PER_SOL) {
-    if (import.meta.env.DEV) {
-      await airdrop(kp.publicKey, 1);
-    } else {
-      await relayFund(kp.publicKey);
-    }
+  if (balance < minLamports) {
+    await airdrop(kp.publicKey, 1);
   }
 }
 
@@ -67,4 +68,39 @@ export function programForStudent(kp: Keypair): Program<Decexam> {
 /** The signing wallet backing `programForStudent`, for callers that need to batch (see `sendInBatches` in solana.ts). */
 export function walletForStudent(kp: Keypair): SigningWallet {
   return new KeypairWallet(kp);
+}
+
+// Base fee for the sweep transaction itself -- reserved so the transfer
+// amount never exceeds what's actually left to send.
+const SWEEP_TX_FEE_LAMPORTS = 5000;
+
+/**
+ * Returns whatever's left of a student's auto-funded balance back to
+ * `fundedBy` once they're done -- otherwise every leftover lamport (the
+ * deliberate headroom in STUDENT_FUND_LAMPORTS, sized above the typical
+ * case so a student doesn't need a mid-exam top-up) stays stranded forever
+ * in a derived keypair nobody will ever sign with again.
+ *
+ * `fundedBy` should be the session's own `authority` -- the creator who
+ * actually paid for this student at registration time (see
+ * RegisterStudents.tsx), the only funding path that exists now.
+ *
+ * Best-effort by design: local dev has no real funder to sweep back to
+ * (direct airdrop instead, worthless devnet SOL anyway), and any failure
+ * here must never surface as a failure of the student's actual test
+ * submission, which has already succeeded by the time this runs.
+ */
+export async function sweepUnusedFunds(kp: Keypair, fundedBy: PublicKey): Promise<void> {
+  if (import.meta.env.DEV) return;
+  try {
+    const balance = await connection.getBalance(kp.publicKey);
+    const sweepLamports = balance - SWEEP_TX_FEE_LAMPORTS;
+    if (sweepLamports <= 0) return;
+    const tx = new Transaction().add(
+      SystemProgram.transfer({ fromPubkey: kp.publicKey, toPubkey: fundedBy, lamports: sweepLamports })
+    );
+    await sendAndConfirmTransaction(connection, tx, [kp], { commitment: "confirmed" });
+  } catch {
+    // Best-effort cleanup -- swallow and move on.
+  }
 }

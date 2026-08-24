@@ -418,6 +418,18 @@ export type Decexam = {
           }
         },
         {
+          "name": "candidate",
+          "docs": [
+            "The student's derived exam keypair (rollNumber.ts's",
+            "deriveStudentKeypair) -- no on-chain state of its own, just a",
+            "System-owned address that receives `fund_lamports`. Not a PDA of",
+            "this program, so it can't be constrained by seeds here; the client",
+            "is trusted to pass the right address the same way it's already",
+            "trusted for `name`/`cnic_hash`."
+          ],
+          "writable": true
+        },
+        {
           "name": "systemProgram",
           "address": "11111111111111111111111111111111"
         }
@@ -439,6 +451,10 @@ export type Decexam = {
               32
             ]
           }
+        },
+        {
+          "name": "fundLamports",
+          "type": "u64"
         }
       ]
     },

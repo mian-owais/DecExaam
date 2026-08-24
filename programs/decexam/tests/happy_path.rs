@@ -202,6 +202,32 @@ fn student_registration_allots_unique_roll_numbers() {
     assert!(res.is_ok(), "register_student(3) after unlock failed: {res:?}");
 }
 
+/// `register_student`'s funding CPI: the candidate pubkey's balance
+/// increases by exactly `fund_lamports`, straight from the authority --
+/// folding what the frontend used to send as a second, separate transfer
+/// instruction into this same one (see fundingConfig.ts/RegisterStudents.tsx).
+#[test]
+fn register_student_funds_candidate_in_the_same_instruction() {
+    use solana_keypair::Keypair;
+
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    let candidate = Keypair::new().pubkey();
+    let fund_lamports = 12_500_000; // 0.0125 SOL, matching STUDENT_FUND_LAMPORTS
+
+    assert_eq!(ctx.svm.get_balance(&candidate), None, "test setup: candidate should start with no account at all");
+
+    let authority = ctx.authority.insecure_clone();
+    let res = ctx.register_student_as_with_funding(&authority, 1, "Alice", "11111-1111111-1", candidate, fund_lamports);
+    assert!(res.is_ok(), "register_student with funding failed: {res:?}");
+
+    assert_eq!(
+        ctx.svm.get_balance(&candidate),
+        Some(fund_lamports),
+        "candidate should be funded with exactly fund_lamports"
+    );
+    assert_eq!(ctx.registration(1).name, "Alice", "registration itself should still succeed alongside funding");
+}
+
 #[test]
 fn self_register_student_succeeds() {
     let mut ctx = common::new_session(3, 2, 1, 60, 0);

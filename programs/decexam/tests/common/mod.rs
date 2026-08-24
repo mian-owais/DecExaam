@@ -471,13 +471,32 @@ impl TestCtx {
     }
 
     /// Same as `register_student` but signed by an arbitrary keypair, for
-    /// testing the authority check.
+    /// testing the authority check. `fund_lamports: 0` here -- a fresh,
+    /// throwaway candidate pubkey per call, since the on-chain instruction
+    /// doesn't constrain or care what address it is, only that it's a
+    /// System-owned account; see `register_student_with_funding` for a
+    /// dedicated test of the CPI transfer itself.
     pub fn register_student_as(
         &mut self,
         signer: &Keypair,
         roll_number: u32,
         name: &str,
         cnic: &str,
+    ) -> TransactionResult {
+        self.register_student_as_with_funding(signer, roll_number, name, cnic, Keypair::new().pubkey(), 0)
+    }
+
+    /// Full-control version of `register_student_as`, for testing the
+    /// funding CPI directly: caller picks the `candidate` pubkey and
+    /// `fund_lamports` amount instead of the zero-funding default.
+    pub fn register_student_as_with_funding(
+        &mut self,
+        signer: &Keypair,
+        roll_number: u32,
+        name: &str,
+        cnic: &str,
+        candidate: Pubkey,
+        fund_lamports: u64,
     ) -> TransactionResult {
         let registration = self.roster_pda(roll_number);
         let cnic_hash = Self::cnic_hash(cnic);
@@ -488,6 +507,7 @@ impl TestCtx {
                 roll_number,
                 name: name.to_string(),
                 cnic_hash,
+                fund_lamports,
             }
             .data(),
             decexam::accounts::RegisterStudent {
@@ -495,6 +515,7 @@ impl TestCtx {
                 test_session: self.test_session,
                 registration,
                 cnic_marker,
+                candidate,
                 system_program: system_program::ID,
             }
             .to_account_metas(None),

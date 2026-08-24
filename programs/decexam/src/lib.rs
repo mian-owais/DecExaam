@@ -80,8 +80,9 @@ pub mod decexam {
         roll_number: u32,
         name: String,
         cnic_hash: [u8; 32],
+        fund_lamports: u64,
     ) -> Result<()> {
-        instructions::register_student::handler(ctx, roll_number, name, cnic_hash)
+        instructions::register_student::handler(ctx, roll_number, name, cnic_hash, fund_lamports)
     }
 
     /// Permissionless: a candidate registers themselves for an existing

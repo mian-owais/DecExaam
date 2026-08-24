@@ -9,7 +9,7 @@ import { bytesEqual, canonicalizeAnswer, decodeAnswer } from "../answerKey";
 import { decryptPaper } from "../paperCrypto";
 import { describeError, sendInBatches, sha256, statusLabel } from "../solana";
 import { storage } from "../storage";
-import { ensureStudentFunded, programForStudent, walletForStudent } from "../studentIdentity";
+import { ensureStudentFunded, programForStudent, sweepUnusedFunds, walletForStudent } from "../studentIdentity";
 import {
   deriveStudentKeypair,
   fetchRegistration,
@@ -309,6 +309,13 @@ export default function TakeTest() {
         .accounts({ candidate: studentKeypair.publicKey, testSession: sessionPda })
         .rpc();
       log("test submitted and locked", { silent: true });
+      // Nothing left for this keypair to ever sign again -- return whatever
+      // funding headroom wasn't spent instead of leaving it stranded, back
+      // to the session's own authority -- the creator who actually funded
+      // it at registration time (see RegisterStudents.tsx), not a shared
+      // treasury. Best-effort: never throws, so it can't turn a successful
+      // submission into a reported failure.
+      if (session) sweepUnusedFunds(studentKeypair, session.authority);
     } catch (err) {
       log(`error: ${describeError(err)}`);
     } finally {

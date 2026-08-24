@@ -40,8 +40,7 @@ export default function WalletCard() {
       {import.meta.env.DEV ? (
         // Direct airdrop only works against the local surfpool validator's
         // own always-succeeds faucet. Pointed at devnet (every deployed
-        // build), this hits the same public faucet the relay-fund system
-        // was built to route around for students -- it rate-limits fast
+        // build), this hits the same public faucet that rate-limits fast
         // and was surfacing a raw 429 to creators with no real recourse.
         // The public faucet's own error message already names the right
         // fallback, so that's what production links to instead.
