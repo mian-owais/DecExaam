@@ -40,6 +40,21 @@
   --l-serif: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
   --l-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 
+  /* Shared type scale -- every font-size on this page (and TrendGraphs.css,
+     which only ever renders inside .landing) should pick from here rather
+     than a hand-picked rem value, so the page doesn't accumulate a new
+     one-off size every time a component is added. */
+  --l-text-2xs: 0.75rem; /* 12px floor -- nothing on this page should read smaller */
+  --l-text-xs: 0.8rem;
+  --l-text-sm: 0.86rem;
+  --l-text-md: 1rem;
+  --l-text-lg: 1.1rem;
+  --l-text-xl: 1.4rem;
+
+  /* Dark-on-dark chrome for the certificate mockup card -- was a one-off
+     rgba() literal on .landing-cert-head alone. */
+  --l-cert-ink-dim: rgba(242, 241, 234, 0.6);
+
   /* One shared shadow scale so every card/button picks from the same few
      recipes instead of hand-rolling its own -- mirrors App.css's own
      --shadow-card/--shadow-pop naming precedent for the dashboard theme. */
@@ -158,11 +173,17 @@
   flex-wrap: wrap;
   gap: 6px;
   font-family: var(--font-mono);
-  font-size: 0.65rem;
+  font-size: var(--l-text-2xs);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--l-ink-faint);
   border-bottom: 1px solid var(--l-border);
+}
+
+/* A short 1-3 word label reads fine in caps; a 36-char phrase doesn't --
+   long runs of all-caps are measurably slower to read than sentence case. */
+.landing-meta-strip-sentence {
+  text-transform: none;
 }
 
 /* ---------------------------------------------------------------------- */
@@ -251,11 +272,25 @@
 .landing-eyebrow {
   display: inline-block;
   color: var(--l-accent);
-  font-size: 0.76rem;
+  font-size: var(--l-text-xs);
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.07em;
   margin-bottom: 12px;
+}
+
+/* .landing-eyebrow is meant for short 1-3 word labels; this instance holds
+   a full sentence, and long runs of all-caps text are slower to read. */
+.landing-eyebrow-sentence {
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+/* Same reasoning for .landing-subheading's "See it in action" instance on
+   the Guide page -- other subheadings stay capped, this one opts out. */
+.landing-subheading-sentence {
+  text-transform: none;
+  letter-spacing: normal;
 }
 
 .landing-headline {
@@ -290,14 +325,27 @@
   gap: 10px;
 }
 
+/* Shared button base -- every clickable control on this page (primary,
+   outline, nav CTA, the "How it works" pill tabs, and TrendGraphs.css's
+   chart expand toggle) draws its radius/font/cursor from here, so a new
+   button doesn't quietly introduce yet another one-off recipe. Each still
+   owns its own color/border/shadow below -- those genuinely do need to
+   differ (a primary CTA and a ghost nav link aren't the same control). */
 .landing .landing-btn-primary,
-.landing .landing-btn-outline {
+.landing .landing-btn-outline,
+.landing .landing-nav-cta,
+.landing .landing-tab,
+.expand-btn {
   border-radius: var(--l-radius-control);
-  padding: 13px 24px;
   font-family: var(--font-sans);
   font-weight: 700;
-  font-size: 0.9rem;
   cursor: pointer;
+}
+
+.landing .landing-btn-primary,
+.landing .landing-btn-outline {
+  padding: 13px 24px;
+  font-size: 0.9rem;
   transition: transform 0.18s var(--l-ease), box-shadow 0.18s var(--l-ease), border-color 0.18s var(--l-ease),
     background-color 0.18s var(--l-ease);
   position: relative;
@@ -322,6 +370,11 @@
 }
 
 .landing .landing-btn-outline {
+  /* inline-flex/align-items/text-decoration make this safe on an <a> too
+     (e.g. Guide.tsx's "Back to home"), not just its original <button> use. */
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
   background: transparent;
   color: var(--l-ink);
   border: 2px solid var(--l-accent);
@@ -417,10 +470,10 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-size: 0.72rem;
+  font-size: var(--l-text-2xs);
   font-weight: 650;
   letter-spacing: 0.03em;
-  color: rgba(242, 241, 234, 0.6);
+  color: var(--l-cert-ink-dim);
   margin-bottom: 16px;
 }
 
@@ -561,7 +614,14 @@
 /* Cost estimator (pairs with components/CostEstimatorDemo.tsx).          */
 /* ---------------------------------------------------------------------- */
 
-.landing-cost-card {
+/* The card boundary lives on the #cost-estimate wrapper (title + widget
+   together), not .landing-cost-card itself -- otherwise the calculator
+   would double-box. Boxing this whole column (and leaving "How it works"
+   as plain page content beside it) is also what breaks the false floor
+   between the two: they no longer share a background, so the step tabs
+   and the calculator's inputs landing on the same row reads as
+   coincidence, not an implied connection. */
+#cost-estimate {
   padding: 26px;
   border-radius: var(--l-radius-lg);
   background: var(--l-surface);
@@ -569,18 +629,23 @@
   box-shadow: var(--l-shadow-sm);
 }
 
+.landing-cost-card {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
 .landing-cost-inputs {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 10px;
-  margin-bottom: 18px;
 }
 
 .landing-cost-field {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 0.74rem;
+  font-size: var(--l-text-xs);
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -594,7 +659,7 @@
   border: 1px solid var(--l-border-strong);
   background: var(--l-bg);
   color: var(--l-ink);
-  font-size: 0.95rem;
+  font-size: var(--l-text-md);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
@@ -620,7 +685,7 @@
   gap: 12px;
   padding: 10px 14px;
   background: var(--l-bg-alt);
-  font-size: 0.84rem;
+  font-size: var(--l-text-sm);
   color: var(--l-ink-soft);
 }
 
@@ -789,7 +854,7 @@
 }
 
 .landing-subheading {
-  font-size: 0.74rem;
+  font-size: var(--l-text-xs);
   font-weight: 700;
   color: var(--l-ink);
   text-transform: uppercase;
@@ -799,6 +864,16 @@
 
 .landing-subheading:first-child {
   margin-top: 0;
+}
+
+/* "By the numbers" stacks three separate data narratives (scale,
+   documented problem, trend) back to back with nothing to mark the
+   handoff between them -- a border + extra top space turns each
+   subheading into an actual section break instead of a minor pause. */
+#by-the-numbers .landing-subheading {
+  margin-top: 40px;
+  padding-top: 20px;
+  border-top: 1px solid var(--l-border);
 }
 
 .landing-chart-grid {
@@ -902,6 +977,27 @@
   box-shadow: var(--l-shadow-sm);
 }
 
+/* "How it works" -- tie the pill tabs, progress bar, and the content panel
+   together into one visible unit instead of three unrelated floating
+   pieces, so the tab metaphor (these tabs control that panel) actually
+   reads. Scoped to this group only -- Guide.tsx reuses plain .landing-detail
+   as a standalone step card and should keep its own full border/shadow. */
+.landing-tabpanel-group {
+  padding: 16px 16px 0;
+  border-radius: var(--l-radius-md);
+  border: 1px solid var(--l-border);
+  background: var(--l-bg-alt);
+}
+
+.landing-tabpanel-group .landing-detail {
+  border: none;
+  box-shadow: none;
+  border-top: 1px solid var(--l-border-strong);
+  border-radius: 0;
+  margin: 16px -16px 0;
+  padding: 22px 16px;
+}
+
 @keyframes landing-fade-up {
   from {
     opacity: 0;
@@ -981,8 +1077,7 @@
 .landing .landing-flow-tab {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 7px 12px 7px 7px;
+  padding: 7px 14px;
   border-radius: 999px;
   border: 1px solid var(--l-border);
   background: var(--l-surface);
@@ -999,31 +1094,14 @@
   border-color: var(--l-accent);
 }
 
+/* Solid fill on select, matching .landing-tab.active's role-picker tabs --
+   two different "this tab is active" languages on the same page read as
+   inconsistent components even though both are real tabs. */
 .landing .landing-flow-tab.active,
 .landing .landing-flow-tab.active:hover {
-  color: var(--l-accent);
-  border-color: var(--l-accent);
-  background: var(--l-accent-lighter);
-}
-
-.landing-flow-tab-num {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 999px;
-  background: var(--l-bg-alt);
-  border: 1px solid var(--l-border-strong);
-  font-size: 0.65rem;
-  font-weight: 700;
-  flex-shrink: 0;
-}
-
-.landing-flow-tab.active .landing-flow-tab-num {
-  background: var(--l-accent);
-  border-color: transparent;
   color: #fff;
+  background: var(--l-accent-gradient);
+  border-color: transparent;
 }
 
 .landing-flow-preview {
@@ -1049,10 +1127,45 @@
 .landing-flow-caption {
   margin: 0;
   padding: 12px 18px;
-  font-size: 0.82rem;
+  font-size: var(--l-text-sm);
   color: var(--l-ink-soft);
   border-top: 1px solid var(--l-border);
   background: var(--l-surface);
+}
+
+/* The screenshot is shrunk to fit a half-width column, which shrinks its
+   UI text below legibility -- click through to a full-size lightbox
+   instead of trying to make the inline preview itself bigger. */
+.landing-flow-preview-trigger {
+  all: unset;
+  display: block;
+  width: 100%;
+  cursor: zoom-in;
+}
+
+.landing-flow-preview-trigger:focus-visible {
+  outline: 2px solid var(--l-accent);
+  outline-offset: -2px;
+}
+
+.landing-flow-lightbox {
+  border: none;
+  border-radius: var(--l-radius-md);
+  padding: 0;
+  max-width: 95vw;
+  max-height: 95vh;
+  background: transparent;
+}
+
+.landing-flow-lightbox::backdrop {
+  background: rgba(15, 14, 10, 0.75);
+}
+
+.landing-flow-lightbox img {
+  display: block;
+  max-width: 95vw;
+  max-height: 95vh;
+  border-radius: var(--l-radius-md);
 }
 
 /* ---------------------------------------------------------------------- */

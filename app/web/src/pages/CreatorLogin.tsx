@@ -5,6 +5,10 @@ import { useWallet } from "@solana/wallet-adapter-react";
 import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
 import { loadRecentSession } from "../recentSession";
 
+function shorten(base58: string): string {
+  return `${base58.slice(0, 4)}...${base58.slice(-4)}`;
+}
+
 export default function CreatorLogin() {
   const navigate = useNavigate();
   const { publicKey } = useWallet();
@@ -25,17 +29,21 @@ export default function CreatorLogin() {
   return (
     <section className="card">
       <h2>Welcome back</h2>
-      <p className="hint">Connect the same wallet you used to create your session(s).</p>
-      <div className="row wrap" style={{ margin: "14px 0" }}>
-        <WalletMultiButton />
-      </div>
+      {!publicKey && (
+        <>
+          <p className="hint">Connect the same wallet you used to create your session(s).</p>
+          <div className="row wrap" style={{ margin: "14px 0" }}>
+            <WalletMultiButton />
+          </div>
+        </>
+      )}
       {publicKey && (
         <p className="hint">
-          Connected as <code>{publicKey.toBase58()}</code>.
+          Connected as <code>{publicKey.toBase58()}</code> -- see the wallet status in the top bar.
         </p>
       )}
       {publicKey && (
-        <button type="button" onClick={() => navigate("/dashboard/creator")} style={{ marginBottom: 14 }}>
+        <button onClick={() => navigate("/dashboard/creator")} style={{ marginBottom: 14 }}>
           View your sessions
         </button>
       )}
@@ -53,7 +61,7 @@ export default function CreatorLogin() {
       {error && <p className="hint error">{error}</p>}
       {recent && (
         <p className="hint">
-          Last session: <Link className="mono" to={`/session/${recent}`}>{recent}</Link>
+          Last session: <Link className="mono" to={`/session/${recent}`}>{shorten(recent)}</Link>
         </p>
       )}
     </section>

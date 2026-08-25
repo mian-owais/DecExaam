@@ -29,6 +29,7 @@ const paths: Record<string, string> = {
   route: "M6 19a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM18 10a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM8 17l3-6 3 3 3-6",
   database:
     "M12 5c4.4 0 8-1.1 8-2.5S16.4 0 12 0 4 1.1 4 2.5 7.6 5 12 5ZM4 2.5V19c0 1.4 3.6 2.5 8 2.5s8-1.1 8-2.5V2.5M4 8.5C4 9.9 7.6 11 12 11s8-1.1 8-2.5M4 14.5c0 1.4 3.6 2.5 8 2.5s8-1.1 8-2.5",
+  logout: "M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3",
 };
 
 export default function Icon({ name, size = 18, className }: IconProps & { name: keyof typeof paths }) {

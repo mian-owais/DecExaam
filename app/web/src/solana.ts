@@ -51,7 +51,15 @@ export const RPC_ENDPOINT = import.meta.env.VITE_RPC_ENDPOINT ?? "http://127.0.0
 // actually landed.
 const WS_ENDPOINT = import.meta.env.VITE_WS_ENDPOINT ?? "ws://127.0.0.1:8900";
 
-export const connection = new Connection(RPC_ENDPOINT, { commitment: "confirmed", wsEndpoint: WS_ENDPOINT });
+// web3.js's default confirmTransactionInitialTimeout is 30s -- too tight for
+// a devnet RPC under load, where a transaction can land well after that but
+// this Connection gives up and reports "not confirmed" anyway even though
+// it actually succeeded (the confusing case this bumps the ceiling for).
+export const connection = new Connection(RPC_ENDPOINT, {
+  commitment: "confirmed",
+  wsEndpoint: WS_ENDPOINT,
+  confirmTransactionInitialTimeout: 60_000,
+});
 
 /**
  * The minimal shape AnchorProvider actually needs to sign with -- matches
