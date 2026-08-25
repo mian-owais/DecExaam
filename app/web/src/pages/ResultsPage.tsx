@@ -104,6 +104,7 @@ export default function ResultsPage() {
   }, [derivedPubkey, candidateInput]);
 
   const { session, submission } = useTestSessionState(sessionPda, candidatePda);
+  const status = session ? statusLabel(session.status) : null;
   const [questions, setQuestions] = useState<Question[] | null>(null);
   const [paperVerified, setPaperVerified] = useState<boolean | null>(null);
 
@@ -120,7 +121,12 @@ export default function ResultsPage() {
         setQuestions(JSON.parse(new TextDecoder().decode(plaintext)) as Question[]);
       })
       .catch((err) => log(`error: failed to load question paper: ${describeError(err)}`));
-  }, [session, log]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- deliberately keyed off
+    // contentKeyRevealed (flips once, then stable) instead of `session` itself: the
+    // 2s poll in useTestSessionState hands back a brand-new `session` object every
+    // tick even when nothing changed, and depending on the whole object here would
+    // reset+refetch (visibly blinking this section) every 2 seconds forever.
+  }, [session?.contentKeyRevealed, log]);
 
   const { connection } = useConnection();
   const [provenance, setProvenance] = useState<Provenance>(null);
@@ -153,7 +159,9 @@ export default function ResultsPage() {
       setComputedHex(toHex(computed));
       setVerified(bytesEqual(computed, new Uint8Array(session.answerKeyCommitment)));
     });
-  }, [session]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed off keyRevealed
+    // (flips once, then stable), not `session` -- see the identical note above.
+  }, [session?.keyRevealed]);
 
   const [classResults, setClassResults] = useState<ClassResultRow[] | null>(null);
   const [classResultsLoading, setClassResultsLoading] = useState(false);

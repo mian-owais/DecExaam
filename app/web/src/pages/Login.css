@@ -943,8 +943,32 @@
 /* Flow chart -- clickable screenshot walkthrough on the Guide page.      */
 /* ---------------------------------------------------------------------- */
 
+.guide-columns {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 20px 40px;
+  align-items: start;
+  margin-top: 20px;
+}
+
+.guide-flow-col {
+  margin-top: 8px;
+}
+
+@media (min-width: 960px) {
+  .guide-columns {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .guide-flow-col {
+    margin-top: 0;
+    position: sticky;
+    top: 24px;
+  }
+}
+
 .landing-flowchart {
-  margin-top: 28px;
+  margin-top: 0;
 }
 
 .landing-flow-tabs {

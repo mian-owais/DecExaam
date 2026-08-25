@@ -197,24 +197,26 @@ export default function Guide() {
             ))}
           </div>
 
-          <div style={{ display: "flex", flexDirection: "column", gap: 14, marginTop: 20 }}>
-            {steps.map((s) => (
-              <div className="landing-detail" key={s.title}>
-                <span className="landing-detail-icon">
-                  <Icon name={s.icon} size={20} />
-                </span>
-                <div>
-                  <p className="landing-detail-title">{s.title}</p>
-                  <p className="landing-detail-body">{s.body}</p>
+          <div className="guide-columns">
+            <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+              {steps.map((s) => (
+                <div className="landing-detail" key={s.title}>
+                  <span className="landing-detail-icon">
+                    <Icon name={s.icon} size={20} />
+                  </span>
+                  <div>
+                    <p className="landing-detail-title">{s.title}</p>
+                    <p className="landing-detail-body">{s.body}</p>
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
 
-          <p className="landing-subheading" style={{ marginTop: 32 }}>
-            See it in action
-          </p>
-          <FlowChart items={flow} key={role} />
+            <div className="guide-flow-col">
+              <p className="landing-subheading">See it in action</p>
+              <FlowChart items={flow} key={role} />
+            </div>
+          </div>
 
           {role === "taker" && (
             <p className="landing-section-desc" style={{ marginTop: 18 }}>
