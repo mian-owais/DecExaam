@@ -239,6 +239,9 @@ h1 a {
 }
 
 .sidebar-switch-role {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   background: transparent;
   border: 1px dashed var(--nav-border);
   color: var(--nav-text-muted);

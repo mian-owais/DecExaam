@@ -21,14 +21,35 @@ interface TooltipProps {
   label?: string;
 }
 
+// One place for every chart's series colors, instead of each chart
+// hand-picking its own hex literals -- still a deliberately larger palette
+// than the UI's --l-* tokens (categorical chart series legitimately need
+// more distinguishable hues than a 12-color UI system), but at least
+// centralized so two charts don't quietly drift onto near-duplicate colors.
+const CHART_PALETTE = {
+  green: '#22C55E',
+  gray: '#6B7280',
+  gold: '#D4A017',
+  forest: '#2E7D32',
+  purple: '#6A1B9A',
+  red: '#B71C1C',
+  blue: '#3457D5',
+  crimson: '#DC2626',
+  azure: '#2563EB',
+  emerald: '#16A34A',
+  orange: '#E8720C',
+  teal: '#16A085',
+  lavender: '#7B68C4',
+} as const;
+
 /* Accountability Chart - Conviction Outcomes */
 const AccountabilityChart: React.FC = () => {
   const [isExpanded, setIsExpanded] = useState(false);
   const [hoveredSegment, setHoveredSegment] = useState<string | null>(null);
 
   const data = [
-    { name: 'Convicted', value: 87, color: '#22C55E', details: '87 of 1,000 cases' },
-    { name: 'Unresolved/Acquitted', value: 913, color: '#6B7280', details: '913 cases unresolved' },
+    { name: 'Convicted', value: 87, color: CHART_PALETTE.green, details: '87 of 1,000 cases' },
+    { name: 'Unresolved/Acquitted', value: 913, color: CHART_PALETTE.gray, details: '913 cases unresolved' },
   ];
 
   const CustomTooltip: React.FC<TooltipProps> = ({ active, payload }) => {
@@ -118,17 +139,18 @@ const AccountabilityChart: React.FC = () => {
 /* Reported Scams by Country - Horizontal bar chart */
 const StalledCasesChart: React.FC = () => {
   const [isVisible, setIsVisible] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(false);
 
   React.useEffect(() => {
     setIsVisible(true);
   }, []);
 
   const data = [
-    { country: 'Nigeria', percent: 42, fill: '#D4A017' },
-    { country: 'India', percent: 36, fill: '#2E7D32' },
-    { country: 'USA', percent: 31, fill: '#6A1B9A' },
-    { country: 'Pakistan', percent: 24, fill: '#B71C1C' },
-    { country: 'China', percent: 18, fill: '#3457D5' },
+    { country: 'Nigeria', percent: 42, fill: CHART_PALETTE.gold },
+    { country: 'India', percent: 36, fill: CHART_PALETTE.forest },
+    { country: 'USA', percent: 31, fill: CHART_PALETTE.purple },
+    { country: 'Pakistan', percent: 24, fill: CHART_PALETTE.red },
+    { country: 'China', percent: 18, fill: CHART_PALETTE.blue },
   ];
 
   const CustomTooltip: React.FC<TooltipProps> = ({ active, payload }) => {
@@ -146,13 +168,19 @@ const StalledCasesChart: React.FC = () => {
 
   return (
     <div className="chart-card-wrapper">
-      <div className="chart-header">
+      <div
+        className="chart-header-interactive"
+        onClick={() => setIsExpanded(!isExpanded)}
+        role="button"
+        tabIndex={0}
+      >
         <div>
           <h3>Reported scams by country</h3>
           <p className="chart-subtext">
             Self-reported figures -- general scam reports, not exam-specific, and no cited source
           </p>
         </div>
+        <button className="expand-btn">{isExpanded ? '−' : '+'}</button>
       </div>
 
       <ResponsiveContainer width="100%" height={280}>
@@ -185,6 +213,16 @@ const StalledCasesChart: React.FC = () => {
           <span className="stat-value">China, 18%</span>
         </div>
       </div>
+
+      {isExpanded && (
+        <div className="chart-details">
+          <p>
+            These are self-reported consumer-scam figures, not exam-fraud-specific data, and carry no cited
+            primary source -- shown for general context on how differently scam prevalence is perceived across
+            these countries, not as evidence for any of DecExam's specific claims.
+          </p>
+        </div>
+      )}
     </div>
   );
 };
@@ -214,7 +252,7 @@ const CostImpactChart: React.FC = () => {
         <div className="custom-tooltip">
           <p className="tooltip-label">{label}</p>
           {payload.map((p) => (
-            <p className="tooltip-value" key={p.dataKey} style={{ color: p.color, fontSize: '0.9rem' }}>
+            <p className="tooltip-value" key={p.dataKey} style={{ color: p.color, fontSize: 'var(--l-text-sm)' }}>
               {p.dataKey}: ${p.value}M
             </p>
           ))}
@@ -248,12 +286,12 @@ const CostImpactChart: React.FC = () => {
             label={{ value: 'Million USD', angle: -90, position: 'insideLeft', style: { fill: 'var(--l-ink-soft)', fontSize: 11 } }}
           />
           <Tooltip content={<CustomTooltip />} />
-          <Legend wrapperStyle={{ fontSize: '0.76rem' }} />
+          <Legend wrapperStyle={{ fontSize: 'var(--l-text-xs)' }} />
           <Line
             type="monotone"
             dataKey="India"
             name="India (15-yr total: $3.01B)"
-            stroke="#DC2626"
+            stroke={CHART_PALETTE.crimson}
             strokeWidth={2.5}
             dot={{ r: 3 }}
             isAnimationActive={true}
@@ -263,7 +301,7 @@ const CostImpactChart: React.FC = () => {
             type="monotone"
             dataKey="United States"
             name="United States (15-yr total: $0.94B)"
-            stroke="#2563EB"
+            stroke={CHART_PALETTE.azure}
             strokeWidth={2.5}
             dot={{ r: 3 }}
             isAnimationActive={true}
@@ -273,7 +311,7 @@ const CostImpactChart: React.FC = () => {
             type="monotone"
             dataKey="China"
             name="China (15-yr total: $0.79B)"
-            stroke="#16A34A"
+            stroke={CHART_PALETTE.emerald}
             strokeWidth={2.5}
             dot={{ r: 3 }}
             isAnimationActive={true}
@@ -341,7 +379,7 @@ const CumulativeBreachesChart: React.FC = () => {
         <div className="custom-tooltip">
           <p className="tooltip-label">{label}</p>
           {payload.map((p) => (
-            <p className="tooltip-value" key={p.dataKey} style={{ color: p.color, fontSize: '0.9rem' }}>
+            <p className="tooltip-value" key={p.dataKey} style={{ color: p.color, fontSize: 'var(--l-text-sm)' }}>
               {p.dataKey}: {p.value}
             </p>
           ))}
@@ -372,7 +410,7 @@ const CumulativeBreachesChart: React.FC = () => {
           <XAxis dataKey="year" tick={{ fill: 'var(--l-ink-soft)', fontSize: 10 }} interval={1} />
           <YAxis tick={{ fill: 'var(--l-ink-soft)', fontSize: 12 }} />
           <Tooltip content={<CustomTooltip />} />
-          <Legend wrapperStyle={{ fontSize: '0.76rem' }} />
+          <Legend wrapperStyle={{ fontSize: 'var(--l-text-xs)' }} />
           <Line
             type="monotone"
             dataKey="India"

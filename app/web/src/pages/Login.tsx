@@ -310,13 +310,13 @@ export default function Login() {
 
       <div className="landing-meta-strip">
         <span>Vol. 01 — on-chain examinations</span>
-        <span>Solana · tamper-evident · verifiable</span>
+        <span className="landing-meta-strip-sentence">Solana · tamper-evident · verifiable</span>
       </div>
 
       <header className="landing-hero">
         <div className="landing-hero-main">
           <div className="landing-hero-copy">
-            <p className="landing-eyebrow">Examinations, without the trusted middleman</p>
+            <p className="landing-eyebrow landing-eyebrow-sentence">Examinations, without the trusted centralized testing agency</p>
             <h1 className="landing-headline">
               Exams you don't have to <span className="landing-headline-italic">trust</span>
             </h1>
@@ -356,34 +356,36 @@ export default function Login() {
             <p className="landing-section-desc">
               Five steps, start to finish. Click through each one to see what actually happens on-chain.
             </p>
-            <div className="landing-tabs" role="tablist" aria-label="Exam lifecycle steps">
-              {FLOW_STEPS.map((s, i) => (
-                <button
-                  key={s.title}
-                  type="button"
-                  role="tab"
-                  aria-selected={activeStep === i}
-                  className={`landing-tab ${activeStep === i ? "active" : ""}`}
-                  onClick={() => setActiveStep(i)}
-                >
-                  <span className="landing-tab-num">{i + 1}</span>
-                  {s.title}
-                </button>
-              ))}
-            </div>
-            <div className="landing-progress-track">
-              <div
-                className="landing-progress-fill"
-                style={{ width: `${((activeStep + 1) / FLOW_STEPS.length) * 100}%` }}
-              />
-            </div>
-            <div className="landing-detail" key={activeStep} role="tabpanel">
-              <span className="landing-detail-icon">
-                <Icon name={step.icon} size={20} />
-              </span>
-              <div>
-                <p className="landing-detail-title">{step.title}</p>
-                <p className="landing-detail-body">{step.body}</p>
+            <div className="landing-tabpanel-group">
+              <div className="landing-tabs" role="tablist" aria-label="Exam lifecycle steps">
+                {FLOW_STEPS.map((s, i) => (
+                  <button
+                    key={s.title}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeStep === i}
+                    className={`landing-tab ${activeStep === i ? "active" : ""}`}
+                    onClick={() => setActiveStep(i)}
+                  >
+                    <span className="landing-tab-num">{i + 1}</span>
+                    {s.title}
+                  </button>
+                ))}
+              </div>
+              <div className="landing-progress-track">
+                <div
+                  className="landing-progress-fill"
+                  style={{ width: `${((activeStep + 1) / FLOW_STEPS.length) * 100}%` }}
+                />
+              </div>
+              <div className="landing-detail" key={activeStep} role="tabpanel">
+                <span className="landing-detail-icon">
+                  <Icon name={step.icon} size={20} />
+                </span>
+                <div>
+                  <p className="landing-detail-title">{step.title}</p>
+                  <p className="landing-detail-body">{step.body}</p>
+                </div>
               </div>
             </div>
           </div>

@@ -141,6 +141,7 @@ export default function Layout() {
         {nav}
         <div className="sidebar-logout">
           <button type="button" onClick={logout} className="sidebar-switch-role">
+            <Icon name="logout" size={17} />
             Logout
           </button>
         </div>

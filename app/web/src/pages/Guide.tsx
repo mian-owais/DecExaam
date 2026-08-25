@@ -168,7 +168,7 @@ export default function Guide() {
           <Link to="/" className="landing-logo" style={{ textDecoration: "none" }}>
             <span className="landing-logo-mark">D</span>DecExam
           </Link>
-          <Link to="/login" className="landing-nav-cta">
+          <Link to="/login" className="landing-btn-outline landing-btn-sm">
             Back to home
           </Link>
         </div>
@@ -213,7 +213,7 @@ export default function Guide() {
             </div>
 
             <div className="guide-flow-col">
-              <p className="landing-subheading">See it in action</p>
+              <p className="landing-subheading landing-subheading-sentence">See it in action</p>
               <FlowChart items={flow} key={role} />
             </div>
           </div>

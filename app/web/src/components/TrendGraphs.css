@@ -57,7 +57,7 @@
 
 .chart-header-interactive h3,
 .chart-header h3 {
-  font-size: 0.95rem;
+  font-size: var(--l-text-md);
   font-weight: 700;
   color: var(--l-ink);
   margin: 0 0 8px;
@@ -65,25 +65,24 @@
 }
 
 .chart-subtext {
-  font-size: 0.82rem;
+  font-size: var(--l-text-sm);
   color: var(--l-ink-soft);
   margin: 0;
   font-weight: 500;
 }
 
 .expand-btn {
+  /* border-radius/font-weight/cursor come from the shared button base in
+     Login.css (the only page that renders these charts). */
   display: flex;
   align-items: center;
   justify-content: center;
   width: 32px;
   height: 32px;
-  border-radius: 8px;
   background: var(--l-bg-alt);
   border: 1px solid var(--l-border);
   color: var(--l-ink-soft);
   font-size: 1.4rem;
-  font-weight: 700;
-  cursor: pointer;
   transition: all 0.2s var(--l-ease);
   flex-shrink: 0;
   margin-left: 16px;
@@ -142,7 +141,7 @@
 }
 
 .stat-label {
-  font-size: 0.76rem;
+  font-size: var(--l-text-xs);
   font-weight: 600;
   color: var(--l-ink-soft);
   text-transform: uppercase;
@@ -150,7 +149,7 @@
 }
 
 .stat-value {
-  font-size: 1.4rem;
+  font-size: var(--l-text-xl);
   font-weight: 800;
   color: var(--l-ink);
   letter-spacing: -0.01em;
@@ -176,7 +175,7 @@
 }
 
 .chart-details p {
-  font-size: 0.85rem;
+  font-size: var(--l-text-sm);
   color: var(--l-ink-soft);
   margin: 0 0 12px;
   line-height: 1.6;
@@ -215,7 +214,7 @@
 }
 
 .tooltip-label {
-  font-size: 0.80rem;
+  font-size: var(--l-text-xs);
   font-weight: 600;
   color: rgba(255, 255, 255, 0.7);
   margin: 0 0 6px;
@@ -224,14 +223,14 @@
 }
 
 .tooltip-value {
-  font-size: 1.1rem;
+  font-size: var(--l-text-lg);
   font-weight: 800;
   color: #fff;
   margin: 0 0 4px;
 }
 
 .tooltip-delta {
-  font-size: 0.78rem;
+  font-size: var(--l-text-xs);
   color: rgba(109, 94, 248, 0.9);
   margin: 0;
 }
@@ -270,7 +269,7 @@
   .chart-stat {
     padding: 10px 12px;
     min-width: 120px;
-    font-size: 0.85rem;
+    font-size: var(--l-text-sm);
   }
 
   .chart-stat.hero-stat {
@@ -278,15 +277,15 @@
   }
 
   .stat-label {
-    font-size: 0.70rem;
+    font-size: var(--l-text-2xs);
   }
 
   .stat-value {
-    font-size: 1.2rem;
+    font-size: var(--l-text-lg);
   }
 
   .chart-subtext {
-    font-size: 0.78rem;
+    font-size: var(--l-text-xs);
   }
 
   .recharts-legend {
@@ -304,7 +303,7 @@
   }
 
   .chart-header-interactive h3 {
-    font-size: 0.88rem;
+    font-size: var(--l-text-sm);
   }
 
   .chart-footer {
@@ -324,6 +323,6 @@
   }
 
   .tooltip-value {
-    font-size: 1rem;
+    font-size: var(--l-text-md);
   }
 }
