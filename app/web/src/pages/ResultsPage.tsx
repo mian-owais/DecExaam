@@ -168,7 +168,7 @@ export default function ResultsPage() {
 
   useEffect(() => {
     setClassResults(null);
-    if (!sessionPda || !session || statusLabel(session.status) !== "completed") return;
+    if (!sessionPda || !session || status !== "completed") return;
     setClassResultsLoading(true);
     listRegistrations(sessionPda)
       .then(async (roster) => {
@@ -197,7 +197,10 @@ export default function ResultsPage() {
       })
       .catch((err) => log(`error: ${describeError(err)}`))
       .finally(() => setClassResultsLoading(false));
-  }, [sessionPda, session, log]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed off the derived
+    // `status` string (changes rarely, stable once "completed"), not `session` -- see
+    // the identical note above.
+  }, [sessionPda, status, log]);
 
   const handleDownloadClassResults = () => {
     if (!classResults || !sessionPda) return;
