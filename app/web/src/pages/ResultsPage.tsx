@@ -220,7 +220,6 @@ export default function ResultsPage() {
     );
   }
 
-  const status = session ? statusLabel(session.status) : null;
   const rollNumber = parseRoll(rollInput);
 
   return (
