@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import * as anchor from "@coral-xyz/anchor";
 import { PublicKey } from "@solana/web3.js";
@@ -14,8 +14,6 @@ import { encryptPaper } from "../paperCrypto";
 import { storage } from "../storage";
 import { describeError, programFor, sha256, testSessionPda } from "../solana";
 import { MAX_QUESTIONS, type Question, type QuestionType } from "../questionTypes";
-import { estimateSessionCost } from "../rentEstimate";
-import { KeyValueList, KeyValueRow } from "../components/KeyValue";
 
 // Mirrors MAX_SESSION_NAME_LEN in programs/decexam/src/state.rs.
 const MAX_SESSION_NAME_LEN = 80;
@@ -91,21 +89,6 @@ export default function CreateSession() {
 
   const startDate = startDateTime ? new Date(startDateTime) : null;
   const startDateValid = !!startDate && !Number.isNaN(startDate.getTime());
-
-  // Live estimate so "fewer questions" is a lever the creator actually
-  // sees while building the exam, not just something discovered after the
-  // fact -- CandidateSubmission (per-student rent) scales linearly with
-  // both question count and the byte-cap the answer key actually needs.
-  const costEstimate = useMemo(
-    () =>
-      estimateSessionCost({
-        numSigners: Math.max(1, splitTokens(signersText).length || 1),
-        questionCount: drafts.length,
-        answerByteCap: computeAnswerByteCap(drafts.map((d) => d.answerKey)),
-        nameLen: sessionName.trim().length,
-      }),
-    [drafts, signersText, sessionName]
-  );
 
   const updateDraft = (i: number, draft: Draft) =>
     setDrafts((ds) => ds.map((d, di) => (di === i ? draft : d)));
@@ -313,19 +296,6 @@ export default function CreateSession() {
             + True/False
           </button>
         </div>
-      </section>
-
-      <section className="card">
-        <h2>Estimated on-chain cost</h2>
-        <p className="hint">
-          Rent-exempt storage cost at mainnet prices (devnet SOL is free) -- fewer questions is the main lever.
-        </p>
-        <KeyValueList>
-          <KeyValueRow label="You pay (session + roster, once)">{costEstimate.creatorSol.toFixed(4)} SOL</KeyValueRow>
-          <KeyValueRow label="Each student pays (their own submission)">
-            {costEstimate.perStudentSol.toFixed(4)} SOL
-          </KeyValueRow>
-        </KeyValueList>
       </section>
 
       <section className="card">
