@@ -822,13 +822,14 @@ a {
 
 .log-fab {
   position: fixed;
-  /* .app caps out at 1080px and centers itself -- past that width, a
-     viewport-pinned right offset drifts into the empty margin past the
-     content column's real edge and reads as unrelated to it. This tracks
-     the content edge once the viewport is wider than the content, and
-     falls back to the plain 22px viewport pin below that (max() picks
-     whichever is larger, and the calc() term goes negative there). */
-  right: max(22px, calc((100vw - 1080px) / 2 + 22px));
+  /* Plain viewport-corner pin. An earlier attempt tried to track .app's
+     1080px content column instead, on the theory that .app centers itself
+     in the full viewport past that width -- true on the sidebar-less
+     landing page, but .log-fab only ever renders inside the in-app shell,
+     where .app centers within .shell-main (viewport minus the sidebar),
+     not the viewport itself. That mismatch left the button ~145px short of
+     the sidebar's width, floating well short of the real right edge. */
+  right: 22px;
   bottom: 22px;
   width: 48px;
   height: 48px;
@@ -1019,6 +1020,19 @@ ul {
 
 .table-scroll table {
   min-width: 480px;
+}
+
+/* Fixed column widths (via <colgroup>) so widening the actions cell to
+   properly space "Open" from "Delete" can't rob width from the other
+   columns the way auto table layout does -- every other table on the app
+   still uses plain auto layout, this one just has a real fixed action-row
+   button that needs room of its own. */
+.sessions-table {
+  table-layout: fixed;
+}
+
+.sessions-table td:last-child {
+  white-space: nowrap;
 }
 
 table {

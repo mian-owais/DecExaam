@@ -173,7 +173,14 @@ export default function CreatorDashboard() {
         )}
         {sessions !== null && sessions.length > 0 && (
           <div className="table-scroll">
-            <table>
+            <table className="sessions-table">
+              <colgroup>
+                <col style={{ width: "34%" }} />
+                <col style={{ width: "16%" }} />
+                <col style={{ width: "16%" }} />
+                <col style={{ width: "14%" }} />
+                <col style={{ width: "20%" }} />
+              </colgroup>
               <tbody>
                 {sessions.map((s) => {
                   const key = s.pubkey.toBase58();
@@ -202,7 +209,7 @@ export default function CreatorDashboard() {
                             type="button"
                             disabled={deletingKey === key}
                             onClick={() => handleDelete(s.pubkey, s.account.name, stat)}
-                            style={{ borderColor: "var(--danger-border)", color: "var(--danger)" }}
+                            style={{ borderColor: "var(--danger-border)", color: "var(--danger)", marginLeft: 16 }}
                           >
                             {deletingKey === key ? "Closing…" : "Delete"}
                           </button>
