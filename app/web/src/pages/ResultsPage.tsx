@@ -226,8 +226,12 @@ export default function ResultsPage() {
     <>
       <section className="card">
         <h2>Results</h2>
-        <p className="mono">{sessionPda.toBase58()}</p>
-        <label>
+        <KeyValueList>
+          <KeyValueRow label="Session">
+            <span className="mono">{sessionPda.toBase58()}</span>
+          </KeyValueRow>
+        </KeyValueList>
+        <label className="row">
           Roll number
           <input
             value={rollInput}
@@ -256,6 +260,118 @@ export default function ResultsPage() {
           />
         </details>
       </section>
+
+      {status !== "completed" && (
+        <section className="card">
+          <p>Results aren't available yet -- waiting for the answer key to be revealed (status: {status ?? "..."}).</p>
+        </section>
+      )}
+
+      {status === "completed" && candidatePda && (
+        <section className="card">
+          <h2>Your score</h2>
+          {!submission ? (
+            <p>no submission found for this candidate</p>
+          ) : !submission.scored ? (
+            <p>submission exists but hasn't been scored yet -- ask the authority to score it from the dashboard.</p>
+          ) : !questions ? (
+            <p>loading question paper...</p>
+          ) : (
+            <>
+              <div className="score-hero">
+                <span className="score-hero-value">
+                  {submission.score}
+                  <span className="score-hero-total">/{questions.length}</span>
+                </span>
+                <Badge tone={submission.score === questions.length ? "success" : "accent"}>
+                  {Math.round((submission.score / questions.length) * 100)}%
+                </Badge>
+              </div>
+              {rollNumber !== null && (
+                <p>
+                  <Link to={`/session/${sessionPda.toBase58()}/certificate?roll=${rollNumber}`}>
+                    View certificate
+                  </Link>
+                </p>
+              )}
+              <div className="table-scroll">
+                <table>
+                  <tbody>
+                    {questions.map((q, i) => {
+                      const answerBytes = new Uint8Array(submission.answers[i] ?? []);
+                      const raw = decodeAnswer(q, answerBytes);
+                      const accepted = session?.revealedAnswerKey[i]?.accepted ?? [];
+                      const correct = accepted.some(
+                        (a) => a.length === answerBytes.length && a.every((b, bi) => b === answerBytes[bi])
+                      );
+                      return (
+                        <tr key={i}>
+                          <td>Q{i + 1}</td>
+                          <td>{q.prompt}</td>
+                          <td>{describeRawAnswer(q, raw)}</td>
+                          <td>
+                            <Badge tone={correct ? "success" : "danger"}>{correct ? "correct" : "incorrect"}</Badge>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </section>
+      )}
+
+      {status === "completed" && (
+        <section className="card">
+          <h2>Class results</h2>
+          <p className="hint">
+            Every registered student's score in one place -- no roll number needed, visible to anyone with this
+            link. Download it as a single file to publish or archive.
+          </p>
+          {classResultsLoading && <p className="hint">loading...</p>}
+          {!classResultsLoading && classResults && classResults.length === 0 && (
+            <p className="hint">no students registered for this session.</p>
+          )}
+          {!classResultsLoading && classResults && classResults.length > 0 && (
+            <>
+              <button type="button" onClick={handleDownloadClassResults} style={{ marginBottom: 12 }}>
+                Download results (CSV)
+              </button>
+              <div className="table-scroll">
+                <table>
+                  <tbody>
+                    {classResults.map((r) => (
+                      <tr key={r.rollNumber}>
+                        <td>{r.rollNumber}</td>
+                        <td>{r.name}</td>
+                        <td>
+                          {r.scored ? (
+                            <>
+                              {r.score}/{r.questionCount}{" "}
+                              <span className="hint" style={{ margin: 0 }}>
+                                ({Math.round(((r.score ?? 0) / r.questionCount) * 100)}%)
+                              </span>
+                            </>
+                          ) : (
+                            <Badge tone="neutral">not scored yet</Badge>
+                          )}
+                        </td>
+                        <td>
+                          <Link className="table-link" to={`/session/${sessionPda.toBase58()}/results?roll=${r.rollNumber}`}>
+                            details
+                          </Link>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </section>
+      )}
 
       {session && (
         <section className="card">
@@ -361,114 +477,6 @@ export default function ResultsPage() {
         </section>
       )}
 
-      {status !== "completed" && (
-        <section className="card">
-          <p>Results aren't available yet -- waiting for the answer key to be revealed (status: {status ?? "..."}).</p>
-        </section>
-      )}
-
-      {status === "completed" && candidatePda && (
-        <section className="card">
-          {!submission ? (
-            <p>no submission found for this candidate</p>
-          ) : !submission.scored ? (
-            <p>submission exists but hasn't been scored yet -- ask the authority to score it from the dashboard.</p>
-          ) : !questions ? (
-            <p>loading question paper...</p>
-          ) : (
-            <>
-              <div className="score-hero">
-                <span className="score-hero-value">
-                  {submission.score}
-                  <span className="score-hero-total">/{questions.length}</span>
-                </span>
-                <Badge tone={submission.score === questions.length ? "success" : "accent"}>
-                  {Math.round((submission.score / questions.length) * 100)}%
-                </Badge>
-              </div>
-              {rollNumber !== null && (
-                <p>
-                  <Link to={`/session/${sessionPda.toBase58()}/certificate?roll=${rollNumber}`}>
-                    View certificate
-                  </Link>
-                </p>
-              )}
-              <div className="table-scroll">
-                <table>
-                  <tbody>
-                    {questions.map((q, i) => {
-                      const answerBytes = new Uint8Array(submission.answers[i] ?? []);
-                      const raw = decodeAnswer(q, answerBytes);
-                      const accepted = session?.revealedAnswerKey[i]?.accepted ?? [];
-                      const correct = accepted.some(
-                        (a) => a.length === answerBytes.length && a.every((b, bi) => b === answerBytes[bi])
-                      );
-                      return (
-                        <tr key={i}>
-                          <td>Q{i + 1}</td>
-                          <td>{q.prompt}</td>
-                          <td>{describeRawAnswer(q, raw)}</td>
-                          <td>
-                            <Badge tone={correct ? "success" : "danger"}>{correct ? "correct" : "incorrect"}</Badge>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          )}
-        </section>
-      )}
-
-      {status === "completed" && (
-        <section className="card">
-          <h2>Class results</h2>
-          <p className="hint">
-            Every registered student's score in one place -- no roll number needed, visible to anyone with this
-            link. Download it as a single file to publish or archive.
-          </p>
-          {classResultsLoading && <p className="hint">loading...</p>}
-          {!classResultsLoading && classResults && classResults.length === 0 && (
-            <p className="hint">no students registered for this session.</p>
-          )}
-          {!classResultsLoading && classResults && classResults.length > 0 && (
-            <>
-              <button type="button" onClick={handleDownloadClassResults} style={{ marginBottom: 12 }}>
-                Download results (CSV)
-              </button>
-              <div className="table-scroll">
-                <table>
-                  <tbody>
-                    {classResults.map((r) => (
-                      <tr key={r.rollNumber}>
-                        <td>{r.rollNumber}</td>
-                        <td>{r.name}</td>
-                        <td>
-                          {r.scored ? (
-                            <>
-                              {r.score}/{r.questionCount}{" "}
-                              <span className="hint" style={{ margin: 0 }}>
-                                ({Math.round(((r.score ?? 0) / r.questionCount) * 100)}%)
-                              </span>
-                            </>
-                          ) : (
-                            <Badge tone="neutral">not scored yet</Badge>
-                          )}
-                        </td>
-                        <td>
-                          <Link to={`/session/${sessionPda.toBase58()}/results?roll=${r.rollNumber}`}>details</Link>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          )}
-        </section>
-      )}
     </>
   );
 }

@@ -364,6 +364,16 @@ h1 a {
   overflow-x: auto;
   scrollbar-width: none;
 }
+
+/* Groups the wallet-adapter connect button with the pubkey/balance/faucet
+   chip as one visual unit, distinct from the unrelated validator-health
+   pill beside it -- previously three separately-styled elements sitting
+   only a flex `gap` apart, with nothing marking which ones went together. */
+.wallet-cluster {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .topbar-status-row::-webkit-scrollbar {
   display: none;
 }
@@ -419,6 +429,16 @@ p:last-child {
 
 a {
   color: var(--accent-2);
+}
+
+/* Expands a link's hit area without disturbing surrounding layout --
+   margin cancels the padding back out of flow. Used for compact inline
+   table links (e.g. Class results' "details") that would otherwise inherit
+   nothing but their own text line-height as a click target. */
+.table-link {
+  display: inline-block;
+  padding: 10px 6px;
+  margin: -10px -6px;
 }
 
 .mono {
@@ -802,7 +822,13 @@ a {
 
 .log-fab {
   position: fixed;
-  right: 22px;
+  /* .app caps out at 1080px and centers itself -- past that width, a
+     viewport-pinned right offset drifts into the empty margin past the
+     content column's real edge and reads as unrelated to it. This tracks
+     the content edge once the viewport is wider than the content, and
+     falls back to the plain 22px viewport pin below that (max() picks
+     whichever is larger, and the calc() term goes negative there). */
+  right: max(22px, calc((100vw - 1080px) / 2 + 22px));
   bottom: 22px;
   width: 48px;
   height: 48px;
@@ -1841,7 +1867,7 @@ ul.log li:first-child {
 .session-id-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
   margin-bottom: 16px;
 }
 

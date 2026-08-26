@@ -421,10 +421,22 @@ export default function SessionDashboard() {
   const secondsUntilStart = startTimeNum !== null && now !== null ? startTimeNum - now : null;
   const secondsLeftInExam =
     startTimeNum !== null && durationNum !== null && now !== null ? startTimeNum + durationNum - now : null;
-  const stepIndex = Math.max(
-    LIFECYCLE_STEPS.findIndex((s) => s.key === status),
-    0
-  );
+  // On-chain `TestStatus::Completed` only means "answer key revealed and
+  // verified" (see state.rs) -- scoring submissions and issuing
+  // certificates are separate instructions that can still be outstanding
+  // even once `status` already reads "completed". `finalizeDone` is the
+  // actual "nothing left to do" signal: every registered student has a
+  // certificate. Using raw `status` alone for the badge/stepper made them
+  // claim "done" while "Next required action: Finalize results" was still
+  // showing right below -- two genuinely conflicting signals for the same
+  // moment.
+  const finalizeDone = !!stats && roster.length > 0 && stats.certificatesIssued >= roster.length;
+  const stepIndex = finalizeDone
+    ? LIFECYCLE_STEPS.length
+    : Math.max(
+        LIFECYCLE_STEPS.findIndex((s) => s.key === status),
+        0
+      );
   const base = `/session/${sessionPda.toBase58()}`;
   const timeReached = startTimeNum !== null && now !== null ? now >= startTimeNum : false;
   const approvalsMet = session ? approvalsCount >= session.threshold : false;
@@ -493,28 +505,33 @@ export default function SessionDashboard() {
         {
           key: "finalize",
           title: "Finalize results",
-          state: status === "ended" || status === "completed" ? "current" : "locked",
-          reason:
-            status === "ended" || status === "completed"
+          state: finalizeDone ? "done" : status === "ended" || status === "completed" ? "current" : "locked",
+          reason: finalizeDone
+            ? "All registered students have been scored and certified."
+            : status === "ended" || status === "completed"
               ? `${roster.length} student${roster.length === 1 ? "" : "s"} registered -- reveals the answer key, scores submissions, and issues certificates.`
               : "Available once the examination has ended.",
           primary: {
             label: `Finalize (${roster.length} registered)`,
             onClick: handleFinalizeAll,
-            disabled: busy || !connected || !(status === "ended" || status === "completed"),
+            disabled: busy || !connected || finalizeDone || !(status === "ended" || status === "completed"),
           },
         },
       ]
     : [];
 
-  const currentStep = steps.find((s) => s.state === "current") ?? steps[steps.length - 1];
+  const currentStep = steps.find((s) => s.state === "current");
 
   return (
     <>
       <section className="card">
         <div className="session-header-row">
           <h2 style={{ marginBottom: 4 }}>{session?.name || "Session dashboard"}</h2>
-          {status && <Badge tone={statusTone(status)}>{status}</Badge>}
+          {status && (
+            <Badge tone={finalizeDone ? "success" : statusTone(status)}>
+              {finalizeDone ? "completed" : status === "completed" ? "key revealed" : status}
+            </Badge>
+          )}
         </div>
         <div className="session-id-row">
           <span className="mono">{shorten(sessionPda.toBase58())}</span>
@@ -523,7 +540,7 @@ export default function SessionDashboard() {
           </button>
         </div>
 
-        {session && (
+        {session && currentStep && (
           <div className="action-current">
             <div className="action-current-head">
               <Badge tone="accent">Next required action</Badge>
@@ -535,6 +552,18 @@ export default function SessionDashboard() {
             <button disabled={currentStep.primary.disabled} onClick={currentStep.primary.onClick}>
               {currentStep.primary.label}
             </button>
+          </div>
+        )}
+
+        {session && !currentStep && (
+          <div className="action-current">
+            <div className="action-current-head">
+              <Badge tone="success">All done</Badge>
+            </div>
+            <h3 style={{ marginBottom: 4 }}>Nothing left to do</h3>
+            <p className="hint" style={{ marginBottom: 0 }}>
+              Every lifecycle step is complete, and results are finalized for all registered students.
+            </p>
           </div>
         )}
 
@@ -557,7 +586,7 @@ export default function SessionDashboard() {
           </div>
           <div className="hero-stat">
             <span className="hero-stat-value">{session ? `${approvalsCount}/${session.threshold}` : "-"}</span>
-            <span className="hero-stat-label">Unlock approvals</span>
+            <span className="hero-stat-label">Approvals</span>
           </div>
           <div className="hero-stat">
             <span className="hero-stat-value">
@@ -614,7 +643,7 @@ export default function SessionDashboard() {
           <>
             <ul className="action-step-list">
               {steps
-                .filter((s) => s.key !== currentStep.key)
+                .filter((s) => !currentStep || s.key !== currentStep.key)
                 .map((s) => (
                   <li key={s.key} className={`action-step action-step-${s.state}`}>
                     <div className="action-step-info">

@@ -162,8 +162,12 @@ export default function Layout() {
               <span className={`pill ${healthy ? "ok" : "bad"}`}>
                 validator: {healthy === null ? "checking..." : healthy ? "connected" : "unreachable"}
               </span>
-              {showWallet && <WalletMultiButton />}
-              {showWallet && <WalletCard />}
+              {showWallet && (
+                <div className="wallet-cluster">
+                  <WalletMultiButton />
+                  <WalletCard />
+                </div>
+              )}
             </div>
           )}
         </div>
