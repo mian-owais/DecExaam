@@ -6,7 +6,11 @@ use crate::events::AnswerKeyRevealed;
 use crate::state::*;
 
 /// Authority reveals the accepted-answer table in one or more chunks after
-/// the exam window has closed. Chunks must arrive strictly in order
+/// the exam window has closed. Multi-sig only ever gates `unlock_session`
+/// (see `unlock_session.rs`) -- every other action, including this one, is
+/// the sole session authority's call, so no `reveal_approvals` threshold is
+/// required here (`approve_reveal` still exists and is harmless to call,
+/// it just no longer gates anything). Chunks must arrive strictly in order
 /// (`start_index` must equal how many questions have been revealed so
 /// far). Once the table is complete, the program independently recomputes
 /// sha256(borsh(table) || salt) and rejects the reveal unless it matches
@@ -27,10 +31,6 @@ pub fn handler(
     require!(
         test_session.status == TestStatus::Ended,
         DecExamError::TestNotEnded
-    );
-    require!(
-        (test_session.reveal_approvals.len() as u8) >= test_session.threshold,
-        DecExamError::RevealApprovalsNotMet
     );
     require!(
         start_index as usize == test_session.revealed_answer_key.len(),

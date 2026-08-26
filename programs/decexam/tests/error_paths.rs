@@ -361,39 +361,10 @@ fn approve_reveal_rejects_double_approval() {
     assert_error(res, DecExamError::AlreadyApproved);
 }
 
-#[test]
-fn reveal_answer_key_rejects_without_reveal_approvals() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    ctx.unlock_fully();
-    let candidate = ctx.new_candidate();
-    ctx.submit_answer(&candidate, 0, vec![1]).unwrap();
-    ctx.end_test_after_window();
-
-    let table = ctx.answer_key_table.clone();
-    let salt = ctx.salt;
-    let authority = ctx.authority.insecure_clone();
-    // No approve_reveal calls at all -- 0 of threshold 2.
-    let res = ctx.reveal_key_chunk_no_approve_as(&authority, 0, table, salt);
-    assert_error(res, DecExamError::RevealApprovalsNotMet);
-}
-
-#[test]
-fn reveal_answer_key_rejects_partial_reveal_approvals() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    ctx.unlock_fully();
-    let candidate = ctx.new_candidate();
-    ctx.submit_answer(&candidate, 0, vec![1]).unwrap();
-    ctx.end_test_after_window();
-
-    let res = ctx.approve_reveal(0); // only 1 of 2 required
-    assert!(res.is_ok());
-
-    let table = ctx.answer_key_table.clone();
-    let salt = ctx.salt;
-    let authority = ctx.authority.insecure_clone();
-    let res = ctx.reveal_key_chunk_no_approve_as(&authority, 0, table, salt);
-    assert_error(res, DecExamError::RevealApprovalsNotMet);
-}
+// reveal_answer_key no longer has a reveal_approvals threshold to reject on
+// (multi-sig only ever gates unlock_session) -- see
+// happy_path.rs::reveal_answer_key_succeeds_without_reveal_approvals for the
+// corresponding success-case coverage.
 
 #[test]
 fn initialize_rejects_invalid_threshold() {

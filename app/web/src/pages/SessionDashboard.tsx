@@ -256,86 +256,36 @@ export default function SessionDashboard() {
       handleEndTest
     );
 
-  // Combines approve_reveal (if useful) + reveal + score + certify into one
-  // batched wallet approval, instead of up to four separate ones. Safe to
-  // pack in this order because Solana executes instructions within (and
-  // across, since sendInBatches awaits each transaction before sending the
-  // next) a batch strictly in sequence -- reveal_answer_key's
-  // `reveal_approvals.len() >= threshold` check sees this wallet's own
-  // approve_reveal from earlier in the very same transaction, the same way
-  // score_submission's `key_revealed` check and issue_certificate's
-  // `submission.scored` check see the mutations just before them.
-  //
-  // This is also the *only* UI entry point for approve_reveal -- there's no
-  // separate button. A co-signer who isn't the session authority can't
-  // reveal/score/certify anyway (those are authority-gated), so for them
-  // this just casts their approval and stops; the authority finishes the
-  // job with their own click once threshold is met. Re-runnable: every
-  // step is skipped if already done, so retrying after a partial failure
-  // (or a still-short approval threshold) just picks up where it left off.
+  // Combines reveal + score + certify into one batched wallet approval.
+  // Multi-sig only ever gates unlock_session -- reveal_answer_key needs no
+  // signer approvals at all, so this is purely an authority action; a
+  // connected wallet that isn't the session authority has nothing to do
+  // here (reveal/score/certify are all authority-gated on-chain too).
+  // Re-runnable: every step is skipped if already done, so retrying after
+  // a partial failure just picks up where it left off.
   const handleFinalizeAll = async () => {
     setBusy(true);
     const title = "Finalize results";
-    const summary = [
-      "Cast this wallet's reveal approval, if it's a configured signer and hasn't approved yet",
-      "Once threshold is met, reveal the answer key on-chain",
-      "Score every submitted student and issue their certificates",
-    ];
+    const summary = ["Reveal the answer key on-chain", "Score every submitted student and issue their certificates"];
     setModal({ title, summary, phase: { kind: "awaiting-wallet" }, retry: handleFinalizeAll });
     try {
       const { program, publicKey, wallet } = requireProgram();
       if (!sessionPda) throw new Error("invalid session");
       if (!session) throw new Error("session not loaded");
 
+      const isAuthority = session.authority.equals(publicKey);
+      if (!isAuthority) {
+        const message = "Only the session authority can finalize results.";
+        log(`info: ${message}`, { silent: true });
+        setModal({ title, summary, phase: { kind: "info", message }, retry: handleFinalizeAll });
+        return;
+      }
+
       const instructions: TransactionInstruction[] = [];
       const willReveal = !session.keyRevealed;
-      const isAuthority = session.authority.equals(publicKey);
       const signatures: string[] = [];
 
       if (willReveal) {
-        const isSigner = session.signers.some((s) => s.equals(publicKey));
-        const alreadyApprovedReveal = session.revealApprovals.some((a) => a.equals(publicKey));
-        let projectedApprovals = session.revealApprovals.length;
-
-        if (isSigner && !alreadyApprovedReveal) {
-          instructions.push(
-            await program.methods.approveReveal().accounts({ signer: publicKey, testSession: sessionPda }).instruction()
-          );
-          projectedApprovals += 1;
-        }
-
-        // Only the authority can actually submit reveal_answer_key (and
-        // score/certify after it), regardless of who's approved -- so a
-        // non-authority signer stops here even if their own approval just
-        // crossed the threshold; the authority finishes it from their end.
-        if (!isAuthority || projectedApprovals < session.threshold) {
-          let message: string;
-          if (instructions.length > 0) {
-            await sendInBatches(wallet, instructions, 10, (sig) => signatures.push(sig));
-            message =
-              `Approved reveal as connected wallet (${projectedApprovals}/${session.threshold}).` +
-              (isAuthority
-                ? " Ask more signers to approve, then Finalize again."
-                : " The session authority will finish finalizing once threshold is met.");
-            refresh();
-            refreshStats();
-          } else if (!isAuthority && !isSigner) {
-            message = "Connected wallet is neither the session authority nor a configured signer -- nothing to do here.";
-          } else {
-            message =
-              `Not enough reveal approvals yet (${session.revealApprovals.length}/${session.threshold}) -- ` +
-              "connect an authorized signer wallet and click Finalize to add its approval.";
-          }
-          log(`info: ${message}`, { silent: true });
-          setModal({
-            title,
-            summary,
-            phase: { kind: "info", message, signatures: signatures.length ? signatures : undefined },
-            retry: handleFinalizeAll,
-          });
-          return;
-        }
-
         const saved = loadAnswerKey(sessionPda);
         if (!saved) throw new Error("answer key only known in the browser that created this session");
         const table = saved.answerKey.map((entry) => ({
@@ -627,13 +577,9 @@ export default function SessionDashboard() {
                     {session.keyRevealed ? "Revealed" : "Encrypted"}
                   </Badge>
                 </div>
-                <ApprovalProgress
-                  label="Reveal approvals"
-                  signers={session.signers}
-                  approvals={session.revealApprovals}
-                  threshold={session.threshold}
-                  connectedPubkey={publicKey}
-                />
+                <p className="hint" style={{ margin: 0 }}>
+                  Revealed by the session authority alone -- no signer approvals needed for this step.
+                </p>
               </div>
             )}
           </div>

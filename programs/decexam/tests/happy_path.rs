@@ -254,21 +254,20 @@ fn content_key_reveals_after_unlock() {
     assert_eq!(session.questions_decryption_key, ctx.content_key);
 }
 
-/// `reveal_answer_key` requires threshold `approve_reveal` approvals, same
-/// as `unlock_session` requires threshold `approve_unlock` approvals --
-/// this is the multi-sig extension covering the program's most sensitive
-/// action.
+/// Multi-sig only ever gates `unlock_session` -- every other action,
+/// including `reveal_answer_key`, is the sole session authority's call and
+/// needs no `reveal_approvals` at all.
 #[test]
-fn reveal_answer_key_succeeds_once_reveal_threshold_met() {
+fn reveal_answer_key_succeeds_without_reveal_approvals() {
     let mut ctx = common::new_session(3, 2, 1, 60, 0);
     ctx.unlock_fully();
     let candidate = ctx.new_candidate();
     ctx.submit_answer(&candidate, 0, vec![1]).unwrap();
     ctx.end_test_after_window();
 
-    ctx.approve_reveal_fully();
+    // No approve_reveal calls at all.
     let res = ctx.reveal_key();
-    assert!(res.is_ok(), "reveal_answer_key failed once threshold met: {res:?}");
+    assert!(res.is_ok(), "reveal_answer_key failed with zero reveal approvals: {res:?}");
     assert!(ctx.session().key_revealed);
 }
 

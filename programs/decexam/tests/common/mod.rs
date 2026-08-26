@@ -645,14 +645,11 @@ impl TestCtx {
     }
 
     /// Same as `reveal_key_chunk` but signed by an arbitrary keypair, for
-    /// testing the authority check. Best-effort approves the reveal with
-    /// `threshold` signers first (ignoring the result -- e.g. it's a no-op
-    /// if the session isn't `Ended` yet, or if already approved), so every
-    /// existing lifecycle test that calls this can keep exercising whatever
-    /// check *it* cares about without needing its own explicit
-    /// `approve_reveal_fully()` call. Tests that specifically want to
-    /// exercise the `RevealApprovalsNotMet` gate should use
-    /// `reveal_key_chunk_no_approve_as` instead.
+    /// testing the authority check. `reveal_answer_key` itself no longer
+    /// requires any reveal approvals (multi-sig only gates
+    /// `unlock_session`), so the approvals cast here are purely incidental
+    /// coverage of `approve_reveal` alongside whatever this call's own test
+    /// cares about -- not a precondition for the reveal to succeed.
     pub fn reveal_key_chunk_as(
         &mut self,
         signer: &Keypair,
@@ -666,8 +663,8 @@ impl TestCtx {
         self.reveal_key_chunk_no_approve_as(signer, start_index, chunk, salt)
     }
 
-    /// Same as `reveal_key_chunk_as`, but without the best-effort
-    /// auto-approval -- for tests exercising `RevealApprovalsNotMet` itself.
+    /// Same as `reveal_key_chunk_as`, but without incidentally also casting
+    /// reveal approvals first.
     pub fn reveal_key_chunk_no_approve_as(
         &mut self,
         signer: &Keypair,
