@@ -294,6 +294,15 @@ export default function TakeTest() {
     }
   };
 
+  // Pure local navigation -- no save, no on-chain write. Nothing typed but
+  // unsaved is lost (it stays in `answers` state, same as clicking a number
+  // in the question-nav grid does), so a student can leave a question
+  // blank for now and come back to it later via either this or that grid.
+  const handleSkip = () => {
+    if (!questions) return;
+    setCurrentIndex((i) => Math.min(i + 1, questions.length - 1));
+  };
+
   const handleSubmitTest = async () => {
     if (!program || !studentKeypair || !sessionPda) return;
     setBusy(true);
@@ -554,6 +563,11 @@ export default function TakeTest() {
               <button disabled={!canAnswer || busy} onClick={() => handleSave(currentIndex)}>
                 Save answer
               </button>
+              {currentIndex < questions.length - 1 && (
+                <button type="button" disabled={busy} onClick={handleSkip}>
+                  Skip for now
+                </button>
+              )}
               <button type="button" disabled={!canAnswer || busy} onClick={handleSaveAll}>
                 Save all
               </button>

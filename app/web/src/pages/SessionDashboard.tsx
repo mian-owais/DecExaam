@@ -505,7 +505,23 @@ export default function SessionDashboard() {
           </div>
         )}
 
-        {session && !currentStep && (
+        {session && !currentStep && !finalizeDone && (
+          <div className="action-current">
+            <div className="action-current-head">
+              <Badge tone="neutral">In progress</Badge>
+            </div>
+            <h3 style={{ marginBottom: 4 }}>Exam window is open</h3>
+            <p className="hint" style={{ marginBottom: 0 }}>
+              Students can take the test until the window closes
+              {secondsLeftInExam !== null && secondsLeftInExam > 0
+                ? ` (${formatDuration(secondsLeftInExam)} left)`
+                : ""}
+              . Come back once it ends to close out the examination.
+            </p>
+          </div>
+        )}
+
+        {session && !currentStep && finalizeDone && (
           <div className="action-current">
             <div className="action-current-head">
               <Badge tone="success">All done</Badge>
