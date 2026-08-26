@@ -389,9 +389,6 @@ export default function RegisterStudents() {
                       {localCnics[r.rollNumber] ?? `hash ${toHex(new Uint8Array(r.cnicHash)).slice(0, 10)}...`}
                     </td>
                     <td className="mono">
-                      <Link to={`/session/${sessionPda.toBase58()}/take?roll=${r.rollNumber}`}>take test</Link>
-                    </td>
-                    <td className="mono">
                       <Link to={`/session/${sessionPda.toBase58()}/results?roll=${r.rollNumber}`}>results</Link>
                     </td>
                     <td>
