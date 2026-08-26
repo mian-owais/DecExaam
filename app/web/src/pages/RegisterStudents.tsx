@@ -278,19 +278,6 @@ export default function RegisterStudents() {
     <>
       <section className="card">
         <h2>Register students</h2>
-        <p className="hint">
-          Each name gets the next available roll number, but students never need to know it: they log in to take
-          the test and view their result with the same name and CNIC entered here -- no wallet needed.
-        </p>
-        <p className="hint">
-          Anyone who knows a registered name and CNIC can act as that student (submit answers, see their result) --
-          there's no separate password. Fine for a classroom setting; don't rely on this for anything higher-stakes.
-        </p>
-        <p className="hint">
-          The CNIC (or equivalent government ID) is never stored on-chain -- only its hash is, so the program can
-          reject the same ID registering twice for this session without exposing the ID itself on a public ledger.
-          The plaintext stays only in this browser, for your own physical ID check at exam time.
-        </p>
 
         <div className="row wrap" style={{ marginBottom: 12 }}>
           <button type="button" onClick={handleDownloadTemplate}>
@@ -384,10 +371,6 @@ export default function RegisterStudents() {
             Register
           </button>
         </div>
-        <p className="hint" style={{ marginTop: 8 }}>
-          Registering also funds each student's exam wallet from your connected wallet ({(STUDENT_FUND_LAMPORTS / 1_000_000_000).toFixed(4)} SOL per student) -- students never need a wallet of their own,
-          and whatever's left over is returned once they submit.
-        </p>
       </section>
 
       <section className="card">
