@@ -193,7 +193,7 @@
 .landing-hero {
   max-width: 100%;
   margin: 0 auto;
-  padding: 48px 28px 60px;
+  padding: 48px 28px 24px;
 }
 
 .landing-hero-main {
@@ -629,6 +629,15 @@
   box-shadow: var(--l-shadow-sm);
 }
 
+/* TrendGraphs.css's .chart-card-wrapper sets a 600px min-height so every
+   chart in the "By the numbers" 4-up grid stretches evenly -- there's no
+   such sibling to match here (this chart sits alone next to the cost
+   estimator), so that min-height only forces a tall, mostly-empty card. */
+.landing-hero-chart .chart-card-wrapper {
+  min-height: 0;
+  margin-top: 0;
+}
+
 .landing-cost-card {
   display: flex;
   flex-direction: column;
@@ -754,6 +763,13 @@
   max-width: 100%;
   margin: 0 auto;
   padding: 44px 28px;
+}
+
+/* Directly follows the hero with no color-band transition to break up the
+   gap visually (unlike Security etc., which get a bg change) -- the two
+   sections' own top/bottom padding stacked into a noticeably dead zone. */
+#how-it-works .landing-section {
+  padding-top: 20px;
 }
 
 .landing-section-eyebrow {

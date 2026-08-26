@@ -7,6 +7,7 @@ import Reveal from "../components/Reveal";
 import {
   AccountabilityChart,
   StalledCasesChart,
+  TestingFeeChart,
   CostImpactChart,
   CumulativeBreachesChart,
 } from "../components/TrendGraphs";
@@ -348,43 +349,8 @@ export default function Login() {
         </div>
 
         <div className="landing-hero-subsections">
-          <div className="landing-hero-subsection" id="how-it-works">
-            <p className="landing-subheading">How it works</p>
-            <p className="landing-section-desc">
-              Five steps, start to finish. Click through each one to see what actually happens on-chain.
-            </p>
-            <div className="landing-tabpanel-group">
-              <div className="landing-tabs" role="tablist" aria-label="Exam lifecycle steps">
-                {FLOW_STEPS.map((s, i) => (
-                  <button
-                    key={s.title}
-                    type="button"
-                    role="tab"
-                    aria-selected={activeStep === i}
-                    className={`landing-tab ${activeStep === i ? "active" : ""}`}
-                    onClick={() => setActiveStep(i)}
-                  >
-                    <span className="landing-tab-num">{i + 1}</span>
-                    {s.title}
-                  </button>
-                ))}
-              </div>
-              <div className="landing-progress-track">
-                <div
-                  className="landing-progress-fill"
-                  style={{ width: `${((activeStep + 1) / FLOW_STEPS.length) * 100}%` }}
-                />
-              </div>
-              <div className="landing-detail" key={activeStep} role="tabpanel">
-                <span className="landing-detail-icon">
-                  <Icon name={step.icon} size={20} />
-                </span>
-                <div>
-                  <p className="landing-detail-title">{step.title}</p>
-                  <p className="landing-detail-body">{step.body}</p>
-                </div>
-              </div>
-            </div>
+          <div className="landing-hero-subsection landing-hero-chart" id="testing-fee">
+            <TestingFeeChart />
           </div>
 
           <div className="landing-hero-subsection" id="cost-estimate">
@@ -393,6 +359,48 @@ export default function Login() {
           </div>
         </div>
       </header>
+
+      <div className="landing-band" id="how-it-works">
+        <Reveal className="landing-section">
+          <span className="landing-section-eyebrow">
+            <Icon name="route" size={14} /> How it works
+          </span>
+          <h2 className="landing-section-title">Five steps, start to finish</h2>
+          <p className="landing-section-desc">Click through each one to see what actually happens on-chain.</p>
+          <div className="landing-tabpanel-group">
+            <div className="landing-tabs" role="tablist" aria-label="Exam lifecycle steps">
+              {FLOW_STEPS.map((s, i) => (
+                <button
+                  key={s.title}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeStep === i}
+                  className={`landing-tab ${activeStep === i ? "active" : ""}`}
+                  onClick={() => setActiveStep(i)}
+                >
+                  <span className="landing-tab-num">{i + 1}</span>
+                  {s.title}
+                </button>
+              ))}
+            </div>
+            <div className="landing-progress-track">
+              <div
+                className="landing-progress-fill"
+                style={{ width: `${((activeStep + 1) / FLOW_STEPS.length) * 100}%` }}
+              />
+            </div>
+            <div className="landing-detail" key={activeStep} role="tabpanel">
+              <span className="landing-detail-icon">
+                <Icon name={step.icon} size={20} />
+              </span>
+              <div>
+                <p className="landing-detail-title">{step.title}</p>
+                <p className="landing-detail-body">{step.body}</p>
+              </div>
+            </div>
+          </div>
+        </Reveal>
+      </div>
 
       <div className="landing-band landing-band-alt" id="security">
         <Reveal className="landing-section">

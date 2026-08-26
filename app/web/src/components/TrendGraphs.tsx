@@ -227,6 +227,108 @@ const StalledCasesChart: React.FC = () => {
   );
 };
 
+/* Testing Fee Chart - estimated average candidate fee for a centralized
+   job-recruitment/screening test, by country, plus DecExam's own flat fee
+   for direct contrast. Vertical bars. */
+const TestingFeeChart: React.FC = () => {
+  const [isVisible, setIsVisible] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(false);
+
+  React.useEffect(() => {
+    setIsVisible(true);
+  }, []);
+
+  const data = [
+    { name: 'USA', fee: 40, fill: CHART_PALETTE.crimson },
+    { name: 'China', fee: 10, fill: CHART_PALETTE.gold },
+    { name: 'India', fee: 5, fill: CHART_PALETTE.forest },
+    { name: 'Pakistan', fee: 3, fill: CHART_PALETTE.azure },
+    { name: 'Nigeria', fee: 2, fill: CHART_PALETTE.orange },
+    { name: 'DecExam', fee: 1, fill: CHART_PALETTE.green },
+  ];
+
+  const CustomTooltip: React.FC<TooltipProps> = ({ active, payload }) => {
+    if (active && payload && payload.length) {
+      const d = payload[0].payload;
+      return (
+        <div className="custom-tooltip">
+          <p className="tooltip-label">{d.name}</p>
+          <p className="tooltip-value">${d.fee}</p>
+        </div>
+      );
+    }
+    return null;
+  };
+
+  return (
+    <div className="chart-card-wrapper">
+      <div
+        className="chart-header-interactive"
+        onClick={() => setIsExpanded(!isExpanded)}
+        role="button"
+        tabIndex={0}
+      >
+        <div>
+          <h3>What a screening test costs a candidate</h3>
+          <p className="chart-subtext">
+            Estimated average fee per candidate, centralized job-recruitment tests -- vs. DecExam's own flat fee
+          </p>
+        </div>
+        <button className="expand-btn">{isExpanded ? '−' : '+'}</button>
+      </div>
+
+      <ResponsiveContainer width="100%" height={280}>
+        <BarChart data={data} margin={{ top: 28, right: 10, left: 0, bottom: 5 }}>
+          <CartesianGrid strokeDasharray="3 3" stroke="rgba(0,0,0,0.08)" />
+          <XAxis dataKey="name" tick={{ fill: 'var(--l-ink-soft)', fontSize: 12 }} />
+          <YAxis type="number" domain={[0, 45]} tick={{ fill: 'var(--l-ink-soft)', fontSize: 12 }} width={32} />
+          <Tooltip content={<CustomTooltip />} />
+          <Bar
+            dataKey="fee"
+            isAnimationActive={isVisible}
+            animationDuration={800}
+            radius={[6, 6, 0, 0]}
+            label={{ position: 'top', formatter: (v: number) => `$${v}`, fill: 'var(--l-ink)', fontSize: 12, fontWeight: 700 }}
+          >
+            {data.map((d) => (
+              <Cell key={d.name} fill={d.fill} />
+            ))}
+          </Bar>
+        </BarChart>
+      </ResponsiveContainer>
+
+      <div className="chart-footer">
+        <div className="chart-stat danger">
+          <span className="stat-label">Highest:</span>
+          <span className="stat-value">USA, $40</span>
+        </div>
+        <div className="chart-stat">
+          <span className="stat-label">Lowest:</span>
+          <span className="stat-value">Nigeria, $2</span>
+        </div>
+        <div className="chart-stat success">
+          <span className="stat-label">DecExam:</span>
+          <span className="stat-value">$1 flat</span>
+        </div>
+      </div>
+
+      {isExpanded && (
+        <div className="chart-details">
+          <p>
+            <strong>Estimated averages, not an official global survey:</strong> private employers in many
+            countries run screening tests at their own cost and charge candidates nothing -- fees are far more
+            common in government recruitment, civil-service exams, and large standardized hiring processes.
+            Pakistan's estimate is anchored to real civil-service fee schedules (e.g. the FPSC's published fee
+            for BS-16/17 posts); the rest are rough single-number estimates for market modeling, not audited
+            figures.
+          </p>
+          <p>DecExam's own per-candidate fee is a flat $1, regardless of country.</p>
+        </div>
+      )}
+    </div>
+  );
+};
+
 /* Financial Impact Chart - Line chart, top 3 countries, annual estimate, 2011-2025 */
 const CostImpactChart: React.FC = () => {
   const [isExpanded, setIsExpanded] = useState(false);
@@ -470,4 +572,4 @@ const CumulativeBreachesChart: React.FC = () => {
   );
 };
 
-export { AccountabilityChart, StalledCasesChart, CostImpactChart, CumulativeBreachesChart };
+export { AccountabilityChart, StalledCasesChart, TestingFeeChart, CostImpactChart, CumulativeBreachesChart };
