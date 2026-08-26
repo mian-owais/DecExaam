@@ -163,7 +163,7 @@ export default function CertificatePage() {
     return (
       <section className="card">
         <h2>Certificate</h2>
-        <p className="hint error">that's not a valid session pubkey</p>
+        <p className="hint error">that's not a valid test pubkey</p>
       </section>
     );
   }
@@ -214,7 +214,7 @@ export default function CertificatePage() {
             </Badge>
           </div>
           <KeyValueList>
-            <KeyValueRow label="Test session">
+            <KeyValueRow label="Test">
               <span className="mono">{sessionPda.toBase58()}</span>
             </KeyValueRow>
             <KeyValueRow label="Candidate">
@@ -241,7 +241,7 @@ export default function CertificatePage() {
         <h2>Verify a certificate</h2>
         <p className="hint">
           Upload a certificate downloaded from this app (PNG or JPEG). The on-chain certificate address is embedded
-          in the file itself, so this works for any candidate's certificate from any session -- not just the one
+          in the file itself, so this works for any candidate's certificate from any test -- not just the one
           above -- and verification re-fetches the account directly from the chain rather than trusting the image.
         </p>
         <input
@@ -303,7 +303,7 @@ export default function CertificatePage() {
                 {verify.certificate.score}/{verify.certificate.questionCount} (
                 {Math.round((verify.certificate.score / verify.certificate.questionCount) * 100)}%)
               </KeyValueRow>
-              <KeyValueRow label="Test session">
+              <KeyValueRow label="Test">
                 <span className="mono">{verify.certificate.testSession.toBase58()}</span>
               </KeyValueRow>
               <KeyValueRow label="Candidate">

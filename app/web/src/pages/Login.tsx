@@ -177,7 +177,7 @@ const GUARANTEES: (Blurb & { tone: Tone })[] = [
     icon: "zap",
     tone: "success",
     title: "AI-assisted question drafting",
-    body: "Generate a first draft of questions from a topic or an uploaded PDF, always shown for review before a session is ever created.",
+    body: "Generate a first draft of questions from a topic or an uploaded PDF, always shown for review before a test is ever created.",
   },
 ];
 
@@ -513,7 +513,7 @@ export default function Login() {
                         <span className="landing-cert-value">94 / 100</span>
                       </div>
                       <div>
-                        <span className="landing-cert-label">Session</span>
+                        <span className="landing-cert-label">Test</span>
                         <span className="landing-cert-value mono">9Kp1...v3Qz</span>
                       </div>
                       <div>
@@ -545,7 +545,7 @@ export default function Login() {
                   </span>
                   <h3>Test Creator</h3>
                   <p className="landing-grid-card-body">
-                    Author sessions, manage the roster, and run the exam lifecycle. Needs a wallet.
+                    Author tests, manage the roster, and run the exam lifecycle. Needs a wallet.
                   </p>
                   <div className="landing-role-actions">
                     <button className="landing-btn-primary landing-btn-sm" onClick={() => go("creator")}>

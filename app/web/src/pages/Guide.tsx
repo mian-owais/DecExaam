@@ -20,11 +20,11 @@ const CREATOR_STEPS: Step[] = [
   {
     icon: "unlock",
     title: "2. Connect your wallet",
-    body: "Choose \"Test Creator\" and click \"Select Wallet\" -- approve the connection in Phantom. Your connected wallet becomes the authority on every session you create.",
+    body: "Choose \"Test Creator\" and click \"Select Wallet\" -- approve the connection in Phantom. Your connected wallet becomes the authority on every test you create.",
   },
   {
     icon: "plus",
-    title: "3. Create a session",
+    title: "3. Create a test",
     body:
       "Give it a name, paste the pubkey(s) of everyone who needs to sign off on unlocking it (or add your own wallet as one), set how many of them must approve (the threshold), then pick a scheduled start time and duration.",
   },
@@ -36,8 +36,8 @@ const CREATOR_STEPS: Step[] = [
   },
   {
     icon: "check",
-    title: "5. Initialize the session",
-    body: "This encrypts and uploads the question paper, commits the answer key's hash on-chain, and creates the session -- all in one signature.",
+    title: "5. Initialize the test",
+    body: "This encrypts and uploads the question paper, commits the answer key's hash on-chain, and creates the test -- all in one signature.",
   },
   {
     icon: "users",
@@ -48,17 +48,17 @@ const CREATOR_STEPS: Step[] = [
   {
     icon: "layers",
     title: "7. Collect approvals, then unlock",
-    body: "Once enough signers have approved and the scheduled start time arrives, unlock the session -- this is also when the question paper's decryption key is revealed on-chain.",
+    body: "Once enough signers have approved and the scheduled start time arrives, unlock the test -- this is also when the question paper's decryption key is revealed on-chain.",
   },
   {
     icon: "clock",
     title: "8. Let the exam run",
-    body: "Students take the test during the scheduled window. You can watch registration and approval progress from the session dashboard at any time.",
+    body: "Students take the test during the scheduled window. You can watch registration and approval progress from the test dashboard at any time.",
   },
   {
     icon: "shield",
     title: "9. End the examination",
-    body: "Once the exam window closes, end the test -- this locks the session so no further answers can be submitted.",
+    body: "Once the exam window closes, end the test -- this locks the test so no further answers can be submitted.",
   },
   {
     icon: "award",
@@ -68,8 +68,8 @@ const CREATOR_STEPS: Step[] = [
   },
   {
     icon: "grid",
-    title: "11. Find your sessions later",
-    body: "\"Your sessions\" in the sidebar lists every session your connected wallet has created, with live registration and certificate counts.",
+    title: "11. Find your tests later",
+    body: "\"Your tests\" in the sidebar lists every test your connected wallet has created, with live registration and certificate counts.",
   },
 ];
 
@@ -82,7 +82,7 @@ const TAKER_STEPS: Step[] = [
   {
     icon: "unlock",
     title: "2. Log in",
-    body: "Choose \"Test Taker\" and enter the exact same name and CNIC you were registered with. You'll go straight to your test -- no session link or roll number to remember.",
+    body: "Choose \"Test Taker\" and enter the exact same name and CNIC you were registered with. You'll go straight to your test -- no test link or roll number to remember.",
   },
   {
     icon: "edit",
@@ -98,7 +98,7 @@ const TAKER_STEPS: Step[] = [
   {
     icon: "award",
     title: "5. Check your results and certificate",
-    body: "Log in again later with the same name and CNIC to see your score and certificate, once your teacher has finalized the session.",
+    body: "Log in again later with the same name and CNIC to see your score and certificate, once your teacher has finalized the test.",
   },
 ];
 
@@ -106,9 +106,9 @@ const TAKER_STEPS: Step[] = [
 // not mockups. Each caption describes what's actually on screen.
 const CREATOR_FLOW: FlowStep[] = [
   {
-    title: "Create session",
+    title: "Create test",
     caption:
-      "Name, signers, threshold, schedule, and duration up top; questions (typed by hand or AI-drafted) and the live cost estimate below, ending in one \"Initialize session\" signature.",
+      "Name, signers, threshold, schedule, and duration up top; questions (typed by hand or AI-drafted) and the live cost estimate below, ending in one \"Initialize test\" signature.",
     img: "/guide/g-creator-1-create.png",
   },
   {
@@ -120,7 +120,7 @@ const CREATOR_FLOW: FlowStep[] = [
   {
     title: "Track & unlock",
     caption:
-      "The session dashboard: live registration/submission/approval counts, the exam-window countdown, per-signer approval status, and the current \"Next required action\".",
+      "The test dashboard: live registration/submission/approval counts, the exam-window countdown, per-signer approval status, and the current \"Next required action\".",
     img: "/guide/g-creator-3-dashboard.png",
   },
 ];
@@ -128,7 +128,7 @@ const CREATOR_FLOW: FlowStep[] = [
 const TAKER_FLOW: FlowStep[] = [
   {
     title: "Log in",
-    caption: "Enter the exact name and CNIC your teacher registered you with -- no session link or roll number to remember.",
+    caption: "Enter the exact name and CNIC your teacher registered you with -- no test link or roll number to remember.",
     img: "/guide/g-taker-1-login.png",
   },
   {
@@ -140,12 +140,12 @@ const TAKER_FLOW: FlowStep[] = [
   {
     title: "Results",
     caption:
-      "Once your teacher finalizes the session, log back in with the same name and CNIC -- the page independently re-derives the answer key's commitment hash and confirms it matches what was locked in at session creation.",
+      "Once your teacher finalizes the test, log back in with the same name and CNIC -- the page independently re-derives the answer key's commitment hash and confirms it matches what was locked in at test creation.",
     img: "/guide/g-taker-3-results.png",
   },
   {
     title: "Certificate",
-    caption: "A certificate is issued alongside your score, tied to the session and your registration on-chain.",
+    caption: "A certificate is issued alongside your score, tied to the test and your registration on-chain.",
     img: "/guide/g-taker-4-certificate.png",
   },
 ];

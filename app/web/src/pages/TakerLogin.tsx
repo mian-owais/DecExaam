@@ -58,7 +58,7 @@ export default function TakerLogin() {
       <h2>Welcome back</h2>
       <p className="hint">
         Enter the same name and CNIC your teacher registered you with -- you'll go straight to your test, no
-        session pubkey or roll number to remember.
+        test pubkey or roll number to remember.
       </p>
       <div className="row wrap" style={{ marginTop: 8 }}>
         <input value={nameInput} onChange={(e) => setNameInput(e.target.value)} placeholder="full name" />

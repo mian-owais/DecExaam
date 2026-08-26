@@ -73,7 +73,7 @@ export default function AiQuestionPanel({
       log(
         drafts.length < askedFor
           ? `generated ${drafts.length} of ${askedFor} requested questions (some were dropped as malformed)`
-          : `generated ${drafts.length} question(s) -- review them below before creating the session`
+          : `generated ${drafts.length} question(s) -- review them below before creating the test`
       );
     } catch (err) {
       log(`error: ${describeError(err)}`);
@@ -92,7 +92,7 @@ export default function AiQuestionPanel({
           aistudio.google.com/apikey
         </a>
         . Generates a mix of multiple-choice and true/false questions. Generated questions land in the list below
-        with everything else, fully editable -- review, edit, or remove any of them before creating the session.
+        with everything else, fully editable -- review, edit, or remove any of them before creating the test.
       </p>
       <label>
         Gemini API key

@@ -215,7 +215,7 @@ export default function ResultsPage() {
     return (
       <section className="card">
         <h2>Results</h2>
-        <p className="hint error">that's not a valid session pubkey</p>
+        <p className="hint error">that's not a valid test pubkey</p>
       </section>
     );
   }
@@ -227,7 +227,7 @@ export default function ResultsPage() {
       <section className="card">
         <h2>Results</h2>
         <KeyValueList>
-          <KeyValueRow label="Session">
+          <KeyValueRow label="Test">
             <span className="mono">{sessionPda.toBase58()}</span>
           </KeyValueRow>
         </KeyValueList>
@@ -332,7 +332,7 @@ export default function ResultsPage() {
           </p>
           {classResultsLoading && <p className="hint">loading...</p>}
           {!classResultsLoading && classResults && classResults.length === 0 && (
-            <p className="hint">no students registered for this session.</p>
+            <p className="hint">no students registered for this test.</p>
           )}
           {!classResultsLoading && classResults && classResults.length > 0 && (
             <>

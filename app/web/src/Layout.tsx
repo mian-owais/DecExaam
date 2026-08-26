@@ -84,12 +84,12 @@ export default function Layout() {
       </SidebarLink>
       {isCreator && (
         <SidebarLink to="/create" icon="plus" onNavigate={closeNav}>
-          Create session
+          Create test
         </SidebarLink>
       )}
       {isCreator && (
         <SidebarLink to="/dashboard/creator" icon="grid" onNavigate={closeNav}>
-          Your sessions
+          Your tests
         </SidebarLink>
       )}
       {!isCreator && (
@@ -100,7 +100,7 @@ export default function Layout() {
 
       {currentSession && (
         <>
-          <div className="sidebar-group-label">Session</div>
+          <div className="sidebar-group-label">Test</div>
           {isCreator && (
             <>
               <SidebarLink to={`/session/${currentSession}`} icon="grid" end onNavigate={closeNav}>

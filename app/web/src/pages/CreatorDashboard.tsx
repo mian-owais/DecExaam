@@ -60,7 +60,7 @@ export default function CreatorDashboard() {
         });
       })
       .catch((err) => {
-        if (!cancelled) log(`error: failed to load your sessions: ${describeError(err)}`);
+        if (!cancelled) log(`error: failed to load your tests: ${describeError(err)}`);
       });
 
     return () => {
@@ -95,7 +95,7 @@ export default function CreatorDashboard() {
       log("error: connect a wallet first");
       return;
     }
-    const label = name || "this session";
+    const label = name || "this test";
     const knownDetail =
       stat && stat !== "error"
         ? ` It has ${stat.registered} registered student${stat.registered === 1 ? "" : "s"} and ` +
@@ -103,7 +103,7 @@ export default function CreatorDashboard() {
           "won't delete those, but you won't be able to find or manage them from here again."
         : "";
     const confirmed = window.confirm(
-      `Close "${label}" permanently? This can't be undone. The session account is deleted and its rent refunded ` +
+      `Close "${label}" permanently? This can't be undone. The test account is deleted and its rent refunded ` +
         `to your wallet.${knownDetail}`
     );
     if (!confirmed) return;
@@ -130,8 +130,8 @@ export default function CreatorDashboard() {
   if (!publicKey) {
     return (
       <section className="card">
-        <h2>Your sessions</h2>
-        <p className="hint">Connect a wallet to see the test sessions you've created.</p>
+        <h2>Your tests</h2>
+        <p className="hint">Connect a wallet to see the tests you've created.</p>
         <div className="row wrap" style={{ margin: "14px 0" }}>
           <WalletMultiButton />
         </div>
@@ -142,16 +142,16 @@ export default function CreatorDashboard() {
   return (
     <>
       <section className="card">
-        <h2>Your sessions</h2>
+        <h2>Your tests</h2>
         <p className="hint">
-          Every test session created by <code>{publicKey.toBase58()}</code>.
+          Every test created by <code>{publicKey.toBase58()}</code>.
         </p>
         <button type="button" onClick={() => setRefreshTick((n) => n + 1)} style={{ marginBottom: 12 }}>
           Refresh
         </button>
         {sessions !== null && sessions.length > 0 && (
           <KeyValueList>
-            <KeyValueRow label="Sessions">{sessions.length}</KeyValueRow>
+            <KeyValueRow label="Tests">{sessions.length}</KeyValueRow>
             <KeyValueRow label="Students registered">
               {totals.registered}
               {totals.loaded < sessions.length && <span className="hint"> (loading...)</span>}
@@ -165,10 +165,10 @@ export default function CreatorDashboard() {
       </section>
 
       <section className="card">
-        {sessions === null && <p className="hint">loading your sessions...</p>}
+        {sessions === null && <p className="hint">loading your tests...</p>}
         {sessions !== null && sessions.length === 0 && (
           <p className="hint">
-            No sessions found for this wallet. <Link to="/create">Create one</Link>.
+            No tests found for this wallet. <Link to="/create">Create one</Link>.
           </p>
         )}
         {sessions !== null && sessions.length > 0 && (
@@ -188,7 +188,7 @@ export default function CreatorDashboard() {
                   const status = statusLabel(s.account.status);
                   return (
                     <tr key={key}>
-                      <td>{s.account.name || <span className="hint">(unnamed session)</span>}</td>
+                      <td>{s.account.name || <span className="hint">(unnamed test)</span>}</td>
                       <td>
                         <Badge tone={badgeTone(status)}>{status}</Badge>
                       </td>

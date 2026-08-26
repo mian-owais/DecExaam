@@ -22,7 +22,7 @@ export default function CreatorLogin() {
       setError(null);
       navigate(`/session/${pda.toBase58()}`);
     } catch {
-      setError("that doesn't look like a valid session pubkey");
+      setError("that doesn't look like a valid test pubkey");
     }
   };
 
@@ -31,7 +31,7 @@ export default function CreatorLogin() {
       <h2>Welcome back</h2>
       {!publicKey && (
         <>
-          <p className="hint">Connect the same wallet you used to create your session(s).</p>
+          <p className="hint">Connect the same wallet you used to create your test(s).</p>
           <div className="row wrap" style={{ margin: "14px 0" }}>
             <WalletMultiButton />
           </div>
@@ -44,24 +44,24 @@ export default function CreatorLogin() {
       )}
       {publicKey && (
         <button onClick={() => navigate("/dashboard/creator")} style={{ marginBottom: 14 }}>
-          View your sessions
+          View your tests
         </button>
       )}
 
-      <h3 style={{ fontSize: "0.85rem", marginBottom: 6 }}>Open a session by pubkey</h3>
+      <h3 style={{ fontSize: "0.85rem", marginBottom: 6 }}>Open a test by pubkey</h3>
       <div className="row wrap">
         <input
           value={pdaInput}
           onChange={(e) => setPdaInput(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && openSession()}
-          placeholder="session pubkey"
+          placeholder="test pubkey"
         />
         <button onClick={openSession}>Open</button>
       </div>
       {error && <p className="hint error">{error}</p>}
       {recent && (
         <p className="hint">
-          Last session: <Link className="mono" to={`/session/${recent}`}>{shorten(recent)}</Link>
+          Last test: <Link className="mono" to={`/session/${recent}`}>{shorten(recent)}</Link>
         </p>
       )}
     </section>

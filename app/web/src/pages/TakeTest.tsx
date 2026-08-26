@@ -144,7 +144,7 @@ export default function TakeTest() {
     setFunded(false);
     ensureStudentFunded(studentKeypair)
       .then(() => setFunded(true))
-      .catch((err) => log(`error: could not fund your session -- ${describeError(err)}`));
+      .catch((err) => log(`error: could not fund your test -- ${describeError(err)}`));
   }, [studentKeypair, log]);
 
   useEffect(() => {
@@ -432,7 +432,7 @@ export default function TakeTest() {
     return (
       <section className="card">
         <h2>Take test</h2>
-        <p className="hint error">that's not a valid session pubkey</p>
+        <p className="hint error">that's not a valid test pubkey</p>
       </section>
     );
   }
@@ -486,7 +486,7 @@ export default function TakeTest() {
         <p className="hint">
           {registration?.name} (Roll No. {activeRoll}) -- {funded ? "ready" : "setting up..."}, no wallet needed.
         </p>
-        {!session && <p>loading session...</p>}
+        {!session && <p>loading test...</p>}
         {session && !session.isUnlocked && (
           <p>
             This exam hasn't started yet.{" "}

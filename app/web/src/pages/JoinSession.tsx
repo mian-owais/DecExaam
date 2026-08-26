@@ -23,20 +23,20 @@ export default function JoinSession() {
       .then((all) =>
         setSessions(all.filter((s) => ["created", "unlocked"].includes(statusLabel(s.account.status))))
       )
-      .catch((err) => log(`error: failed to load sessions: ${describeError(err)}`));
+      .catch((err) => log(`error: failed to load tests: ${describeError(err)}`));
   }, [log]);
 
   return (
     <section className="card">
       <h2>Join a test</h2>
       <p className="hint">
-        Pick the test session your teacher registered you for, then enter the same name and CNIC they registered
+        Pick the test your teacher registered you for, then enter the same name and CNIC they registered
         you with to begin -- no wallet needed, no roll number to remember.
       </p>
 
-      {sessions === null && <p className="hint">loading open sessions...</p>}
+      {sessions === null && <p className="hint">loading open tests...</p>}
       {sessions !== null && sessions.length === 0 && (
-        <p className="hint">No sessions are currently open for registration. Ask your teacher for a link instead.</p>
+        <p className="hint">No tests are currently open for registration. Ask your teacher for a link instead.</p>
       )}
       {sessions !== null && sessions.length > 0 && (
         <div className="table-scroll">
@@ -44,7 +44,7 @@ export default function JoinSession() {
             <tbody>
               {sessions.map((s) => (
                 <tr key={s.pubkey.toBase58()}>
-                  <td>{s.account.name || <span className="hint">(unnamed session)</span>}</td>
+                  <td>{s.account.name || <span className="hint">(unnamed test)</span>}</td>
                   <td>{s.account.questionCount} question(s)</td>
                   <td>{formatStart(s.account.startTime)}</td>
                   <td>

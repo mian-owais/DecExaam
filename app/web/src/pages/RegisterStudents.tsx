@@ -100,7 +100,7 @@ export default function RegisterStudents() {
     return (
       <section className="card">
         <h2>Register students</h2>
-        <p className="hint error">that's not a valid session pubkey</p>
+        <p className="hint error">that's not a valid test pubkey</p>
       </section>
     );
   }
@@ -256,7 +256,7 @@ export default function RegisterStudents() {
     }
     if (
       !window.confirm(
-        "Close this session permanently? This can't be undone -- the session account is deleted and its rent refunded to you. Any registered students/submissions/certificates are left orphaned, not deleted."
+        "Close this test permanently? This can't be undone -- the test account is deleted and its rent refunded to you. Any registered students/submissions/certificates are left orphaned, not deleted."
       )
     ) {
       return;
@@ -265,7 +265,7 @@ export default function RegisterStudents() {
     try {
       const program = programFor(anchorWallet);
       await program.methods.closeSession().accounts({ testSession: sessionPda }).rpc();
-      log("session closed");
+      log("test closed");
       navigate("/");
     } catch (err) {
       log(`error: ${describeError(err)}`);
@@ -407,8 +407,8 @@ export default function RegisterStudents() {
       <section className="card">
         <h2 style={{ color: "var(--danger)" }}>Danger zone</h2>
         <p className="hint">
-          Close this session permanently if it was created by mistake or was only for testing. This deletes the
-          session account and refunds its rent to you -- it can't be undone. Any students already registered, or
+          Close this test permanently if it was created by mistake or was only for testing. This deletes the
+          test account and refunds its rent to you -- it can't be undone. Any students already registered, or
           submissions/certificates recorded against it, are left orphaned rather than deleted.
         </p>
         <button
@@ -417,7 +417,7 @@ export default function RegisterStudents() {
           onClick={handleCloseSession}
           style={{ borderColor: "var(--danger-border)", color: "var(--danger)" }}
         >
-          Close this session
+          Close this test
         </button>
       </section>
     </>

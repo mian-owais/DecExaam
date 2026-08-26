@@ -22,7 +22,7 @@ function CreatorHome() {
       setError(null);
       navigate(`/session/${pda.toBase58()}`);
     } catch {
-      setError("that doesn't look like a valid session pubkey");
+      setError("that doesn't look like a valid test pubkey");
     }
   };
 
@@ -31,27 +31,27 @@ function CreatorHome() {
       <h2>
         <Icon name="plus" size={18} /> Test Creator
       </h2>
-      <p className="hint">Author sessions, manage the roster, and run the exam lifecycle. Needs a wallet.</p>
+      <p className="hint">Author tests, manage the roster, and run the exam lifecycle. Needs a wallet.</p>
 
       <button type="button" onClick={() => navigate("/create")} style={{ marginBottom: 14 }}>
-        + Create a new session
+        + Create a new test
       </button>
 
-      <h3 style={{ fontSize: "0.85rem", marginBottom: 6 }}>Open an existing session</h3>
-      <p className="hint">Paste a session pubkey to watch or act on it (e.g. as a signer or the authority).</p>
+      <h3 style={{ fontSize: "0.85rem", marginBottom: 6 }}>Open an existing test</h3>
+      <p className="hint">Paste a test pubkey to watch or act on it (e.g. as a signer or the authority).</p>
       <div className="row wrap">
         <input
           value={pdaInput}
           onChange={(e) => setPdaInput(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && openExistingSession()}
-          placeholder="session pubkey"
+          placeholder="test pubkey"
         />
         <button onClick={openExistingSession}>Open</button>
       </div>
       {error && <p className="hint error">{error}</p>}
       {recent && (
         <p className="hint">
-          Last session: <Link className="mono" to={`/session/${recent}`}>{recent}</Link>
+          Last test: <Link className="mono" to={`/session/${recent}`}>{recent}</Link>
         </p>
       )}
     </section>
@@ -69,7 +69,7 @@ function TakerHome() {
     try {
       pda = new PublicKey(pdaInput.trim());
     } catch {
-      setError("that doesn't look like a valid session pubkey");
+      setError("that doesn't look like a valid test pubkey");
       return;
     }
     const roll = parseRoll(rollInput);
@@ -93,9 +93,9 @@ function TakerHome() {
       </button>
 
       <h3 style={{ fontSize: "0.85rem", marginBottom: 6 }}>Continue a test you've already joined</h3>
-      <p className="hint">Enter the session and the roll number you were given when you registered.</p>
+      <p className="hint">Enter the test and the roll number you were given when you registered.</p>
       <div className="row wrap">
-        <input value={pdaInput} onChange={(e) => setPdaInput(e.target.value)} placeholder="session pubkey" />
+        <input value={pdaInput} onChange={(e) => setPdaInput(e.target.value)} placeholder="test pubkey" />
         <input
           value={rollInput}
           onChange={(e) => setRollInput(e.target.value)}

@@ -121,7 +121,7 @@ export default function CostEstimatorDemo() {
 
       <div className="landing-cost-results">
         <div className="landing-cost-row">
-          <span>Session + roster rent + student wallets funded (×{students})</span>
+          <span>Test + roster rent + student wallets funded (×{students})</span>
           <span className="landing-cost-value">
             {formatSol(upfrontSol)} <span className="landing-cost-usd">{formatUsd(solToUsd(upfrontSol))}</span>
           </span>
@@ -139,7 +139,7 @@ export default function CostEstimatorDemo() {
           </span>
         </div>
         <div className="landing-cost-row landing-cost-subtract">
-          <span>− Refundable (session rent + unused student funds)</span>
+          <span>− Refundable (test rent + unused student funds)</span>
           <span className="landing-cost-value">
             −{formatSol(usdToSol(refundableUsd))}{" "}
             <span className="landing-cost-usd">−{formatUsd(refundableUsd)}</span>

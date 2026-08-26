@@ -163,12 +163,12 @@ export default function SessionDashboard() {
       "Approve unlock",
       [
         "Record your authority approval on Solana",
-        "Move the session one approval closer to unlock",
+        "Move the test one approval closer to unlock",
         "Be permanently recorded in the on-chain audit trail",
       ],
       async () => {
         const { program, publicKey } = requireProgram();
-        if (!sessionPda) throw new Error("invalid session");
+        if (!sessionPda) throw new Error("invalid test");
         return program.methods.approveUnlock().accounts({ signer: publicKey, testSession: sessionPda }).rpc();
       },
       "approved as connected wallet",
@@ -185,18 +185,18 @@ export default function SessionDashboard() {
   // someone else's wallet triggered the unlock before this one could.
   const handleUnlock = async () => {
     setBusy(true);
-    const title = session?.isUnlocked ? "Reveal question-paper key" : "Unlock session";
+    const title = session?.isUnlocked ? "Reveal question-paper key" : "Unlock test";
     const summary = session?.isUnlocked
       ? ["Reveal this browser's copy of the question-paper decryption key on-chain"]
       : [
-          "Flip the session to Unlocked once threshold approvals and the start time are both met",
+          "Flip the test to Unlocked once threshold approvals and the start time are both met",
           "If this browser holds the question-paper key, reveal it in the same transaction",
         ];
     setModal({ title, summary, phase: { kind: "awaiting-wallet" }, retry: handleUnlock });
     try {
       const { program, publicKey, wallet } = requireProgram();
-      if (!sessionPda) throw new Error("invalid session");
-      if (!session) throw new Error("session not loaded");
+      if (!sessionPda) throw new Error("invalid test");
+      if (!session) throw new Error("test not loaded");
 
       const instructions: TransactionInstruction[] = [];
       if (!session.isUnlocked) {
@@ -224,8 +224,8 @@ export default function SessionDashboard() {
       await sendInBatches(wallet, instructions, 10, (sig) => signatures.push(sig));
       const successMessage = !session.isUnlocked
         ? paperKey
-          ? "Session unlocked and question-paper key revealed."
-          : "Session unlocked."
+          ? "Test unlocked and question-paper key revealed."
+          : "Test unlocked."
         : "Question-paper key revealed.";
       log(successMessage, { silent: true });
       setModal({ title, summary, phase: { kind: "success", signatures, message: successMessage }, retry: handleUnlock });
@@ -244,12 +244,12 @@ export default function SessionDashboard() {
     runSimple(
       "End examination",
       [
-        "Flip the session status to Ended once the exam window has passed",
+        "Flip the test status to Ended once the exam window has passed",
         "Be permanently recorded in the on-chain audit trail",
       ],
       async () => {
         const { program } = requireProgram();
-        if (!sessionPda) throw new Error("invalid session");
+        if (!sessionPda) throw new Error("invalid test");
         return program.methods.endTest().accounts({ testSession: sessionPda }).rpc();
       },
       "test ended",
@@ -270,12 +270,12 @@ export default function SessionDashboard() {
     setModal({ title, summary, phase: { kind: "awaiting-wallet" }, retry: handleFinalizeAll });
     try {
       const { program, publicKey, wallet } = requireProgram();
-      if (!sessionPda) throw new Error("invalid session");
-      if (!session) throw new Error("session not loaded");
+      if (!sessionPda) throw new Error("invalid test");
+      if (!session) throw new Error("test not loaded");
 
       const isAuthority = session.authority.equals(publicKey);
       if (!isAuthority) {
-        const message = "Only the session authority can finalize results.";
+        const message = "Only the test authority can finalize results.";
         log(`info: ${message}`, { silent: true });
         setModal({ title, summary, phase: { kind: "info", message }, retry: handleFinalizeAll });
         return;
@@ -287,7 +287,7 @@ export default function SessionDashboard() {
 
       if (willReveal) {
         const saved = loadAnswerKey(sessionPda);
-        if (!saved) throw new Error("answer key only known in the browser that created this session");
+        if (!saved) throw new Error("answer key only known in the browser that created this test");
         const table = saved.answerKey.map((entry) => ({
           accepted: canonicalizeAnswerKeyEntry(entry).map((v) => Buffer.from(v)),
         }));
@@ -358,8 +358,8 @@ export default function SessionDashboard() {
   if (!sessionPda) {
     return (
       <section className="card">
-        <h2>Session dashboard</h2>
-        <p className="hint error">that's not a valid session pubkey</p>
+        <h2>Test dashboard</h2>
+        <p className="hint error">that's not a valid test pubkey</p>
       </section>
     );
   }
@@ -414,7 +414,7 @@ export default function SessionDashboard() {
         },
         {
           key: "unlock",
-          title: session.isUnlocked ? "Reveal question-paper key" : "Unlock session",
+          title: session.isUnlocked ? "Reveal question-paper key" : "Unlock test",
           state: unlockDone ? "done" : approvalsMet ? "current" : "locked",
           reason: unlockDone
             ? "Question-paper key is revealed."
@@ -426,7 +426,7 @@ export default function SessionDashboard() {
                   : "Threshold met -- waiting for the scheduled start time."
                 : "Waiting for enough signer approvals first.",
           primary: {
-            label: session.isUnlocked ? "Reveal question-paper key" : "Unlock session",
+            label: session.isUnlocked ? "Reveal question-paper key" : "Unlock test",
             onClick: handleUnlock,
             disabled: busy || !connected || unlockDone,
           },
@@ -442,7 +442,7 @@ export default function SessionDashboard() {
           reason: endDone
             ? "Exam window is closed."
             : status !== "unlocked"
-              ? "Available once the session is unlocked."
+              ? "Available once the test is unlocked."
               : secondsLeftInExam !== null && secondsLeftInExam > 0
                 ? `Available once the exam window ends (${formatDuration(secondsLeftInExam)} left).`
                 : "Exam window has elapsed -- ready to end.",
@@ -476,7 +476,7 @@ export default function SessionDashboard() {
     <>
       <section className="card">
         <div className="session-header-row">
-          <h2 style={{ marginBottom: 4 }}>{session?.name || "Session dashboard"}</h2>
+          <h2 style={{ marginBottom: 4 }}>{session?.name || "Test dashboard"}</h2>
           {status && (
             <Badge tone={finalizeDone ? "success" : statusTone(status)}>
               {finalizeDone ? "completed" : status === "completed" ? "key revealed" : status}
@@ -536,7 +536,7 @@ export default function SessionDashboard() {
         {session ? (
           <Stepper steps={LIFECYCLE_STEPS} activeIndex={stepIndex} />
         ) : (
-          <p className="hint">loading (or this session doesn't exist)...</p>
+          <p className="hint">loading (or this test doesn't exist)...</p>
         )}
 
         <div className="hero-stats">
@@ -594,7 +594,7 @@ export default function SessionDashboard() {
                   </Badge>
                 </div>
                 <p className="hint" style={{ margin: 0 }}>
-                  Revealed by the session authority alone -- no signer approvals needed for this step.
+                  Revealed by the test authority alone -- no signer approvals needed for this step.
                 </p>
               </div>
             )}

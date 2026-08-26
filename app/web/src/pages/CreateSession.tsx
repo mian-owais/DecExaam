@@ -112,9 +112,9 @@ export default function CreateSession() {
     try {
       if (!anchorWallet || !publicKey) throw new Error("connect a wallet first");
       const trimmedName = sessionName.trim();
-      if (!trimmedName) throw new Error("give this session a name");
+      if (!trimmedName) throw new Error("give this test a name");
       if (trimmedName.length > MAX_SESSION_NAME_LEN) {
-        throw new Error(`session name exceeds ${MAX_SESSION_NAME_LEN} characters`);
+        throw new Error(`test name exceeds ${MAX_SESSION_NAME_LEN} characters`);
       }
       if (drafts.length === 0) throw new Error("add at least one question");
       if (drafts.length > MAX_QUESTIONS) throw new Error(`too many questions -- max is ${MAX_QUESTIONS}`);
@@ -185,7 +185,7 @@ export default function CreateSession() {
       );
       savePaperKey(pda, contentKey);
       saveRecentSession(pda.toBase58());
-      log(`test session initialized: ${pda.toBase58()}`);
+      log(`test initialized: ${pda.toBase58()}`);
       navigate(`/session/${pda.toBase58()}`);
     } catch (err) {
       log(`error: ${describeError(err)}`);
@@ -198,10 +198,10 @@ export default function CreateSession() {
   return (
     <>
       <section className="card">
-        <h2>Create test session</h2>
+        <h2>Create test</h2>
         <p className="hint">Your connected wallet becomes the authority once this succeeds.</p>
         <label>
-          Session name
+          Test name
           <input
             value={sessionName}
             onChange={(e) => setSessionName(e.target.value)}
@@ -209,7 +209,7 @@ export default function CreateSession() {
             maxLength={MAX_SESSION_NAME_LEN}
           />
         </label>
-        <p className="hint">Shown to students picking a session to join, instead of a raw pubkey.</p>
+        <p className="hint">Shown to students picking a test to join, instead of a raw pubkey.</p>
         <label>
           Signer pubkeys (space/comma/newline separated)
           <textarea
@@ -300,7 +300,7 @@ export default function CreateSession() {
 
       <section className="card">
         <button disabled={busy || !publicKey || !startDateValid || !sessionName.trim()} onClick={handleInitialize}>
-          {status ?? "Initialize session"}
+          {status ?? "Initialize test"}
         </button>
         {status && <p className="hint">This can take a few seconds on a slow connection.</p>}
       </section>

@@ -79,7 +79,7 @@ export default function AuditLog() {
     return (
       <section className="card">
         <h2>Audit log</h2>
-        <p className="hint error">that's not a valid session pubkey</p>
+        <p className="hint error">that's not a valid test pubkey</p>
       </section>
     );
   }
@@ -89,11 +89,11 @@ export default function AuditLog() {
       <h2>Audit log</h2>
       <p className="mono">{sessionPda.toBase58()}</p>
       <p className="hint">
-        Every significant on-chain event this session has emitted, reconstructed directly from transaction logs --
+        Every significant on-chain event this test has emitted, reconstructed directly from transaction logs --
         not this browser's local activity log. The program's own source of truth for what happened and when.
       </p>
       {loading && <p className="hint">loading...</p>}
-      {!loading && events && events.length === 0 && <p className="hint">no events found for this session yet.</p>}
+      {!loading && events && events.length === 0 && <p className="hint">no events found for this test yet.</p>}
       {!loading && events && events.length > 0 && (
         <>
           <button type="button" onClick={handleDownload} style={{ marginBottom: 12 }}>
