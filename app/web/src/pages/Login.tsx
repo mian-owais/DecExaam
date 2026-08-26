@@ -329,9 +329,6 @@ export default function Login() {
               <button className="landing-btn-primary" onClick={() => scrollToId("get-started")}>
                 Launch DecExam
               </button>
-              <button className="landing-btn-outline" type="button" onClick={() => scrollToId("how-it-works")}>
-                Explore how it works
-              </button>
             </div>
           </div>
 
@@ -539,7 +536,9 @@ export default function Login() {
                     <Icon name="edit" size={20} />
                   </span>
                   <h3>Test Creator</h3>
-                  <p>Author sessions, manage the roster, and run the exam lifecycle. Needs a wallet.</p>
+                  <p className="landing-grid-card-body">
+                    Author sessions, manage the roster, and run the exam lifecycle. Needs a wallet.
+                  </p>
                   <div className="landing-role-actions">
                     <button className="landing-btn-primary landing-btn-sm" onClick={() => go("creator")}>
                       Continue
@@ -555,7 +554,9 @@ export default function Login() {
                     <Icon name="users" size={20} />
                   </span>
                   <h3>Test Taker</h3>
-                  <p>Take a test with just your name and CNIC. No wallet, no password.</p>
+                  <p className="landing-grid-card-body">
+                    Take a test with just your name and CNIC. No wallet, no password.
+                  </p>
                   <div className="landing-role-actions">
                     <button className="landing-btn-primary landing-btn-sm" onClick={() => go("taker")}>
                       Continue

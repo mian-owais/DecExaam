@@ -695,6 +695,27 @@
   font-weight: 700;
 }
 
+/* The upfront sum before either refundable portion comes back out --
+   a step along the way, not the headline number, so it's styled between
+   a plain row and the final .landing-cost-total. */
+.landing-cost-subtotal {
+  font-weight: 600;
+  color: var(--l-ink);
+}
+
+/* The refundable amount being subtracted back out -- reads as a
+   deduction, not another cost, so it leans on the danger token rather
+   than the row's usual ink color. */
+.landing-cost-subtract {
+  color: var(--l-danger);
+  font-style: italic;
+}
+
+.landing-cost-subtract .landing-cost-value {
+  color: var(--l-danger);
+  font-weight: 600;
+}
+
 .landing-cost-value {
   display: flex;
   align-items: baseline;
@@ -1282,6 +1303,11 @@
 }
 
 .landing-grid-card-body {
+  /* Grows to absorb whatever height difference two cards' body copy
+     leaves (the parent grid stretches every card to the tallest one) --
+     without it, a shorter body just leaves dead space below the button
+     instead of the button itself lining up with its taller sibling's. */
+  flex: 1;
   font-size: 0.82rem;
   color: var(--l-ink-soft);
   margin: 0;
