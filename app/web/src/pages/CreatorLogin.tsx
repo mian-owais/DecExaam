@@ -4,6 +4,7 @@ import { PublicKey } from "@solana/web3.js";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
 import { loadRecentSession } from "../recentSession";
+import AuthShell from "../components/AuthShell";
 
 function shorten(base58: string): string {
   return `${base58.slice(0, 4)}...${base58.slice(-4)}`;
@@ -27,7 +28,15 @@ export default function CreatorLogin() {
   };
 
   return (
-    <section className="card">
+    <AuthShell
+      eyebrow="Test Creator"
+      tagline="Author, schedule, and finalize tamper-evident exams -- every step recorded on-chain and independently verifiable."
+      stats={[
+        { value: "Commit-reveal", label: "answer key, hashed before the exam opens" },
+        { value: "Multi-sig", label: "threshold approvals to unlock and reveal" },
+        { value: "On-chain", label: "audit trail anyone can verify" },
+      ]}
+    >
       <h2>Welcome back</h2>
       {!publicKey && (
         <>
@@ -64,6 +73,6 @@ export default function CreatorLogin() {
           Last test: <Link className="mono" to={`/session/${recent}`}>{shorten(recent)}</Link>
         </p>
       )}
-    </section>
+    </AuthShell>
   );
 }

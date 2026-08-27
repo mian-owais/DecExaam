@@ -2929,3 +2929,162 @@ th {
     position: static;
   }
 }
+
+/* ---------------------------------------------------------------------- */
+/* Auth shell (Creator/Student/Taker login split-screen)                 */
+/* ---------------------------------------------------------------------- */
+
+.auth-shell {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  min-height: 480px;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  box-shadow: var(--shadow-card);
+  margin-bottom: 18px;
+}
+
+.auth-branding {
+  position: relative;
+  overflow: hidden;
+  background: var(--nav-bg);
+  padding: 40px 36px;
+  display: flex;
+  /* Solana-brand accents, scoped to this one component -- not app-wide
+     tokens, since they're a deliberate nod to the chain this app runs on,
+     not a second competing brand color elsewhere. */
+  --solana-purple: #9945ff;
+  --solana-green: #14f195;
+}
+
+.auth-branding-glow {
+  position: absolute;
+  width: 320px;
+  height: 320px;
+  border-radius: 999px;
+  filter: blur(90px);
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+.auth-branding-glow-1 {
+  background: var(--solana-purple);
+  top: -80px;
+  right: -60px;
+}
+
+.auth-branding-glow-2 {
+  background: var(--solana-green);
+  bottom: -100px;
+  left: -60px;
+  opacity: 0.25;
+}
+
+.auth-branding-content {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  align-self: center;
+}
+
+.auth-branding-logo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 750;
+  font-size: 1.1rem;
+  color: white;
+}
+
+.auth-branding-eyebrow {
+  display: inline-flex;
+  align-self: flex-start;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: rgba(153, 69, 255, 0.16);
+  color: #d8b9ff;
+  border: 1px solid rgba(153, 69, 255, 0.35);
+}
+
+.auth-branding-tagline {
+  color: var(--nav-text-muted);
+  font-size: 0.95rem;
+  line-height: 1.5;
+  max-width: 32ch;
+  margin: 0;
+}
+
+.auth-branding-stats {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.auth-branding-stats li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--nav-text-muted);
+  font-size: 0.82rem;
+}
+
+.auth-branding-stats li svg {
+  color: var(--solana-green);
+  flex-shrink: 0;
+}
+
+.auth-branding-stats strong {
+  color: white;
+  font-weight: 700;
+}
+
+.auth-card-col {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 32px;
+  background: var(--surface);
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 380px;
+}
+
+.auth-card h2 {
+  margin-bottom: 6px;
+}
+
+@media (max-width: 780px) {
+  .auth-shell {
+    grid-template-columns: 1fr;
+    min-height: 0;
+  }
+
+  .auth-branding {
+    padding: 28px 24px;
+  }
+
+  .auth-branding-stats {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 16px;
+  }
+
+  .auth-card-col {
+    padding: 28px 20px;
+  }
+
+  .auth-card {
+    max-width: none;
+  }
+}

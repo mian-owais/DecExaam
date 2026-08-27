@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { findStudentSessions, type StudentSessionMatch } from "../rollNumber";
 import { describeError, readOnlyProgram } from "../solana";
+import AuthShell from "../components/AuthShell";
 
 type MatchWithName = StudentSessionMatch & { sessionName: string };
 
@@ -54,7 +55,15 @@ export default function TakerLogin() {
   };
 
   return (
-    <section className="card">
+    <AuthShell
+      eyebrow="Test Taker"
+      tagline="No wallet, no student account -- just the name and ID your teacher registered you with."
+      stats={[
+        { value: "No wallet", label: "needed to take a test you're registered for" },
+        { value: "Instant", label: "matched straight to your test, no pubkey to remember" },
+        { value: "Verifiable", label: "your submission is recorded on-chain" },
+      ]}
+    >
       <h2>Welcome back</h2>
       <p className="hint">
         Enter the same name and CNIC your teacher registered you with -- you'll go straight to your test, no
@@ -93,6 +102,6 @@ export default function TakerLogin() {
         Don't have a registration yet? <Link to="/student/register">Create a student account</Link> to request to
         join a test yourself.
       </p>
-    </section>
+    </AuthShell>
   );
 }

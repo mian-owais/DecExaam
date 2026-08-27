@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { loginStudent } from "../studentApi";
 import { useStudentAuth } from "../studentAuth";
+import AuthShell from "../components/AuthShell";
 
 export default function StudentLogin() {
   const navigate = useNavigate();
@@ -30,7 +31,15 @@ export default function StudentLogin() {
   };
 
   return (
-    <section className="card" style={{ maxWidth: 420 }}>
+    <AuthShell
+      eyebrow="Student Account"
+      tagline="Browse open tests, request to join, and track your approvals -- all from one account."
+      stats={[
+        { value: "Self-serve", label: "browse and request open tests anytime" },
+        { value: "One account", label: "reused across every test you join" },
+        { value: "Encrypted", label: "ID details stored encrypted, never shown in full" },
+      ]}
+    >
       <h2>Student account login</h2>
       <p className="hint">
         Not the same as taking a specific test with a roll number -- this is your DecExam student account, used to
@@ -58,6 +67,6 @@ export default function StudentLogin() {
       <p className="hint" style={{ marginTop: 4 }}>
         Already registered for a specific test by your teacher? <Link to="/login/taker">Log in with your roll number</Link>.
       </p>
-    </section>
+    </AuthShell>
   );
 }
