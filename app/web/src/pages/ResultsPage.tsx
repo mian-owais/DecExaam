@@ -5,6 +5,9 @@ import { useConnection } from "@solana/wallet-adapter-react";
 import { useTestSessionState } from "../hooks";
 import Badge from "../components/Badge";
 import { KeyValueList, KeyValueRow } from "../components/KeyValue";
+import CopyableMono from "../components/CopyableMono";
+import Icon from "../components/Icon";
+import Tabs from "../components/Tabs";
 import { useLog } from "../log";
 import { answerKeyCommitment, bytesEqual, decodeAnswer } from "../answerKey";
 import { decryptPaper } from "../paperCrypto";
@@ -60,6 +63,13 @@ function parseRoll(value: string): number | null {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
+/** Green for a strong score, amber for a middling one, red for a weak one -- same three-tier read as the Badge tones already used elsewhere for pass/fail-shaped data. */
+function scoreTone(pct: number): "success" | "warning" | "danger" {
+  if (pct >= 0.8) return "success";
+  if (pct >= 0.5) return "warning";
+  return "danger";
+}
+
 export default function ResultsPage() {
   const { pda } = useParams<{ pda: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -75,6 +85,7 @@ export default function ResultsPage() {
 
   const rollInput = searchParams.get("roll") ?? "";
   const candidateInput = searchParams.get("candidate") ?? "";
+  const [searchMode, setSearchMode] = useState<"roll" | "pubkey">(() => (candidateInput ? "pubkey" : "roll"));
   const [resolving, setResolving] = useState(false);
   const [registration, setRegistration] = useState<StudentRegistrationAccount | null>(null);
   const [derivedPubkey, setDerivedPubkey] = useState<PublicKey | null>(null);
@@ -226,21 +237,36 @@ export default function ResultsPage() {
     <>
       <section className="card">
         <h2>Results</h2>
-        <KeyValueList>
-          <KeyValueRow label="Test">
-            <span className="mono">{sessionPda.toBase58()}</span>
-          </KeyValueRow>
-        </KeyValueList>
-        <label className="row">
-          Roll number
-          <input
-            value={rollInput}
-            onChange={(e) => setSearchParams(e.target.value ? { roll: e.target.value } : {})}
-            placeholder="roll number"
-            type="number"
-            min={1}
+        <div className="results-toolbar">
+          <div className="results-test-id">
+            <span className="kv-key">Test</span>
+            <CopyableMono value={sessionPda.toBase58()} />
+          </div>
+          <Tabs
+            tabs={[
+              { key: "roll", label: "By roll number" },
+              { key: "pubkey", label: "By pubkey" },
+            ]}
+            active={searchMode}
+            onChange={(key) => setSearchMode(key as "roll" | "pubkey")}
           />
-        </label>
+          {searchMode === "roll" ? (
+            <input
+              value={rollInput}
+              onChange={(e) => setSearchParams(e.target.value ? { roll: e.target.value } : {})}
+              placeholder="roll number"
+              type="number"
+              min={1}
+            />
+          ) : (
+            <input
+              value={candidateInput}
+              onChange={(e) => setSearchParams(e.target.value ? { candidate: e.target.value } : {})}
+              placeholder="candidate pubkey"
+            />
+          )}
+        </div>
+
         {resolving && <p className="hint">looking up...</p>}
         {!resolving && rollNumber !== null && !registration && (
           <p className="hint error">Roll number {rollNumber} isn't registered for this test.</p>
@@ -250,15 +276,6 @@ export default function ResultsPage() {
             {registration.name} (Roll No. {registration.rollNumber})
           </p>
         )}
-        <details style={{ marginTop: 8 }}>
-          <summary className="hint">Or look up by raw candidate pubkey</summary>
-          <input
-            value={candidateInput}
-            onChange={(e) => setSearchParams(e.target.value ? { candidate: e.target.value } : {})}
-            placeholder="candidate pubkey"
-            style={{ marginTop: 6 }}
-          />
-        </details>
       </section>
 
       {status !== "completed" && (
@@ -296,6 +313,14 @@ export default function ResultsPage() {
               )}
               <div className="table-scroll">
                 <table>
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>Question</th>
+                      <th>Your answer</th>
+                      <th>Result</th>
+                    </tr>
+                  </thead>
                   <tbody>
                     {questions.map((q, i) => {
                       const answerBytes = new Uint8Array(submission.answers[i] ?? []);
@@ -325,7 +350,15 @@ export default function ResultsPage() {
 
       {status === "completed" && (
         <section className="card">
-          <h2>Class results</h2>
+          <div className="card-header-row">
+            <h2>Class results</h2>
+            {!classResultsLoading && classResults && classResults.length > 0 && (
+              <button type="button" className="icon-button" onClick={handleDownloadClassResults}>
+                <Icon name="download" size={15} />
+                Export CSV
+              </button>
+            )}
+          </div>
           <p className="hint">
             Every registered student's score in one place -- no roll number needed, visible to anyone with this
             link. Download it as a single file to publish or archive.
@@ -335,40 +368,47 @@ export default function ResultsPage() {
             <p className="hint">no students registered for this test.</p>
           )}
           {!classResultsLoading && classResults && classResults.length > 0 && (
-            <>
-              <button type="button" onClick={handleDownloadClassResults} style={{ marginBottom: 12 }}>
-                Download results (CSV)
-              </button>
-              <div className="table-scroll">
-                <table>
-                  <tbody>
-                    {classResults.map((r) => (
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Roll No.</th>
+                    <th>Student name</th>
+                    <th>Score</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {classResults.map((r) => {
+                    const pct = r.scored && r.questionCount > 0 ? (r.score ?? 0) / r.questionCount : null;
+                    return (
                       <tr key={r.rollNumber}>
                         <td>{r.rollNumber}</td>
                         <td>{r.name}</td>
                         <td>
-                          {r.scored ? (
-                            <>
-                              {r.score}/{r.questionCount}{" "}
-                              <span className="hint" style={{ margin: 0 }}>
-                                ({Math.round(((r.score ?? 0) / r.questionCount) * 100)}%)
-                              </span>
-                            </>
+                          {r.scored && pct !== null ? (
+                            <Badge tone={scoreTone(pct)}>
+                              {r.score}/{r.questionCount} · {Math.round(pct * 100)}%
+                            </Badge>
                           ) : (
                             <Badge tone="neutral">not scored yet</Badge>
                           )}
                         </td>
                         <td>
-                          <Link className="table-link" to={`/session/${sessionPda.toBase58()}/results?roll=${r.rollNumber}`}>
+                          <Link
+                            className="icon-button"
+                            to={`/session/${sessionPda.toBase58()}/results?roll=${r.rollNumber}`}
+                          >
                             details
+                            <Icon name="arrowRight" size={14} />
                           </Link>
                         </td>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           )}
         </section>
       )}
@@ -376,25 +416,30 @@ export default function ResultsPage() {
       {session && (
         <section className="card">
           <h2>Verify answer key</h2>
-          <p className="hint">
-            The answer key is committed as a one-way hash at test creation and only revealed after the exam window
-            closes. The program has no instruction that can change the commitment before reveal -- this lets anyone
-            independently confirm that what was revealed really is what was committed, with nothing swapped in
-            between.
-          </p>
+          <div className="info-box">
+            <span className="info-box-icon">
+              <Icon name="info" size={18} />
+            </span>
+            <p>
+              The answer key is committed as a one-way hash at test creation and only revealed after the exam window
+              closes. The program has no instruction that can change the commitment before reveal -- this lets anyone
+              independently confirm that what was revealed really is what was committed, with nothing swapped in
+              between.
+            </p>
+          </div>
           <KeyValueList>
             <KeyValueRow label="Key revealed">
               <Badge tone={session.keyRevealed ? "success" : "neutral"}>{String(session.keyRevealed)}</Badge>
             </KeyValueRow>
             <KeyValueRow label="Commitment (sha256)">
-              <span className="mono">{toHex(session.answerKeyCommitment)}</span>
+              <CopyableMono value={toHex(session.answerKeyCommitment)} />
             </KeyValueRow>
             {provenance && (
               <KeyValueRow label="Committed at">
                 <span className="mono">
-                  {provenance.blockTime ? new Date(provenance.blockTime * 1000).toLocaleString() : "unknown time"}{" "}
-                  (tx {provenance.signature.slice(0, 12)}...)
-                </span>
+                  {provenance.blockTime ? new Date(provenance.blockTime * 1000).toLocaleString() : "unknown time"}
+                </span>{" "}
+                <CopyableMono value={provenance.signature} head={6} tail={4} />
               </KeyValueRow>
             )}
           </KeyValueList>
@@ -426,16 +471,23 @@ export default function ResultsPage() {
               </div>
               <KeyValueList>
                 <KeyValueRow label="Salt">
-                  <span className="mono">{toHex(session.salt)}</span>
+                  <CopyableMono value={toHex(session.salt)} />
                 </KeyValueRow>
                 <KeyValueRow label="Recomputed hash">
-                  <span className="mono">{computedHex ?? "..."}</span>
+                  {computedHex ? <CopyableMono value={computedHex} /> : <span className="mono">...</span>}
                 </KeyValueRow>
               </KeyValueList>
 
               {questions && (
                 <div className="table-scroll" style={{ marginTop: 14 }}>
                   <table>
+                    <thead>
+                      <tr>
+                        <th>#</th>
+                        <th>Question</th>
+                        <th>Accepted answer(s)</th>
+                      </tr>
+                    </thead>
                     <tbody>
                       {questions.map((q, i) => (
                         <tr key={i}>
@@ -458,11 +510,16 @@ export default function ResultsPage() {
       {session?.contentKeyRevealed && paperVerified !== null && (
         <section className="card">
           <h2>Verify question paper</h2>
-          <p className="hint">
-            The question paper's plaintext hash was committed at test creation, long before candidates could see it.
-            This recomputes sha256 of the decrypted paper and checks it against that commitment, proving nothing was
-            swapped in between.
-          </p>
+          <div className="info-box">
+            <span className="info-box-icon">
+              <Icon name="info" size={18} />
+            </span>
+            <p>
+              The question paper's plaintext hash was committed at test creation, long before candidates could see
+              it. This recomputes sha256 of the decrypted paper and checks it against that commitment, proving
+              nothing was swapped in between.
+            </p>
+          </div>
           <div className={paperVerified ? "verify-hero verify-hero-ok" : "verify-hero verify-hero-bad"}>
             <span className="verify-hero-icon">{paperVerified ? "✓" : "✗"}</span>
             <div>

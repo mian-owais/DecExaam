@@ -30,6 +30,8 @@ const paths: Record<string, string> = {
   database:
     "M12 5c4.4 0 8-1.1 8-2.5S16.4 0 12 0 4 1.1 4 2.5 7.6 5 12 5ZM4 2.5V19c0 1.4 3.6 2.5 8 2.5s8-1.1 8-2.5V2.5M4 8.5C4 9.9 7.6 11 12 11s8-1.1 8-2.5M4 14.5c0 1.4 3.6 2.5 8 2.5s8-1.1 8-2.5",
   logout: "M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3",
+  copy: "M8 8h11a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1ZM5 16H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h11a1 1 0 0 1 1 1v1",
+  download: "M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2",
 };
 
 export default function Icon({ name, size = 18, className }: IconProps & { name: keyof typeof paths }) {

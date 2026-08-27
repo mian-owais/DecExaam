@@ -492,6 +492,22 @@ a {
 .pill.ok::before {
   background: var(--success);
   box-shadow: 0 0 8px var(--success);
+  animation: pill-pulse 2s ease-in-out infinite;
+}
+
+@keyframes pill-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 var(--success-border);
+  }
+  50% {
+    box-shadow: 0 0 0 4px transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pill.ok::before {
+    animation: none;
+  }
 }
 
 .pill.bad {
@@ -2465,4 +2481,127 @@ ul.log li:first-child {
 
 .notification-list li button {
   margin-left: auto;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Results page: copy buttons, info box, table headers                   */
+/* ---------------------------------------------------------------------- */
+
+.copyable-mono {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.copy-button {
+  padding: 4px;
+  line-height: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-faint);
+  box-shadow: none;
+}
+
+.copy-button:hover:not(:disabled) {
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--text);
+  filter: none;
+  transform: none;
+  box-shadow: none;
+}
+
+.info-box {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  margin-bottom: 14px;
+}
+
+.info-box-icon {
+  color: var(--accent);
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.info-box p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+.card-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.card-header-row h2 {
+  margin-bottom: 0;
+}
+
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+th {
+  padding: 9px 10px;
+  text-align: left;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  border-bottom: 1px solid var(--border);
+}
+
+.results-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+/* Tabs.tsx's buttons default to flex:1 (equal-split stretch) for contexts
+   like Guide.tsx's full-width role picker -- here they sit next to a search
+   input in a compact toolbar, so they should size to their own label
+   instead of dividing whatever width .tab-list happens to end up with. */
+.results-toolbar .tab-list {
+  flex: 0 0 auto;
+}
+
+.results-toolbar .tab-button {
+  flex: 0 1 auto;
+}
+
+.results-toolbar input {
+  width: 190px;
+}
+
+.results-test-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: 0.85rem;
+}
+
+@media (max-width: 560px) {
+  .card-header-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
 }
