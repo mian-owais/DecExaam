@@ -14,42 +14,35 @@ import { registerStudent } from "../studentApi";
 import { useStudentAuth } from "../studentAuth";
 import PasswordStrengthMeter from "../components/PasswordStrengthMeter";
 
+// Deliberately minimal: only what DecExam itself actually uses, either
+// on-chain (fullName + the ID number's hash, once a teacher registers this
+// student for a specific test -- see rollNumber.ts/prepare-register.ts) or
+// in the teacher's own request-review table (guardianName, countryResidence,
+// email, mobile, institution -- see api/tests/[pda]/requests.ts's exact
+// column list). Nothing here is collected just because a generic
+// registration form might have it.
 type FormState = {
   fullName: string;
   guardianName: string;
-  gender: string;
-  dob: string;
-  nationality: string;
   countryResidence: string;
-  provinceState: string;
-  city: string;
-  address: string;
   idType: IdType;
   idNumber: string;
-  idExpiry: string;
   email: string;
   mobile: string;
-  altMobile: string;
   institution: string;
-  educationLevel: string;
-  classGrade: string;
-  externalStudentId: string;
   password: string;
   confirmPassword: string;
   acceptTerms: boolean;
 };
 
 const INITIAL: FormState = {
-  fullName: "", guardianName: "", gender: "", dob: "", nationality: "", countryResidence: "",
-  provinceState: "", city: "", address: "", idType: "national_id", idNumber: "", idExpiry: "",
-  email: "", mobile: "", altMobile: "", institution: "", educationLevel: "", classGrade: "",
-  externalStudentId: "", password: "", confirmPassword: "", acceptTerms: false,
+  fullName: "", guardianName: "", countryResidence: "", idType: "national_id", idNumber: "",
+  email: "", mobile: "", institution: "", password: "", confirmPassword: "", acceptTerms: false,
 };
 
 const REQUIRED_LABELS: Record<string, string> = {
-  fullName: "Full name", guardianName: "Father's/Mother's/Guardian's name", gender: "Gender", dob: "Date of birth",
-  nationality: "Nationality", countryResidence: "Country of residence", provinceState: "Province/State", city: "City",
-  address: "Complete address", institution: "Institution", educationLevel: "Education level", classGrade: "Class/Grade",
+  fullName: "Full name", guardianName: "Father's/Mother's/Guardian's name",
+  countryResidence: "Country of residence", institution: "Institution",
 };
 
 function validateField(field: keyof FormState, form: FormState): string | undefined {
@@ -116,23 +109,12 @@ export default function StudentRegister() {
       await registerStudent({
         fullName: form.fullName.trim(),
         guardianName: form.guardianName.trim(),
-        gender: form.gender,
-        dob: form.dob,
-        nationality: form.nationality,
         countryResidence: form.countryResidence,
-        provinceState: form.provinceState.trim(),
-        city: form.city.trim(),
-        address: form.address.trim(),
         idType: form.idType,
         idNumber: form.idNumber.trim(),
-        idExpiry: form.idExpiry || null,
         email: form.email.trim(),
         mobile: form.mobile.trim(),
-        altMobile: form.altMobile.trim() || null,
         institution: form.institution.trim(),
-        educationLevel: form.educationLevel.trim(),
-        classGrade: form.classGrade.trim(),
-        externalStudentId: form.externalStudentId.trim() || null,
         password: form.password,
       });
       await refresh();
@@ -164,48 +146,20 @@ export default function StudentRegister() {
           <Field label="Father's / Mother's / Guardian's name" required error={err("guardianName")}>
             <input value={form.guardianName} onChange={(e) => setField("guardianName", e.target.value)} onBlur={() => handleBlur("guardianName")} />
           </Field>
-          <Field label="Gender" required error={err("gender")}>
-            <select value={form.gender} onChange={(e) => setField("gender", e.target.value)} onBlur={() => handleBlur("gender")}>
-              <option value="">Select...</option>
-              <option>Female</option>
-              <option>Male</option>
-              <option>Other</option>
-              <option>Prefer not to say</option>
-            </select>
-          </Field>
-          <Field label="Date of birth" required error={err("dob")}>
-            <input type="date" value={form.dob} onChange={(e) => setField("dob", e.target.value)} onBlur={() => handleBlur("dob")} />
-          </Field>
-          <Field label="Nationality" required error={err("nationality")}>
-            <select value={form.nationality} onChange={(e) => setField("nationality", e.target.value)} onBlur={() => handleBlur("nationality")}>
-              <option value="">Select...</option>
-              {COUNTRIES.map((c) => <option key={c}>{c}</option>)}
-            </select>
-          </Field>
           <Field label="Country of residence" required error={err("countryResidence")}>
             <select value={form.countryResidence} onChange={(e) => setField("countryResidence", e.target.value)} onBlur={() => handleBlur("countryResidence")}>
               <option value="">Select...</option>
               {COUNTRIES.map((c) => <option key={c}>{c}</option>)}
             </select>
           </Field>
-          <Field label="Province / State" required error={err("provinceState")}>
-            <input value={form.provinceState} onChange={(e) => setField("provinceState", e.target.value)} onBlur={() => handleBlur("provinceState")} />
-          </Field>
-          <Field label="City" required error={err("city")}>
-            <input value={form.city} onChange={(e) => setField("city", e.target.value)} onBlur={() => handleBlur("city")} />
-          </Field>
-          <Field label="Complete address" required error={err("address")} span2>
-            <textarea value={form.address} onChange={(e) => setField("address", e.target.value)} onBlur={() => handleBlur("address")} />
+          <Field label="Current institution / school / university" required error={err("institution")}>
+            <input value={form.institution} onChange={(e) => setField("institution", e.target.value)} onBlur={() => handleBlur("institution")} />
           </Field>
         </div>
       </div>
 
       <div className="reg-form-section">
         <h3>Identification</h3>
-        <p className="reg-form-section-desc">
-          The label below adjusts automatically based on your country of residence -- Pakistani students see CNIC,
-          others see National ID (change it if a different document applies to you).
-        </p>
         <div className="reg-form-grid">
           <Field label="Identification type" required>
             <select value={form.idType} onChange={(e) => setField("idType", e.target.value as IdType)}>
@@ -223,9 +177,6 @@ export default function StudentRegister() {
               placeholder={form.idType === "cnic" ? "42101-1234567-1" : idTypeLabel}
             />
           </Field>
-          <Field label={`${idTypeLabel} expiry date`} hint="where applicable">
-            <input type="date" value={form.idExpiry} onChange={(e) => setField("idExpiry", e.target.value)} />
-          </Field>
         </div>
       </div>
 
@@ -237,27 +188,6 @@ export default function StudentRegister() {
           </Field>
           <Field label="Mobile number" required error={err("mobile")}>
             <input value={form.mobile} onChange={(e) => setField("mobile", e.target.value)} onBlur={() => handleBlur("mobile")} />
-          </Field>
-          <Field label="Alternate contact number">
-            <input value={form.altMobile} onChange={(e) => setField("altMobile", e.target.value)} />
-          </Field>
-        </div>
-      </div>
-
-      <div className="reg-form-section">
-        <h3>Academic information</h3>
-        <div className="reg-form-grid">
-          <Field label="Current institution / school / university" required error={err("institution")}>
-            <input value={form.institution} onChange={(e) => setField("institution", e.target.value)} onBlur={() => handleBlur("institution")} />
-          </Field>
-          <Field label="Education level" required error={err("educationLevel")}>
-            <input value={form.educationLevel} onChange={(e) => setField("educationLevel", e.target.value)} onBlur={() => handleBlur("educationLevel")} placeholder="e.g. Undergraduate" />
-          </Field>
-          <Field label="Class / Semester / Grade" required error={err("classGrade")}>
-            <input value={form.classGrade} onChange={(e) => setField("classGrade", e.target.value)} onBlur={() => handleBlur("classGrade")} />
-          </Field>
-          <Field label="Roll number / Student ID" hint="if available">
-            <input value={form.externalStudentId} onChange={(e) => setField("externalStudentId", e.target.value)} />
           </Field>
         </div>
       </div>

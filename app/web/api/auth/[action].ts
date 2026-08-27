@@ -16,15 +16,13 @@ import { normalizeId, validateEmail, validateIdNumber, validateMobile, validateP
  */
 
 type RegisterBody = {
-  fullName?: string; guardianName?: string; gender?: string; dob?: string; nationality?: string;
-  countryResidence?: string; provinceState?: string; city?: string; address?: string;
-  idType?: IdType; idNumber?: string; idExpiry?: string; email?: string; mobile?: string; altMobile?: string;
-  institution?: string; educationLevel?: string; classGrade?: string; externalStudentId?: string; password?: string;
+  fullName?: string; guardianName?: string; countryResidence?: string;
+  idType?: IdType; idNumber?: string; email?: string; mobile?: string;
+  institution?: string; password?: string;
 };
 
 const REQUIRED_STRING_FIELDS: (keyof RegisterBody)[] = [
-  "fullName", "guardianName", "gender", "dob", "nationality", "countryResidence",
-  "provinceState", "city", "address", "institution", "educationLevel", "classGrade",
+  "fullName", "guardianName", "countryResidence", "institution",
 ];
 
 async function handleRegister(req: VercelRequest, res: VercelResponse) {
@@ -69,24 +67,13 @@ async function handleRegister(req: VercelRequest, res: VercelResponse) {
     .values({
       fullName: body.fullName!.trim(),
       guardianName: body.guardianName!.trim(),
-      gender: body.gender!.trim(),
-      dob: body.dob!.trim(),
-      nationality: body.nationality!.trim(),
       countryResidence: body.countryResidence!.trim(),
-      provinceState: body.provinceState!.trim(),
-      city: body.city!.trim(),
-      address: body.address!.trim(),
       idType,
       idNumberEncrypted: encryptId(normalizedId),
       idNumberHash: idHash,
-      idExpiry: body.idExpiry?.trim() || null,
       email,
       mobile: body.mobile!.trim(),
-      altMobile: body.altMobile?.trim() || null,
       institution: body.institution!.trim(),
-      educationLevel: body.educationLevel!.trim(),
-      classGrade: body.classGrade!.trim(),
-      externalStudentId: body.externalStudentId?.trim() || null,
       passwordHash,
     })
     .returning({ id: students.id });

@@ -2423,7 +2423,13 @@ ul.log li:first-child {
   color: var(--danger);
 }
 
-@media (max-width: 640px) {
+/* A little past the sidebar's own off-canvas breakpoint (860px), not
+   exactly at it -- right as the sidebar reappears at 861px it briefly eats
+   246px of width the 2-column grid was just using, pinching labels like
+   "Father's / Mother's / Guardian's name" into wrapping for a few pixels
+   before there's enough room again. The extra margin here absorbs that
+   transition instead of trading a wrap at 640px for the same wrap at 860px. */
+@media (max-width: 900px) {
   .reg-form-grid {
     grid-template-columns: 1fr;
   }

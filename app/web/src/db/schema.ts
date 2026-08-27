@@ -13,13 +13,10 @@ export const students = pgTable("students", {
   id: uuid("id").primaryKey().defaultRandom(),
   fullName: text("full_name").notNull(),
   guardianName: text("guardian_name").notNull(),
-  gender: text("gender").notNull(),
-  dob: text("dob").notNull(),
-  nationality: text("nationality").notNull(),
+  // Drives which ID-type label a student sees (idFormat.ts's
+  // idLabelForCountry) and shown/filterable in the teacher's request table
+  // -- the only piece of a student's location DecExam actually uses.
   countryResidence: text("country_residence").notNull(),
-  provinceState: text("province_state").notNull(),
-  city: text("city").notNull(),
-  address: text("address").notNull(),
   idType: text("id_type").$type<IdType>().notNull(),
   // AES-256-GCM ciphertext (iv:tag:data, base64) -- see api/_crypto.ts.
   // Decrypted server-side only when computing the on-chain cnic_hash;
@@ -29,14 +26,9 @@ export const students = pgTable("students", {
   // signing up with the same national ID/passport without ever storing or
   // querying the plaintext (see api/_crypto.ts's idLookupHash).
   idNumberHash: text("id_number_hash").notNull(),
-  idExpiry: text("id_expiry"),
   email: text("email").notNull(),
   mobile: text("mobile").notNull(),
-  altMobile: text("alt_mobile"),
   institution: text("institution").notNull(),
-  educationLevel: text("education_level").notNull(),
-  classGrade: text("class_grade").notNull(),
-  externalStudentId: text("external_student_id"),
   passwordHash: text("password_hash").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [

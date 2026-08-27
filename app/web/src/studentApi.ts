@@ -2,23 +2,12 @@ export type StudentProfile = {
   id: string;
   fullName: string;
   guardianName: string;
-  gender: string;
-  dob: string;
-  nationality: string;
   countryResidence: string;
-  provinceState: string;
-  city: string;
-  address: string;
   idType: "cnic" | "passport" | "national_id" | "other";
   idNumber: string;
-  idExpiry: string | null;
   email: string;
   mobile: string;
-  altMobile: string | null;
   institution: string;
-  educationLevel: string;
-  classGrade: string;
-  externalStudentId: string | null;
 };
 
 async function asJson<T>(res: Response): Promise<T> {
