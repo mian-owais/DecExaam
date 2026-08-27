@@ -72,7 +72,7 @@ async function handleRegister(req: VercelRequest, res: VercelResponse) {
       idNumberEncrypted: encryptId(normalizedId),
       idNumberHash: idHash,
       email,
-      mobile: body.mobile!.trim(),
+      mobile: body.mobile?.trim() || "",
       institution: body.institution!.trim(),
       passwordHash,
     })

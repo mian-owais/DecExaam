@@ -186,7 +186,7 @@ export default function StudentRegister() {
           <Field label="Email address" required error={err("email")}>
             <input type="email" value={form.email} onChange={(e) => setField("email", e.target.value)} onBlur={() => handleBlur("email")} />
           </Field>
-          <Field label="Mobile number" required error={err("mobile")}>
+          <Field label="Mobile number" error={err("mobile")}>
             <input value={form.mobile} onChange={(e) => setField("mobile", e.target.value)} onBlur={() => handleBlur("mobile")} />
           </Field>
         </div>

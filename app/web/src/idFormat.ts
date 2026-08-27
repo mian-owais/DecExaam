@@ -56,8 +56,10 @@ export function validateEmail(raw: string): IdValidation {
   return { valid: true };
 }
 
+/** Optional field -- blank is valid; anything entered still has to look like a real number. */
 export function validateMobile(raw: string): IdValidation {
   const digits = raw.replace(/[^\d]/g, "");
+  if (!digits) return { valid: true };
   if (digits.length < 7 || digits.length > 15) {
     return { valid: false, message: "Enter a valid mobile number" };
   }
