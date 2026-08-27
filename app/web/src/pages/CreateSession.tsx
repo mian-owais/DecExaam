@@ -14,6 +14,8 @@ import { encryptPaper } from "../paperCrypto";
 import { storage } from "../storage";
 import { describeError, programFor, sha256, testSessionPda } from "../solana";
 import { MAX_QUESTIONS, type Question, type QuestionType } from "../questionTypes";
+import { upsertTestListing } from "../testListingApi";
+import { useEnsureTeacherSession } from "../teacherAuth";
 
 // Mirrors MAX_SESSION_NAME_LEN in programs/decexam/src/state.rs.
 const MAX_SESSION_NAME_LEN = 80;
@@ -86,6 +88,22 @@ export default function CreateSession() {
   const [saltHex, setSaltHex] = useState(() => randomHex(32));
   const [drafts, setDrafts] = useState<Draft[]>([newDraft("mcq")]);
   const [selected, setSelected] = useState<Set<number>>(new Set());
+  const ensureTeacherSession = useEnsureTeacherSession();
+
+  // Discovery metadata for the self-service student dashboard -- none of
+  // this exists on-chain (TestSession has no description/seats field), so
+  // it's stored separately and is entirely optional: a test with no listing
+  // here simply doesn't show up as an open test to browse, but direct
+  // registration (RegisterStudents.tsx) still works. Registration has no
+  // separately configurable open/close window -- it's simply open until
+  // the exam's own scheduled start time above (see
+  // api/tests/[pda]/requests.ts).
+  const [listOrgName, setListOrgName] = useState("");
+  const [listDescription, setListDescription] = useState("");
+  const [listEligibility, setListEligibility] = useState("");
+  const [listSeats, setListSeats] = useState("");
+  const [listAllowCancel, setListAllowCancel] = useState(true);
+  const [publishListing, setPublishListing] = useState(false);
 
   const startDate = startDateTime ? new Date(startDateTime) : null;
   const startDateValid = !!startDate && !Number.isNaN(startDate.getTime());
@@ -186,6 +204,27 @@ export default function CreateSession() {
       savePaperKey(pda, contentKey);
       saveRecentSession(pda.toBase58());
       log(`test initialized: ${pda.toBase58()}`);
+
+      // Best-effort, and only if the creator opted in: the test itself
+      // already exists on-chain regardless of whether this succeeds, so a
+      // failure here (e.g. no DB configured yet) must never block
+      // navigation to the newly created test.
+      if (publishListing) {
+        try {
+          await ensureTeacherSession();
+          await upsertTestListing(pda.toBase58(), {
+            title: trimmedName,
+            creatorOrgName: listOrgName.trim() || undefined,
+            description: listDescription.trim() || undefined,
+            eligibility: listEligibility.trim() || undefined,
+            capacitySeats: listSeats.trim() ? Number(listSeats) : null,
+            allowCancellation: listAllowCancel,
+          });
+        } catch (err) {
+          log(`error: test created, but publishing its listing failed -- students can still be registered directly -- ${describeError(err)}`);
+        }
+      }
+
       navigate(`/session/${pda.toBase58()}`);
     } catch (err) {
       log(`error: ${describeError(err)}`);
@@ -264,6 +303,49 @@ export default function CreateSession() {
             </button>
           </div>
         </label>
+      </section>
+
+      <section className="card">
+        <h2>Test listing details</h2>
+        <p className="hint">
+          Optional -- fill this in to let students browse and request to join this test themselves from their
+          student dashboard, alongside directly registering them yourself. Registration stays open until the
+          scheduled start above, then closes automatically.
+        </p>
+        <label>
+          <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <input type="checkbox" checked={publishListing} onChange={(e) => setPublishListing(e.target.checked)} />
+            List this test for student self-registration requests
+          </span>
+        </label>
+        {publishListing && (
+          <div className="reg-form-grid">
+            <div className="reg-field">
+              <label>Test creator / organization</label>
+              <input value={listOrgName} onChange={(e) => setListOrgName(e.target.value)} placeholder="e.g. Springfield High School" />
+            </div>
+            <div className="reg-field">
+              <label>Available seats</label>
+              <input type="number" min={0} value={listSeats} onChange={(e) => setListSeats(e.target.value)} placeholder="leave blank for unlimited" />
+            </div>
+            <div className="reg-field span-2">
+              <label>Description</label>
+              <textarea value={listDescription} onChange={(e) => setListDescription(e.target.value)} />
+            </div>
+            <div className="reg-field span-2">
+              <label>Eligibility requirements</label>
+              <textarea value={listEligibility} onChange={(e) => setListEligibility(e.target.value)} />
+            </div>
+          </div>
+        )}
+        {publishListing && (
+          <label style={{ marginTop: 10 }}>
+            <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <input type="checkbox" checked={listAllowCancel} onChange={(e) => setListAllowCancel(e.target.checked)} />
+              Allow students to cancel a pending request themselves
+            </span>
+          </label>
+        )}
       </section>
 
       <h2>Questions</h2>

@@ -89,6 +89,10 @@ export default function TakerLogin() {
       <p className="hint" style={{ marginTop: 12 }}>
         Don't know if you're registered? <Link to="/join">Browse open tests instead</Link>.
       </p>
+      <p className="hint" style={{ marginTop: 4 }}>
+        Don't have a registration yet? <Link to="/student/register">Create a student account</Link> to request to
+        join a test yourself.
+      </p>
     </section>
   );
 }

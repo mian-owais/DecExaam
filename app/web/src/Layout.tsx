@@ -74,8 +74,10 @@ export default function Layout() {
   // blocked outright by RequireCreator in App.tsx); take-test is taker-only,
   // the same way in reverse (hidden here, blocked by RequireTaker).
   // Results/certificate are the one thing both roles want to see, so those
-  // stay shared. Students are only ever registered by the teacher (via
-  // Register students) -- there's no self-service registration path.
+  // stay shared. Teachers can still register students directly (Register
+  // students); a student account is the self-service alternative, letting
+  // a student request to join a test themselves instead of the teacher
+  // pasting their details in.
   const nav = (
     <nav className="sidebar-nav">
       <div className="sidebar-group-label">General</div>
@@ -97,6 +99,11 @@ export default function Layout() {
           Join a test
         </SidebarLink>
       )}
+      {!isCreator && (
+        <SidebarLink to="/student/dashboard" icon="layers" onNavigate={closeNav}>
+          Student account
+        </SidebarLink>
+      )}
 
       {currentSession && (
         <>
@@ -108,6 +115,9 @@ export default function Layout() {
               </SidebarLink>
               <SidebarLink to={`/session/${currentSession}/register`} icon="users" onNavigate={closeNav}>
                 Register students
+              </SidebarLink>
+              <SidebarLink to={`/session/${currentSession}/requests`} icon="layers" onNavigate={closeNav}>
+                Registration requests
               </SidebarLink>
             </>
           )}

@@ -15,6 +15,11 @@ import TakeTest from "./pages/TakeTest";
 import ResultsPage from "./pages/ResultsPage";
 import CertificatePage from "./pages/CertificatePage";
 import AuditLog from "./pages/AuditLog";
+import StudentRegister from "./pages/StudentRegister";
+import StudentLogin from "./pages/StudentLogin";
+import StudentDashboard from "./pages/StudentDashboard";
+import TestJoinConfirm from "./pages/TestJoinConfirm";
+import TeacherRegistrationRequests from "./pages/TeacherRegistrationRequests";
 import { useRole } from "./role";
 
 /** No role chosen yet (fresh visit, or after "switch role") -- send to the login/role picker before anything else. */
@@ -81,6 +86,46 @@ export default function App() {
           }
         />
         <Route path="/login/taker" element={<TakerLogin />} />
+        <Route
+          path="/student/register"
+          element={
+            <RequireTaker>
+              <StudentRegister />
+            </RequireTaker>
+          }
+        />
+        <Route
+          path="/student/login"
+          element={
+            <RequireTaker>
+              <StudentLogin />
+            </RequireTaker>
+          }
+        />
+        <Route
+          path="/student/dashboard"
+          element={
+            <RequireTaker>
+              <StudentDashboard />
+            </RequireTaker>
+          }
+        />
+        <Route
+          path="/student/tests/:pda/join"
+          element={
+            <RequireTaker>
+              <TestJoinConfirm />
+            </RequireTaker>
+          }
+        />
+        <Route
+          path="/session/:pda/requests"
+          element={
+            <RequireCreator>
+              <TeacherRegistrationRequests />
+            </RequireCreator>
+          }
+        />
         <Route
           path="/create"
           element={

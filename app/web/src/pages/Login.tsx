@@ -267,13 +267,30 @@ export default function Login() {
   const [activeStep, setActiveStep] = useState(0);
   const step = FLOW_STEPS[activeStep];
 
-  // No separate sign-up step for either role -- a creator's wallet and a
-  // taker's name+CNIC both work identically whether it's their first visit
-  // or their hundredth, so there's nothing for a distinct "Register" button
-  // to do that "Login" doesn't already cover.
+  // Register/Login now genuinely differ per role: a creator's "Register"
+  // jumps straight into building a new test, while "Login" goes to the
+  // existing connect-wallet gateway (view your tests / open one by pubkey).
+  // A taker's "Register" creates the newer self-service student account;
+  // "Login" signs into that same account -- separate from the older
+  // teacher-registers-you + name/CNIC flow (TakerLogin.tsx), which is still
+  // reachable from the student-login page for students using that instead.
   const go = (role: "creator" | "taker") => {
     setRole(role);
     navigate(`/login/${role}`);
+  };
+
+  const goRegister = (role: "creator" | "taker") => {
+    setRole(role);
+    navigate(role === "creator" ? "/create" : "/student/register");
+  };
+
+  const goLogin = (role: "creator" | "taker") => {
+    if (role === "taker") {
+      setRole("taker");
+      navigate("/student/login");
+      return;
+    }
+    go(role);
   };
 
   return (
@@ -548,8 +565,11 @@ export default function Login() {
                     Author tests, manage the roster, and run the exam lifecycle. Needs a wallet.
                   </p>
                   <div className="landing-role-actions">
-                    <button className="landing-btn-primary landing-btn-sm" onClick={() => go("creator")}>
-                      Continue
+                    <button className="landing-btn-primary landing-btn-sm" onClick={() => goRegister("creator")}>
+                      Register
+                    </button>
+                    <button className="landing-btn-outline landing-btn-sm" onClick={() => goLogin("creator")}>
+                      Login
                     </button>
                   </div>
                   <Link to="/guide?role=creator" className="landing-role-guide-link">
@@ -563,11 +583,15 @@ export default function Login() {
                   </span>
                   <h3>Test Taker</h3>
                   <p className="landing-grid-card-body">
-                    Take a test with just your name and CNIC. No wallet, no password.
+                    Create a student account to browse and request tests yourself -- or, if a teacher already
+                    registered you, log in with just your name and CNIC instead. No wallet either way.
                   </p>
                   <div className="landing-role-actions">
-                    <button className="landing-btn-primary landing-btn-sm" onClick={() => go("taker")}>
-                      Continue
+                    <button className="landing-btn-primary landing-btn-sm" onClick={() => goRegister("taker")}>
+                      Register
+                    </button>
+                    <button className="landing-btn-outline landing-btn-sm" onClick={() => goLogin("taker")}>
+                      Login
                     </button>
                   </div>
                   <Link to="/guide?role=taker" className="landing-role-guide-link">

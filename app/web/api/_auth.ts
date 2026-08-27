@@ -1,0 +1,78 @@
+import type { VercelRequest, VercelResponse } from "@vercel/node";
+import bcrypt from "bcryptjs";
+import jwt from "jsonwebtoken";
+
+const STUDENT_COOKIE = "decexam_student";
+const TEACHER_COOKIE = "decexam_teacher";
+const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
+
+function secret(): string {
+  const s = process.env.AUTH_JWT_SECRET;
+  if (!s) throw new Error("AUTH_JWT_SECRET is not configured");
+  return s;
+}
+
+export async function hashPassword(password: string): Promise<string> {
+  return bcrypt.hash(password, 12);
+}
+
+export async function verifyPassword(password: string, hash: string): Promise<boolean> {
+  return bcrypt.compare(password, hash);
+}
+
+function cookieHeader(name: string, value: string, maxAgeSeconds: number): string {
+  const parts = [
+    `${name}=${value}`,
+    "HttpOnly",
+    "Secure",
+    "SameSite=Lax",
+    "Path=/",
+    `Max-Age=${maxAgeSeconds}`,
+  ];
+  return parts.join("; ");
+}
+
+export function setStudentSession(res: VercelResponse, studentId: string): void {
+  const token = jwt.sign({ sub: studentId }, secret(), { expiresIn: SESSION_TTL_SECONDS });
+  res.setHeader("Set-Cookie", cookieHeader(STUDENT_COOKIE, token, SESSION_TTL_SECONDS));
+}
+
+export function clearStudentSession(res: VercelResponse): void {
+  res.setHeader("Set-Cookie", cookieHeader(STUDENT_COOKIE, "", 0));
+}
+
+export function setTeacherSession(res: VercelResponse, wallet: string): void {
+  const token = jwt.sign({ wallet }, secret(), { expiresIn: SESSION_TTL_SECONDS });
+  res.setHeader("Set-Cookie", cookieHeader(TEACHER_COOKIE, token, SESSION_TTL_SECONDS));
+}
+
+function readCookie(req: VercelRequest, name: string): string | null {
+  const header = req.headers.cookie;
+  if (!header) return null;
+  const match = header.split(";").map((c) => c.trim()).find((c) => c.startsWith(`${name}=`));
+  return match ? match.slice(name.length + 1) : null;
+}
+
+/** Returns the logged-in student's id, or null if there's no valid session cookie. */
+export function requireStudent(req: VercelRequest): string | null {
+  const token = readCookie(req, STUDENT_COOKIE);
+  if (!token) return null;
+  try {
+    const payload = jwt.verify(token, secret()) as { sub: string };
+    return payload.sub;
+  } catch {
+    return null;
+  }
+}
+
+/** Returns the signed-in teacher's wallet pubkey (base58), or null. Set by wallet-session.ts after a Sign-In-with-Solana challenge. */
+export function requireTeacherWallet(req: VercelRequest): string | null {
+  const token = readCookie(req, TEACHER_COOKIE);
+  if (!token) return null;
+  try {
+    const payload = jwt.verify(token, secret()) as { wallet: string };
+    return payload.wallet;
+  } catch {
+    return null;
+  }
+}

@@ -7,6 +7,7 @@ import { PhantomWalletAdapter, SolflareWalletAdapter } from "@solana/wallet-adap
 import App from "./App";
 import { LogProvider } from "./log";
 import { RoleProvider } from "./role";
+import { StudentAuthProvider } from "./studentAuth";
 import ToastStack from "./components/ToastStack";
 import { RPC_ENDPOINT } from "./solana";
 import "@solana/wallet-adapter-react-ui/styles.css";
@@ -30,7 +31,9 @@ function Root() {
           <WalletModalProvider>
             <LogProvider>
               <RoleProvider>
-                <App />
+                <StudentAuthProvider>
+                  <App />
+                </StudentAuthProvider>
               </RoleProvider>
               <ToastStack />
             </LogProvider>

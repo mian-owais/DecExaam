@@ -55,10 +55,12 @@ export default function TakeTest() {
   }, [pda]);
 
   const { log } = useLog();
-  // `?roll=N` (only ever set by the teacher's own roster links -- see
-  // RegisterStudents.tsx) skips the name/CNIC login below entirely, going
-  // straight to that roll number's exam. A student arriving with no query
-  // param starts at `activeRoll === null` and has to log in below instead.
+  // `?roll=N` (set by the teacher's roster links in RegisterStudents.tsx,
+  // TakerLogin.tsx's multi-session picker, or a student's own dashboard once
+  // their self-service join request is approved -- see StudentDashboard.tsx)
+  // skips the name/CNIC login below entirely, going straight to that roll
+  // number's exam. A student arriving with no query param starts at
+  // `activeRoll === null` and has to log in below instead.
   const [activeRoll, setActiveRoll] = useState<number | null>(() => parseRoll(searchParams.get("roll") ?? ""));
   const [nameInput, setNameInput] = useState("");
   const [cnicInput, setCnicInput] = useState("");

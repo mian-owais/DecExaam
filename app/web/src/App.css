@@ -2260,3 +2260,203 @@ ul.log li:first-child {
     width: 100%;
   }
 }
+
+/* ---------------------------------------------------------------------- */
+/* Student registration / test-enrollment forms                          */
+/* ---------------------------------------------------------------------- */
+
+.reg-form-section {
+  margin-bottom: 28px;
+}
+
+.reg-form-section h3 {
+  font-size: 0.95rem;
+  margin-bottom: 4px;
+}
+
+.reg-form-section-desc {
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  margin-bottom: 14px;
+}
+
+.reg-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 14px 20px;
+}
+
+.reg-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.reg-field.span-2 {
+  grid-column: span 2;
+}
+
+.reg-field label {
+  display: block;
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.reg-field input,
+.reg-field select,
+.reg-field textarea {
+  width: 100%;
+}
+
+.reg-field textarea {
+  font-family: var(--font-sans);
+  font-size: 0.85rem;
+  min-height: 64px;
+}
+
+.required-mark {
+  color: var(--danger);
+  margin-left: 2px;
+}
+
+.reg-field-error {
+  color: var(--danger);
+  font-size: 0.75rem;
+}
+
+.password-strength {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: -2px;
+}
+
+.password-strength-bars {
+  display: flex;
+  gap: 4px;
+  flex: 1;
+  max-width: 160px;
+}
+
+.password-strength-bar {
+  height: 4px;
+  flex: 1;
+  border-radius: 999px;
+  background: var(--border);
+}
+
+.test-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 16px;
+}
+
+.test-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--surface, var(--bg));
+}
+
+.test-card-title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.test-card-meta {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.test-card-desc {
+  color: var(--text-muted);
+  font-size: 0.82rem;
+}
+
+.data-table-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 14px;
+}
+
+.data-table-toolbar input[type="search"],
+.data-table-toolbar select {
+  width: auto;
+}
+
+.data-table-count {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  margin-left: auto;
+}
+
+.data-table-pagination {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: center;
+  margin-top: 14px;
+}
+
+.data-table-pagination button {
+  padding: 6px 10px;
+}
+
+.selection-counter {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.selection-counter.at-limit {
+  color: var(--danger);
+}
+
+@media (max-width: 640px) {
+  .reg-form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .reg-field.span-2 {
+    grid-column: span 1;
+  }
+}
+
+.notification-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0;
+  margin: 0;
+}
+
+.notification-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.notification-list li.notification-unread {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.notification-list li button {
+  margin-left: auto;
+}

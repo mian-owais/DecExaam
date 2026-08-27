@@ -108,6 +108,10 @@ function TakerHome() {
         <button onClick={continueTest}>Continue</button>
       </div>
       {error && <p className="hint error">{error}</p>}
+      <p className="hint" style={{ marginTop: 12 }}>
+        Want to request to join a test yourself instead of waiting to be registered?{" "}
+        <Link to="/student/dashboard">Use your student account</Link>.
+      </p>
     </section>
   );
 }

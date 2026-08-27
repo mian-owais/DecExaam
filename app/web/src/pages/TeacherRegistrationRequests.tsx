@@ -1,0 +1,263 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useParams } from "react-router-dom";
+import { useEnsureTeacherSession } from "../teacherAuth";
+import { COUNTRIES } from "../countries";
+import Badge from "../components/Badge";
+import Skeleton from "../components/Skeleton";
+import EmptyState from "../components/EmptyState";
+import BatchRegisterModal from "../components/BatchRegisterModal";
+import {
+  fetchTeacherRequests,
+  fetchTestListing,
+  rejectJoinRequest,
+  type TeacherRequestRow,
+  type TeacherRequestsPage,
+  type TestListing,
+} from "../testListingApi";
+
+const MAX_BATCH = 10;
+
+const STATUS_TONE: Record<string, "neutral" | "success" | "danger" | "warning"> = {
+  pending: "warning",
+  approved: "success",
+  rejected: "danger",
+  registration_closed: "neutral",
+  cancelled: "neutral",
+};
+
+export default function TeacherRegistrationRequests() {
+  const { pda } = useParams<{ pda: string }>();
+  const ensureTeacherSession = useEnsureTeacherSession();
+  const [listing, setListing] = useState<TestListing | null>(null);
+  const [data, setData] = useState<TeacherRequestsPage | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  const [status, setStatus] = useState("");
+  const [country, setCountry] = useState("");
+  const [sort, setSort] = useState("newest");
+  const [page, setPage] = useState(1);
+  // Keyed by request id, not just a Set of ids -- a selection made on one
+  // page must survive navigating to another page (whose `data.items` no
+  // longer includes that row), so the full row is cached here rather than
+  // re-derived from whatever page happens to be loaded when the batch
+  // modal opens.
+  const [selected, setSelected] = useState<Map<string, TeacherRequestRow>>(new Map());
+  const [showModal, setShowModal] = useState(false);
+  const [refreshTick, setRefreshTick] = useState(0);
+
+  const refresh = useCallback(async () => {
+    if (!pda) return;
+    setLoading(true);
+    setAuthError(null);
+    try {
+      await ensureTeacherSession();
+      const [listingRow, page1] = await Promise.all([
+        fetchTestListing(pda).catch(() => null),
+        fetchTeacherRequests(pda, { q, status, country, sort, page }),
+      ]);
+      setListing(listingRow);
+      setData(page1);
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : "failed to load requests");
+    } finally {
+      setLoading(false);
+    }
+    // ensureTeacherSession is intentionally included -- its identity changes
+    // whenever the connected wallet's publicKey/signMessage change (see
+    // teacherAuth.ts), which is exactly what needs to re-trigger this: the
+    // wallet adapter's auto-connect resolves a moment after this page's
+    // first render, and without ensureTeacherSession as a dependency here,
+    // this closure would freeze on whatever publicKey existed at that first
+    // render (often null) and never see the wallet connect at all.
+  }, [pda, q, status, country, sort, page, refreshTick, ensureTeacherSession]);
+
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+
+  const totalPages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
+  const pendingOnPage = useMemo(() => (data?.items ?? []).filter((r) => r.status === "pending"), [data]);
+
+  const toggleSelect = (row: TeacherRequestRow) => {
+    setSelected((prev) => {
+      const next = new Map(prev);
+      if (next.has(row.id)) {
+        next.delete(row.id);
+      } else {
+        if (next.size >= MAX_BATCH) return prev;
+        next.set(row.id, row);
+      }
+      return next;
+    });
+  };
+
+  const selectAllOnPage = () => {
+    setSelected((prev) => {
+      const next = new Map(prev);
+      for (const row of pendingOnPage) {
+        if (next.size >= MAX_BATCH) break;
+        next.set(row.id, row);
+      }
+      return next;
+    });
+  };
+
+  const handleReject = async (id: string) => {
+    const reason = window.prompt("Reason for rejecting (optional):") ?? undefined;
+    await rejectJoinRequest(id, reason);
+    setRefreshTick((t) => t + 1);
+  };
+
+  if (!pda) return null;
+
+  const selectedRows = Array.from(selected.values());
+
+  return (
+    <>
+      <section className="card">
+        <h2>Registration requests{listing ? ` -- ${listing.title}` : ""}</h2>
+        <p className="hint">
+          Students who requested to join this test through their student account. Approving registers them on-chain
+          immediately, up to {MAX_BATCH} at a time.
+        </p>
+
+        {authError && <p className="hint error">{authError}</p>}
+
+        <div className="data-table-toolbar">
+          <input
+            type="search"
+            placeholder="Search by name or ID"
+            value={q}
+            onChange={(e) => {
+              setQ(e.target.value);
+              setPage(1);
+            }}
+          />
+          <select
+            value={status}
+            onChange={(e) => {
+              setStatus(e.target.value);
+              setPage(1);
+            }}
+          >
+            <option value="">All statuses</option>
+            <option value="pending">Pending</option>
+            <option value="approved">Registered</option>
+            <option value="rejected">Rejected</option>
+            <option value="registration_closed">Registration closed</option>
+            <option value="cancelled">Cancelled</option>
+          </select>
+          <select
+            value={country}
+            onChange={(e) => {
+              setCountry(e.target.value);
+              setPage(1);
+            }}
+          >
+            <option value="">All countries</option>
+            {COUNTRIES.map((c) => (
+              <option key={c}>{c}</option>
+            ))}
+          </select>
+          <select value={sort} onChange={(e) => setSort(e.target.value)}>
+            <option value="newest">Newest first</option>
+            <option value="oldest">Oldest first</option>
+            <option value="name">Name (A-Z)</option>
+          </select>
+          <span className="data-table-count">{data ? `${data.total} request(s)` : ""}</span>
+        </div>
+
+        {loading && <Skeleton height={200} />}
+
+        {!loading && data && data.items.length === 0 && (
+          <EmptyState icon="users" title="No requests match" description="Try a different search or filter." />
+        )}
+
+        {!loading && data && data.items.length > 0 && (
+          <>
+            <div className="row wrap" style={{ marginBottom: 10, alignItems: "center" }}>
+              <button type="button" onClick={selectAllOnPage} disabled={pendingOnPage.length === 0}>
+                Select all pending on this page
+              </button>
+              <span className={`selection-counter${selected.size >= MAX_BATCH ? " at-limit" : ""}`}>
+                Selected: {selected.size} / {MAX_BATCH}
+              </span>
+              {selected.size >= MAX_BATCH && <span className="hint error">Maximum {MAX_BATCH} per batch reached.</span>}
+              <button type="button" disabled={selected.size === 0} onClick={() => setShowModal(true)} style={{ marginLeft: "auto" }}>
+                Register selected students
+              </button>
+            </div>
+
+            <div className="table-scroll">
+              <table>
+                <tbody>
+                  {data.items.map((row) => (
+                    <tr key={row.id}>
+                      <td>
+                        <input
+                          type="checkbox"
+                          checked={selected.has(row.id)}
+                          disabled={row.status !== "pending"}
+                          onChange={() => toggleSelect(row)}
+                        />
+                      </td>
+                      <td>{row.fullName}</td>
+                      <td className="hint">{row.guardianName}</td>
+                      <td className="mono">{row.idNumberMasked}</td>
+                      <td className="hint">{row.countryResidence}</td>
+                      <td className="hint">{row.email}</td>
+                      <td className="hint">{row.mobile}</td>
+                      <td className="hint">{row.institution}</td>
+                      <td className="hint">{new Date(row.requestedAt).toLocaleDateString()}</td>
+                      <td>
+                        <Badge tone={STATUS_TONE[row.status] ?? "neutral"}>{row.status}</Badge>
+                      </td>
+                      <td>
+                        {row.status === "pending" && (
+                          <button type="button" onClick={() => handleReject(row.id)}>
+                            Reject
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="data-table-pagination">
+              <button type="button" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
+                Previous
+              </button>
+              <span className="hint">
+                Page {page} of {totalPages}
+              </span>
+              <button type="button" disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)}>
+                Next
+              </button>
+            </div>
+          </>
+        )}
+      </section>
+
+      <BatchRegisterModal
+        open={showModal}
+        onClose={() => setShowModal(false)}
+        testPda={pda}
+        items={selectedRows}
+        onRemove={(id) =>
+          setSelected((prev) => {
+            const next = new Map(prev);
+            next.delete(id);
+            return next;
+          })
+        }
+        onDone={() => {
+          setSelected(new Map());
+          setRefreshTick((t) => t + 1);
+        }}
+      />
+    </>
+  );
+}
