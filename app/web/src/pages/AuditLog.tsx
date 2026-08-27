@@ -12,6 +12,7 @@ import { buildCsv } from "../csv";
 import { useEnsureTeacherSession } from "../teacherAuth";
 import { fetchAuditLog, type AuditEntry } from "../testListingApi";
 import Skeleton from "../components/Skeleton";
+import EmptyState from "../components/EmptyState";
 
 /** Anchor decodes event fields per the IDL type -- BN for i64/u64, arrays
  * for fixed-size byte fields, PublicKey objects, etc. This renders any of
@@ -120,9 +121,9 @@ export default function AuditLog() {
           directly from transaction logs -- not this browser's local activity
           log. The program's own source of truth for what happened and when.
         </p>
-        {loading && <p className="hint">loading...</p>}
+        {loading && <Skeleton height={140} />}
         {!loading && events && events.length === 0 && (
-          <p className="hint">no events found for this test yet.</p>
+          <EmptyState icon="activity" title="No events yet" description="On-chain events for this test will show up here as they happen." />
         )}
         {!loading && events && events.length > 0 && (
           <>

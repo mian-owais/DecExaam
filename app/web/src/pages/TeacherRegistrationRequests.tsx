@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import { useEnsureTeacherSession } from "../teacherAuth";
 import { COUNTRIES } from "../countries";
-import Badge from "../components/Badge";
 import Skeleton from "../components/Skeleton";
 import EmptyState from "../components/EmptyState";
+import PageHeader from "../components/PageHeader";
+import StatusBadge from "../components/StatusBadge";
+import CandidateDrawer from "../components/CandidateDrawer";
 import BatchRegisterModal from "../components/BatchRegisterModal";
 import {
   fetchTeacherRequests,
@@ -16,14 +18,6 @@ import {
 } from "../testListingApi";
 
 const MAX_BATCH = 10;
-
-const STATUS_TONE: Record<string, "neutral" | "success" | "danger" | "warning"> = {
-  pending: "warning",
-  approved: "success",
-  rejected: "danger",
-  registration_closed: "neutral",
-  cancelled: "neutral",
-};
 
 export default function TeacherRegistrationRequests() {
   const { pda } = useParams<{ pda: string }>();
@@ -45,6 +39,7 @@ export default function TeacherRegistrationRequests() {
   const [selected, setSelected] = useState<Map<string, TeacherRequestRow>>(new Map());
   const [showModal, setShowModal] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [openCandidate, setOpenCandidate] = useState<TeacherRequestRow | null>(null);
 
   const refresh = useCallback(async () => {
     if (!pda) return;
@@ -116,11 +111,10 @@ export default function TeacherRegistrationRequests() {
   return (
     <>
       <section className="card">
-        <h2>Registration requests{listing ? ` -- ${listing.title}` : ""}</h2>
-        <p className="hint">
-          Students who requested to join this test through their student account. Approving registers them on-chain
-          immediately, up to {MAX_BATCH} at a time.
-        </p>
+        <PageHeader
+          title={`Registration requests${listing ? ` -- ${listing.title}` : ""}`}
+          description={`Students who requested to join this test through their student account. Approving registers them on-chain immediately, up to ${MAX_BATCH} at a time.`}
+        />
 
         {authError && <p className="hint error">{authError}</p>}
 
@@ -180,21 +174,29 @@ export default function TeacherRegistrationRequests() {
               <button type="button" onClick={selectAllOnPage} disabled={pendingOnPage.length === 0}>
                 Select all pending on this page
               </button>
-              <span className={`selection-counter${selected.size >= MAX_BATCH ? " at-limit" : ""}`}>
-                Selected: {selected.size} / {MAX_BATCH}
-              </span>
-              {selected.size >= MAX_BATCH && <span className="hint error">Maximum {MAX_BATCH} per batch reached.</span>}
-              <button type="button" disabled={selected.size === 0} onClick={() => setShowModal(true)} style={{ marginLeft: "auto" }}>
-                Register selected students
-              </button>
             </div>
 
             <div className="table-scroll">
               <table>
+                <thead>
+                  <tr>
+                    <th></th>
+                    <th>Candidate</th>
+                    <th>Guardian</th>
+                    <th>ID</th>
+                    <th>Country</th>
+                    <th>Email</th>
+                    <th>Mobile</th>
+                    <th>Institution</th>
+                    <th>Requested</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
                 <tbody>
                   {data.items.map((row) => (
-                    <tr key={row.id}>
-                      <td>
+                    <tr key={row.id} className="table-row-clickable" onClick={() => setOpenCandidate(row)}>
+                      <td onClick={(e) => e.stopPropagation()}>
                         <input
                           type="checkbox"
                           checked={selected.has(row.id)}
@@ -211,9 +213,9 @@ export default function TeacherRegistrationRequests() {
                       <td className="hint">{row.institution}</td>
                       <td className="hint">{new Date(row.requestedAt).toLocaleDateString()}</td>
                       <td>
-                        <Badge tone={STATUS_TONE[row.status] ?? "neutral"}>{row.status}</Badge>
+                        <StatusBadge status={row.status} />
                       </td>
-                      <td>
+                      <td onClick={(e) => e.stopPropagation()}>
                         {row.status === "pending" && (
                           <button type="button" onClick={() => handleReject(row.id)}>
                             Reject
@@ -241,6 +243,23 @@ export default function TeacherRegistrationRequests() {
         )}
       </section>
 
+      {selected.size > 0 && (
+        <div className="bulk-action-bar">
+          <span className={`selection-counter${selected.size >= MAX_BATCH ? " at-limit" : ""}`}>
+            {selected.size} candidate{selected.size === 1 ? "" : "s"} selected
+          </span>
+          {selected.size >= MAX_BATCH && <span className="hint error">Maximum {MAX_BATCH} per batch reached.</span>}
+          <div className="bulk-action-bar-actions">
+            <button type="button" onClick={() => setSelected(new Map())}>
+              Clear selection
+            </button>
+            <button type="button" onClick={() => setShowModal(true)}>
+              Register selected students
+            </button>
+          </div>
+        </div>
+      )}
+
       <BatchRegisterModal
         open={showModal}
         onClose={() => setShowModal(false)}
@@ -258,6 +277,8 @@ export default function TeacherRegistrationRequests() {
           setRefreshTick((t) => t + 1);
         }}
       />
+
+      <CandidateDrawer row={openCandidate} testPda={pda} onClose={() => setOpenCandidate(null)} />
     </>
   );
 }

@@ -19,6 +19,7 @@ import { STUDENT_FUND_LAMPORTS } from "../fundingConfig";
 import { loadAllCnics, saveCnic } from "../cnicStore";
 import { buildCsv, parseCsv } from "../csv";
 import { downloadBlob } from "../certificateImage";
+import EmptyState from "../components/EmptyState";
 
 type StudentEntry = { name: string; cnic: string };
 
@@ -376,7 +377,7 @@ export default function RegisterStudents() {
       <section className="card">
         <h2>Registered students ({roster.length})</h2>
         {roster.length === 0 ? (
-          <p className="hint">none yet</p>
+          <EmptyState icon="users" title="No students registered yet" description="Register students above, or share the registration link with them." />
         ) : (
           <div className="table-scroll">
             <table>

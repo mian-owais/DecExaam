@@ -8,6 +8,8 @@ import { KeyValueList, KeyValueRow } from "../components/KeyValue";
 import CopyableMono from "../components/CopyableMono";
 import Icon from "../components/Icon";
 import Tabs from "../components/Tabs";
+import Skeleton from "../components/Skeleton";
+import EmptyState from "../components/EmptyState";
 import { useLog } from "../log";
 import { answerKeyCommitment, bytesEqual, decodeAnswer } from "../answerKey";
 import { decryptPaper } from "../paperCrypto";
@@ -363,9 +365,9 @@ export default function ResultsPage() {
             Every registered student's score in one place -- no roll number needed, visible to anyone with this
             link. Download it as a single file to publish or archive.
           </p>
-          {classResultsLoading && <p className="hint">loading...</p>}
+          {classResultsLoading && <Skeleton height={140} />}
           {!classResultsLoading && classResults && classResults.length === 0 && (
-            <p className="hint">no students registered for this test.</p>
+            <EmptyState icon="users" title="No students registered" description="No one was registered for this test." />
           )}
           {!classResultsLoading && classResults && classResults.length > 0 && (
             <div className="table-scroll">

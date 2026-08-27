@@ -114,4 +114,5 @@ export function fetchTeacherRequests(pda: string, query: TeacherRequestsQuery): 
 export const fetchMyRequests = () => get<MyRequest[]>("/api/students/requests");
 export const fetchNotifications = () => get<StudentNotification[]>("/api/students/notifications");
 export const markNotificationRead = (id: string) => send<{ ok: true }>(`/api/students/notifications?id=${id}`, "PATCH");
-export const fetchAuditLog = (pda: string) => get<AuditEntry[]>(`/api/tests/${pda}/audit`);
+export const fetchAuditLog = (pda: string, studentId?: string) =>
+  get<AuditEntry[]>(`/api/tests/${pda}/audit${studentId ? `?studentId=${studentId}` : ""}`);

@@ -3,6 +3,8 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import AnswerInput from "../components/AnswerInput";
 import Badge from "../components/Badge";
+import Modal from "../components/Modal";
+import { KeyValueList, KeyValueRow } from "../components/KeyValue";
 import { useTestSessionState } from "../hooks";
 import { useLog } from "../log";
 import { bytesEqual, canonicalizeAnswer, decodeAnswer } from "../answerKey";
@@ -139,6 +141,10 @@ export default function TakeTest() {
   const [answers, setAnswers] = useState<RawAnswer[] | null>(null);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [busy, setBusy] = useState(false);
+  // Client-side only -- a personal reminder to revisit a question, never
+  // sent anywhere (the program has no concept of "marked for review").
+  const [marked, setMarked] = useState<Set<number>>(new Set());
+  const [showReviewModal, setShowReviewModal] = useState(false);
   const initialized = useRef(false);
 
   useEffect(() => {
@@ -535,18 +541,26 @@ export default function TakeTest() {
       {questions && answers && (
         <>
           <section className="card exam-no-select">
+            <div className="question-nav-legend">
+              <span><span className="question-nav-dot answered" /> Answered</span>
+              <span><span className="question-nav-dot marked" /> Marked for review</span>
+              <span><span className="question-nav-dot" /> Not visited</span>
+            </div>
             <div className="question-nav">
-              {questions.map((_, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => setCurrentIndex(i)}
-                  className={i === currentIndex ? "current" : submission?.answers[i]?.length ? "answered" : ""}
-                >
-                  {i + 1}
-                </button>
-              ))}
+              {questions.map((_, i) => {
+                const classes = [
+                  i === currentIndex ? "current" : "",
+                  submission?.answers[i]?.length ? "answered" : "",
+                  marked.has(i) ? "marked" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ");
+                return (
+                  <button key={i} type="button" disabled={busy} onClick={() => setCurrentIndex(i)} className={classes}>
+                    {i + 1}
+                  </button>
+                );
+              })}
             </div>
           </section>
 
@@ -573,6 +587,20 @@ export default function TakeTest() {
               <button type="button" disabled={!canAnswer || busy} onClick={handleSaveAll}>
                 Save all
               </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  setMarked((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(currentIndex)) next.delete(currentIndex);
+                    else next.add(currentIndex);
+                    return next;
+                  })
+                }
+              >
+                {marked.has(currentIndex) ? "Unmark" : "Mark for review"}
+              </button>
               {(() => {
                 const saved = submission?.answers[currentIndex];
                 const dirty =
@@ -583,11 +611,49 @@ export default function TakeTest() {
           </section>
 
           <section className="card">
-            <button disabled={!canAnswer || busy} onClick={handleSubmitTest}>
+            <button disabled={!canAnswer || busy} onClick={() => setShowReviewModal(true)}>
               Submit test
             </button>
             <p className="hint">Locks your answers immediately -- you can't change anything after this.</p>
           </section>
+
+          <Modal open={showReviewModal} onClose={() => setShowReviewModal(false)} title="Review before you submit">
+            {(() => {
+              const answeredCount = questions.filter((_, i) => submission?.answers[i]?.length).length;
+              const unansweredCount = questions.length - answeredCount;
+              return (
+                <>
+                  <KeyValueList>
+                    <KeyValueRow label="Answered">{answeredCount}</KeyValueRow>
+                    <KeyValueRow label="Unanswered">{unansweredCount}</KeyValueRow>
+                    <KeyValueRow label="Marked for review">{marked.size}</KeyValueRow>
+                  </KeyValueList>
+                  {unansweredCount > 0 && (
+                    <p className="hint error" style={{ marginTop: 10 }}>
+                      {unansweredCount} question{unansweredCount === 1 ? "" : "s"} still unanswered.
+                    </p>
+                  )}
+                  <p className="hint" style={{ marginTop: 10 }}>
+                    Submitting locks your answers immediately -- you can't change anything after this.
+                  </p>
+                  <div className="row wrap" style={{ marginTop: 14 }}>
+                    <button
+                      disabled={busy}
+                      onClick={() => {
+                        setShowReviewModal(false);
+                        handleSubmitTest();
+                      }}
+                    >
+                      {busy ? "Submitting..." : "Confirm submit"}
+                    </button>
+                    <button type="button" onClick={() => setShowReviewModal(false)}>
+                      Keep reviewing
+                    </button>
+                  </div>
+                </>
+              );
+            })()}
+          </Modal>
         </>
       )}
     </>

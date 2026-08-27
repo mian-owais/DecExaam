@@ -7,42 +7,26 @@ import { maskId } from "../idMask";
 import EmptyState from "../components/EmptyState";
 import Skeleton from "../components/Skeleton";
 import Badge from "../components/Badge";
+import StatusBadge from "../components/StatusBadge";
+import StatCard from "../components/StatCard";
+import PageHeader from "../components/PageHeader";
+import TestCard from "../components/TestCard";
 import { listTestSessions, statusLabel } from "../solana";
 import {
   cancelJoinRequest,
   fetchAllTestListings,
   fetchMyRequests,
-  fetchNotifications,
-  markNotificationRead,
   type MyRequest,
-  type StudentNotification,
   type TestListing,
 } from "../testListingApi";
 
 type OpenTest = { pda: string; listing: TestListing; onChainStatus: string; startTime: number };
-
-const REQUEST_BADGE_TONE: Record<MyRequest["status"], "neutral" | "success" | "danger" | "warning"> = {
-  pending: "warning",
-  approved: "success",
-  rejected: "danger",
-  registration_closed: "neutral",
-  cancelled: "neutral",
-};
-
-const REQUEST_LABEL: Record<MyRequest["status"], string> = {
-  pending: "Pending",
-  approved: "Registered",
-  rejected: "Rejected",
-  registration_closed: "Registration closed",
-  cancelled: "Cancelled",
-};
 
 export default function StudentDashboard() {
   const navigate = useNavigate();
   const { student, loading, logout } = useStudentAuth();
   const [openTests, setOpenTests] = useState<OpenTest[] | null>(null);
   const [myRequests, setMyRequests] = useState<MyRequest[] | null>(null);
-  const [notifications, setNotifications] = useState<StudentNotification[] | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
 
@@ -64,9 +48,6 @@ export default function StudentDashboard() {
     fetchMyRequests()
       .then(setMyRequests)
       .catch(() => setMyRequests([]));
-    fetchNotifications()
-      .then(setNotifications)
-      .catch(() => setNotifications([]));
   }, []);
 
   useEffect(() => {
@@ -95,6 +76,18 @@ export default function StudentDashboard() {
       (listing.creatorOrgName ?? "").toLowerCase().includes(query)
   );
 
+  const isClosed = (t: OpenTest) => t.onChainStatus !== "created" || Date.now() >= t.startTime * 1000;
+  const availableCount = (openTests ?? []).filter((t) => !requestedPdas.has(t.pda) && !isClosed(t)).length;
+  const pendingCount = (myRequests ?? []).filter((r) => r.status === "pending").length;
+  const registeredCount = (myRequests ?? []).filter((r) => r.status === "approved").length;
+
+  // Nearest future registered test -- the dashboard's "what's next" highlight.
+  const upcoming = (myRequests ?? [])
+    .filter((r) => r.status === "approved")
+    .map((r) => ({ request: r, test: (openTests ?? []).find((t) => t.pda === r.testPda) }))
+    .filter((u): u is { request: MyRequest; test: OpenTest } => !!u.test && u.test.startTime * 1000 > Date.now())
+    .sort((a, b) => a.test.startTime - b.test.startTime)[0];
+
   const handleCancel = async (id: string) => {
     setBusyId(id);
     try {
@@ -108,18 +101,21 @@ export default function StudentDashboard() {
   return (
     <>
       <section className="card">
-        <div className="test-card-title-row">
-          <h2>Welcome, {student.fullName}</h2>
-          <button
-            className="landing-btn-outline landing-btn-sm"
-            onClick={async () => {
-              await logout();
-              navigate("/student/login");
-            }}
-          >
-            Log out
-          </button>
-        </div>
+        <PageHeader
+          title={`Welcome back, ${student.fullName.split(" ")[0]}`}
+          description="Here's your test activity and the tests currently open for registration."
+          actions={
+            <button
+              className="landing-btn-outline landing-btn-sm"
+              onClick={async () => {
+                await logout();
+                navigate("/student/login");
+              }}
+            >
+              Log out
+            </button>
+          }
+        />
         <KeyValueList>
           <KeyValueRow label="Email">{student.email}</KeyValueRow>
           <KeyValueRow label={ID_TYPE_LABEL[student.idType]}>{maskId(student.idNumber, student.idType)}</KeyValueRow>
@@ -127,28 +123,25 @@ export default function StudentDashboard() {
         </KeyValueList>
       </section>
 
-      {notifications !== null && notifications.length > 0 && (
+      <div className="stat-card-row">
+        <StatCard icon="clock" tone="accent" value={openTests === null ? "..." : availableCount} label="Available tests" />
+        <StatCard icon="activity" tone="warning" value={myRequests === null ? "..." : pendingCount} label="Pending requests" />
+        <StatCard icon="award" tone="success" value={myRequests === null ? "..." : registeredCount} label="Registered tests" />
+      </div>
+
+      {upcoming && (
         <section className="card">
-          <h2>Notifications</h2>
-          <ul className="notification-list">
-            {notifications.map((n) => (
-              <li key={n.id} className={n.readAt ? "notification-read" : "notification-unread"}>
-                <span>{n.message}</span>
-                <span className="hint">{new Date(n.createdAt).toLocaleString()}</span>
-                {!n.readAt && (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await markNotificationRead(n.id);
-                      setNotifications((prev) => prev && prev.map((x) => (x.id === n.id ? { ...x, readAt: new Date().toISOString() } : x)));
-                    }}
-                  >
-                    Mark read
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
+          <h2>Your next test</h2>
+          <div className="test-card-title-row">
+            <div>
+              <p style={{ margin: "0 0 4px", fontWeight: 700, fontSize: "1rem" }}>{upcoming.test.listing.title}</p>
+              <p className="hint" style={{ margin: 0 }}>
+                {upcoming.test.listing.creatorOrgName && `${upcoming.test.listing.creatorOrgName} -- `}
+                Starts {new Date(upcoming.test.startTime * 1000).toLocaleString()}
+              </p>
+            </div>
+            <StatusBadge status={upcoming.request.status} />
+          </div>
         </section>
       )}
 
@@ -182,33 +175,30 @@ export default function StudentDashboard() {
         )}
         {visibleOpenTests.length > 0 && (
           <div className="test-card-grid">
-            {visibleOpenTests.map(({ pda, listing, onChainStatus, startTime }) => {
-              const alreadyRequested = requestedPdas.has(pda);
-              // Registration has no separate open/close window -- it's
-              // simply open until the exam's own scheduled start time (see
-              // api/tests/[pda]/requests.ts, which enforces the same rule
-              // server-side).
-              const closed = onChainStatus !== "created" || Date.now() >= startTime * 1000;
+            {visibleOpenTests.map((t) => {
+              const alreadyRequested = requestedPdas.has(t.pda);
+              const closed = isClosed(t);
               return (
-                <div className="test-card" key={pda}>
-                  <div className="test-card-title-row">
-                    <strong>{listing.title}</strong>
-                  </div>
-                  <div className="test-card-meta">
-                    {listing.creatorOrgName && <span>{listing.creatorOrgName}</span>}
-                    {listing.capacitySeats !== null && <span>{listing.capacitySeats} seat(s)</span>}
-                    <span>Registration closes when the exam starts: {new Date(startTime * 1000).toLocaleString()}</span>
-                  </div>
-                  {listing.description && <p className="test-card-desc">{listing.description}</p>}
-                  {listing.eligibility && <p className="test-card-desc">Eligibility: {listing.eligibility}</p>}
-                  {alreadyRequested ? (
-                    <Badge tone="neutral">Already requested</Badge>
-                  ) : (
-                    <button type="button" disabled={!!closed} onClick={() => navigate(`/student/tests/${pda}/join`)}>
-                      {closed ? "Registration closed" : "Request to join"}
-                    </button>
-                  )}
-                </div>
+                <TestCard
+                  key={t.pda}
+                  title={t.listing.title}
+                  meta={[
+                    t.listing.creatorOrgName,
+                    t.listing.capacitySeats !== null ? `${t.listing.capacitySeats} seat(s)` : null,
+                    `Registration closes when the exam starts: ${new Date(t.startTime * 1000).toLocaleString()}`,
+                  ].filter((m): m is string => !!m)}
+                  description={t.listing.description ?? undefined}
+                  eligibility={t.listing.eligibility ?? undefined}
+                  footer={
+                    alreadyRequested ? (
+                      <Badge tone="neutral">Already requested</Badge>
+                    ) : (
+                      <button type="button" disabled={closed} onClick={() => navigate(`/student/tests/${t.pda}/join`)}>
+                        {closed ? "Registration closed" : "Request to join"}
+                      </button>
+                    )
+                  }
+                />
               );
             })}
           </div>
@@ -228,28 +218,36 @@ export default function StudentDashboard() {
         {myRequests !== null && myRequests.length > 0 && (
           <div className="table-scroll">
             <table>
+              <thead>
+                <tr>
+                  <th>Test</th>
+                  <th>Status</th>
+                  <th>Requested</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
               <tbody>
                 {myRequests.map((r) => (
                   <tr key={r.id}>
                     <td>{r.title ?? r.testPda}</td>
                     <td>
-                      <Badge tone={REQUEST_BADGE_TONE[r.status]}>{REQUEST_LABEL[r.status]}</Badge>
+                      <StatusBadge status={r.status} />
                     </td>
                     <td className="hint">{new Date(r.requestedAt).toLocaleString()}</td>
                     <td>
-                      {r.status === "approved" && r.rollNumber !== null && (
-                        <span className="row" style={{ gap: 10 }}>
-                          <Link to={`/session/${r.testPda}/take?roll=${r.rollNumber}`}>take test</Link>
-                          <Link to={`/session/${r.testPda}/results?roll=${r.rollNumber}`}>results</Link>
-                        </span>
-                      )}
-                    </td>
-                    <td>
-                      {r.status === "pending" && r.allowCancellation !== "false" && (
-                        <button type="button" disabled={busyId === r.id} onClick={() => handleCancel(r.id)}>
-                          Cancel
-                        </button>
-                      )}
+                      <span className="row" style={{ gap: 10 }}>
+                        {r.status === "approved" && r.rollNumber !== null && (
+                          <>
+                            <Link to={`/session/${r.testPda}/take?roll=${r.rollNumber}`}>take test</Link>
+                            <Link to={`/session/${r.testPda}/results?roll=${r.rollNumber}`}>results</Link>
+                          </>
+                        )}
+                        {r.status === "pending" && r.allowCancellation !== "false" && (
+                          <button type="button" disabled={busyId === r.id} onClick={() => handleCancel(r.id)}>
+                            Cancel
+                          </button>
+                        )}
+                      </span>
                     </td>
                   </tr>
                 ))}

@@ -2,8 +2,13 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
 import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
-import Badge from "../components/Badge";
 import { KeyValueList, KeyValueRow } from "../components/KeyValue";
+import StatusBadge from "../components/StatusBadge";
+import StatCard from "../components/StatCard";
+import PageHeader from "../components/PageHeader";
+import EmptyState from "../components/EmptyState";
+import Skeleton from "../components/Skeleton";
+import { TileGrid, TileLink } from "../components/Tile";
 import { useLog } from "../log";
 import { fetchSessionRosterStats, type SessionRosterStats } from "../rollNumber";
 import { describeError, listTestSessions, programFor, statusLabel } from "../solana";
@@ -12,12 +17,6 @@ import type { PublicKey } from "@solana/web3.js";
 
 type Row = { pubkey: PublicKey; account: TestSessionAccount };
 type StatSlot = SessionRosterStats | "error" | undefined;
-
-function badgeTone(status: string): "success" | "accent" | "neutral" {
-  if (status === "unlocked") return "success";
-  if (status === "completed") return "accent";
-  return "neutral";
-}
 
 /**
  * The creator's own home base -- every session where the connected wallet
@@ -142,34 +141,52 @@ export default function CreatorDashboard() {
   return (
     <>
       <section className="card">
-        <h2>Your tests</h2>
-        <p className="hint">
-          Every test created by <code>{publicKey.toBase58()}</code>.
-        </p>
-        <button type="button" onClick={() => setRefreshTick((n) => n + 1)} style={{ marginBottom: 12 }}>
-          Refresh
-        </button>
+        <PageHeader
+          title="Your tests"
+          description={<>Every test created by <code>{publicKey.toBase58()}</code>.</>}
+          actions={
+            <button type="button" onClick={() => setRefreshTick((n) => n + 1)}>
+              Refresh
+            </button>
+          }
+        />
         {sessions !== null && sessions.length > 0 && (
-          <KeyValueList>
-            <KeyValueRow label="Tests">{sessions.length}</KeyValueRow>
-            <KeyValueRow label="Students registered">
-              {totals.registered}
-              {totals.loaded < sessions.length && <span className="hint"> (loading...)</span>}
-            </KeyValueRow>
-            <KeyValueRow label="Certificates issued">
-              {totals.certificatesIssued}
-              {totals.loaded < sessions.length && <span className="hint"> (loading...)</span>}
-            </KeyValueRow>
-          </KeyValueList>
+          <div className="stat-card-row">
+            <StatCard icon="grid" value={sessions.length} label="Tests" />
+            <StatCard
+              icon="users"
+              tone="success"
+              value={totals.loaded < sessions.length ? "..." : totals.registered}
+              label="Students registered"
+            />
+            <StatCard
+              icon="award"
+              tone="accent"
+              value={totals.loaded < sessions.length ? "..." : totals.certificatesIssued}
+              label="Certificates issued"
+            />
+          </div>
         )}
       </section>
 
       <section className="card">
-        {sessions === null && <p className="hint">loading your tests...</p>}
+        <h2>Quick actions</h2>
+        <TileGrid>
+          <TileLink to="/create" icon="plus" title="Create a new test" description="Author questions, schedule the exam window, and set signers." />
+          <TileLink to="/guide?role=creator" icon="route" title="Read the guide" description="A step-by-step walkthrough of the whole test-creator flow." />
+        </TileGrid>
+      </section>
+
+      <section className="card">
+        <h2>Test list</h2>
+        {sessions === null && <Skeleton height={140} />}
         {sessions !== null && sessions.length === 0 && (
-          <p className="hint">
-            No tests found for this wallet. <Link to="/create">Create one</Link>.
-          </p>
+          <EmptyState
+            icon="grid"
+            title="No tests yet"
+            description="Tests you create with this wallet will show up here."
+            action={<Link to="/create">Create a test</Link>}
+          />
         )}
         {sessions !== null && sessions.length > 0 && (
           <div className="table-scroll">
@@ -181,6 +198,15 @@ export default function CreatorDashboard() {
                 <col style={{ width: "14%" }} />
                 <col style={{ width: "20%" }} />
               </colgroup>
+              <thead>
+                <tr>
+                  <th>Test</th>
+                  <th>Status</th>
+                  <th>Registered</th>
+                  <th>Certified</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
               <tbody>
                 {sessions.map((s) => {
                   const key = s.pubkey.toBase58();
@@ -190,7 +216,7 @@ export default function CreatorDashboard() {
                     <tr key={key}>
                       <td>{s.account.name || <span className="hint">(unnamed test)</span>}</td>
                       <td>
-                        <Badge tone={badgeTone(status)}>{status}</Badge>
+                        <StatusBadge status={status} />
                       </td>
                       <td>
                         {stat === undefined ? (

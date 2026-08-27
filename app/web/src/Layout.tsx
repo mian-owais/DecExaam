@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate, useParams } from "reac
 import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
 import Icon from "./components/Icon";
 import WalletCard from "./components/WalletCard";
+import NotificationBell from "./components/NotificationBell";
 import { useValidatorHealth } from "./hooks";
 import { useLog } from "./log";
 import { loadRecentSession } from "./recentSession";
@@ -159,11 +160,10 @@ export default function Layout() {
       <div className={`sidebar-backdrop ${navOpen ? "open" : ""}`} onClick={closeNav} />
 
       <div className="shell-main">
-        {/* A taker still gets the bare bar with just the menu button --
-            without it, there'd be no way to open the off-canvas sidebar
-            (and reach Logout) on mobile. The validator/wallet status row
-            stays creator-only. */}
-        <div className={`topbar ${isCreator ? "" : "topbar-minimal"}`}>
+        {/* Always visible now (not creator-only) -- a taker gets the menu
+            button on mobile and the notification bell on any size; a
+            creator gets the validator/wallet status row instead. */}
+        <div className="topbar">
           <button type="button" className="topbar-burger" aria-label="Open menu" onClick={() => setNavOpen(true)}>
             <Icon name="menu" size={18} />
           </button>
@@ -178,6 +178,11 @@ export default function Layout() {
                   <WalletCard />
                 </div>
               )}
+            </div>
+          )}
+          {!isCreator && (
+            <div className="topbar-status-row">
+              <NotificationBell />
             </div>
           )}
         </div>

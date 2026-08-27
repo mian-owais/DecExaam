@@ -2,7 +2,11 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { describeError, listTestSessions, statusLabel } from "../solana";
 import { useLog } from "../log";
-import Badge from "../components/Badge";
+import PageHeader from "../components/PageHeader";
+import TestCard from "../components/TestCard";
+import StatusBadge from "../components/StatusBadge";
+import EmptyState from "../components/EmptyState";
+import Skeleton from "../components/Skeleton";
 import type { TestSessionAccount } from "../hooks";
 import type { PublicKey } from "@solana/web3.js";
 
@@ -28,37 +32,30 @@ export default function JoinSession() {
 
   return (
     <section className="card">
-      <h2>Join a test</h2>
-      <p className="hint">
-        Pick the test your teacher registered you for, then enter the same name and CNIC they registered
-        you with to begin -- no wallet needed, no roll number to remember.
-      </p>
+      <PageHeader
+        title="Join a test"
+        description="Pick the test your teacher registered you for, then enter the same name and CNIC they registered you with to begin -- no wallet needed, no roll number to remember."
+      />
 
-      {sessions === null && <p className="hint">loading open tests...</p>}
+      {sessions === null && <Skeleton height={140} />}
       {sessions !== null && sessions.length === 0 && (
-        <p className="hint">No tests are currently open for registration. Ask your teacher for a link instead.</p>
+        <EmptyState
+          icon="users"
+          title="No tests open right now"
+          description="Ask your teacher for a direct link instead."
+        />
       )}
       {sessions !== null && sessions.length > 0 && (
-        <div className="table-scroll">
-          <table>
-            <tbody>
-              {sessions.map((s) => (
-                <tr key={s.pubkey.toBase58()}>
-                  <td>{s.account.name || <span className="hint">(unnamed test)</span>}</td>
-                  <td>{s.account.questionCount} question(s)</td>
-                  <td>{formatStart(s.account.startTime)}</td>
-                  <td>
-                    <Badge tone={statusLabel(s.account.status) === "unlocked" ? "success" : "neutral"}>
-                      {statusLabel(s.account.status)}
-                    </Badge>
-                  </td>
-                  <td>
-                    <Link to={`/session/${s.pubkey.toBase58()}/take`}>Take test</Link>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="test-card-grid">
+          {sessions.map((s) => (
+            <TestCard
+              key={s.pubkey.toBase58()}
+              title={s.account.name || <span className="hint">(unnamed test)</span>}
+              badge={<StatusBadge status={statusLabel(s.account.status)} />}
+              meta={[`${s.account.questionCount} question(s)`, formatStart(s.account.startTime)]}
+              footer={<Link to={`/session/${s.pubkey.toBase58()}/take`}>Take test</Link>}
+            />
+          ))}
         </div>
       )}
     </section>

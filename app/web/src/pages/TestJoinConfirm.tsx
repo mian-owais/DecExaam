@@ -7,6 +7,13 @@ import { useStudentAuth } from "../studentAuth";
 import { KeyValueList, KeyValueRow } from "../components/KeyValue";
 import { ID_TYPE_LABEL } from "../idFormat";
 import Skeleton from "../components/Skeleton";
+import Stepper, { type Step } from "../components/Stepper";
+
+const APPLICATION_STEPS: Step[] = [
+  { key: "request", label: "Request" },
+  { key: "pending", label: "Pending review" },
+  { key: "registered", label: "Registered" },
+];
 
 export default function TestJoinConfirm() {
   const { pda } = useParams<{ pda: string }>();
@@ -64,29 +71,56 @@ export default function TestJoinConfirm() {
     }
   };
 
+  const title = listing?.title ?? testName ?? pda;
+
   return (
-    <section className="card" style={{ maxWidth: 520 }}>
+    <section className="card">
       <h2>Confirm your request</h2>
-      <p className="hint">Review your details below before requesting to join this test.</p>
+      <Stepper steps={APPLICATION_STEPS} activeIndex={0} />
 
-      <KeyValueList>
-        <KeyValueRow label="Test">{listing?.title ?? testName ?? pda}</KeyValueRow>
-        <KeyValueRow label="Student name">{student.fullName}</KeyValueRow>
-        <KeyValueRow label="Guardian name">{student.guardianName}</KeyValueRow>
-        <KeyValueRow label={ID_TYPE_LABEL[student.idType]}>{student.idNumber}</KeyValueRow>
-        <KeyValueRow label="Email">{student.email}</KeyValueRow>
-        <KeyValueRow label="Phone">{student.mobile}</KeyValueRow>
-      </KeyValueList>
+      <div className="test-detail-layout">
+        <div className="test-detail-main">
+          <h3 style={{ marginTop: 0 }}>{title}</h3>
+          {listing?.creatorOrgName && <p className="hint">{listing.creatorOrgName}</p>}
+          {listing?.description && <p>{listing.description}</p>}
+          {listing?.eligibility && (
+            <>
+              <p style={{ fontWeight: 700, fontSize: "0.85rem", marginBottom: 4 }}>Eligibility</p>
+              <p className="hint">{listing.eligibility}</p>
+            </>
+          )}
 
-      {error && <p className="hint error">{error}</p>}
+          <p style={{ fontWeight: 700, fontSize: "0.85rem", margin: "16px 0 4px" }}>Your details</p>
+          <p className="hint" style={{ marginBottom: 10 }}>
+            Reused from your student account -- reviewed here, not re-entered.
+          </p>
+          <KeyValueList>
+            <KeyValueRow label="Student name">{student.fullName}</KeyValueRow>
+            <KeyValueRow label="Guardian name">{student.guardianName}</KeyValueRow>
+            <KeyValueRow label={ID_TYPE_LABEL[student.idType]}>{student.idNumber}</KeyValueRow>
+            <KeyValueRow label="Email">{student.email}</KeyValueRow>
+            <KeyValueRow label="Phone">{student.mobile}</KeyValueRow>
+          </KeyValueList>
+        </div>
 
-      <div className="row wrap" style={{ marginTop: 12 }}>
-        <button onClick={handleSubmit} disabled={submitting}>
-          {submitting ? "Submitting..." : "Submit request"}
-        </button>
-        <Link to="/student/dashboard" className="landing-btn-outline landing-btn-sm">
-          Cancel
-        </Link>
+        <div className="test-detail-sidebar">
+          <div className="test-detail-sidebar-card">
+            {listing?.capacitySeats !== null && listing?.capacitySeats !== undefined && (
+              <KeyValueList>
+                <KeyValueRow label="Available seats">{listing.capacitySeats}</KeyValueRow>
+              </KeyValueList>
+            )}
+            {error && <p className="hint error">{error}</p>}
+            <div className="row wrap" style={{ marginTop: 12 }}>
+              <button onClick={handleSubmit} disabled={submitting} style={{ width: "100%" }}>
+                {submitting ? "Submitting..." : "Request to join"}
+              </button>
+            </div>
+            <Link to="/student/dashboard" className="hint" style={{ display: "block", marginTop: 10, textAlign: "center" }}>
+              Cancel and go back
+            </Link>
+          </div>
+        </div>
       </div>
     </section>
   );
