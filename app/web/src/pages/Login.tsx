@@ -16,7 +16,7 @@ import { useRole } from "../role";
 import "./Login.css";
 
 type IconName = Parameters<typeof Icon>[0]["name"];
-type Blurb = { icon: IconName; title: string; body: string };
+type Blurb = { icon: IconName; title: string; body?: string };
 type Tone = "accent" | "success" | "warning" | "danger";
 
 // Four short badges -- qualitative, protocol-level claims (not adoption
@@ -147,37 +147,31 @@ const GUARANTEES: (Blurb & { tone: Tone })[] = [
     icon: "unlock",
     tone: "accent",
     title: "Commit-reveal answer key",
-    body: "The key is hashed on-chain before the exam opens and only revealed after, so a pre-exam leak or a post-exam \"correction\" is cryptographically detectable.",
   },
   {
     icon: "bar",
     tone: "success",
     title: "Deterministic on-chain scoring",
-    body: "Once the key is revealed, scoring runs as a public program instruction — the same rules for every candidate, with logic anyone can audit.",
   },
   {
     icon: "layers",
     tone: "warning",
     title: "Multi-signature approvals",
-    body: "Unlocking the exam and revealing the answer key both require a configurable threshold of independent signers to agree.",
   },
   {
     icon: "activity",
     tone: "danger",
     title: "Public audit trail",
-    body: "Every state change — created, unlocked, revealed, certified — is an on-chain event anyone can independently verify.",
   },
   {
     icon: "users",
     tone: "accent",
     title: "No wallet for students",
-    body: "Students log in with just the name and CNIC their teacher already registered them with — no wallet, no password, no separate signup step.",
   },
   {
     icon: "zap",
     tone: "success",
     title: "AI-assisted question drafting",
-    body: "Generate a first draft of questions from a topic or an uploaded PDF, always shown for review before a test is ever created.",
   },
 ];
 
@@ -232,7 +226,7 @@ function BlurbGrid<T extends Blurb>({
             <Icon name={item.icon} size={18} />
           </span>
           <p className="landing-grid-card-title">{item.title}</p>
-          <p className="landing-grid-card-body">{item.body}</p>
+          {item.body && <p className="landing-grid-card-body">{item.body}</p>}
         </div>
       ))}
     </div>
