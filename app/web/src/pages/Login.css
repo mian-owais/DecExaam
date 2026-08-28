@@ -910,21 +910,20 @@
 
 .landing-band {
   width: 100%;
-  padding: 100px 40px;
+  padding: 64px 40px;
 }
 
-/* 100px vertical / 40px horizontal reads fine on desktop but is a lot of
-   dead space and wasted width on a phone -- scales down at the same
-   breakpoints the rest of this page already uses. */
+/* Scales down further on narrower screens, same reasoning as the base
+   rule above -- less width/height to spend on a small viewport. */
 @media (max-width: 700px) {
   .landing-band {
-    padding: 64px 24px;
+    padding: 48px 24px;
   }
 }
 
 @media (max-width: 480px) {
   .landing-band {
-    padding: 48px 16px;
+    padding: 40px 16px;
   }
 }
 
