@@ -2992,6 +2992,15 @@ th {
   color: white;
 }
 
+.auth-branding-logo-img {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  flex-shrink: 0;
+  object-fit: contain;
+}
+
 .auth-branding-eyebrow {
   display: inline-flex;
   align-self: flex-start;

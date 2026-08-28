@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 /**
  * Fades + slides a section in the first time it scrolls into view, instead
@@ -10,10 +10,12 @@ export default function Reveal({
   children,
   delay = 0,
   className = "",
+  style,
 }: {
   children: ReactNode;
   delay?: number;
   className?: string;
+  style?: CSSProperties;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
@@ -41,7 +43,7 @@ export default function Reveal({
     <div
       ref={ref}
       className={`reveal ${visible ? "reveal-visible" : ""} ${className}`}
-      style={{ transitionDelay: visible ? `${delay}ms` : "0ms" }}
+      style={{ ...style, transitionDelay: visible ? `${delay}ms` : "0ms" }}
     >
       {children}
     </div>

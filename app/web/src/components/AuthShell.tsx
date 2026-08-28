@@ -28,7 +28,8 @@ export default function AuthShell({
         <div className="auth-branding-glow auth-branding-glow-2" />
         <div className="auth-branding-content">
           <span className="auth-branding-logo">
-            <span className="sidebar-brand-mark">D</span>DecExam
+            <img src="/decexam-logo.png" alt="DecExam" className="auth-branding-logo-img" />
+            DecExam
           </span>
           <span className="auth-branding-eyebrow">{eyebrow}</span>
           <p className="auth-branding-tagline">{tagline}</p>
