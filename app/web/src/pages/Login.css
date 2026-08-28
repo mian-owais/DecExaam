@@ -1010,7 +1010,10 @@
   align-items: center;
   gap: 12px;
   color: maroon;
-  font-size: 2.4rem;
+  /* Was 2.4rem (38.4px) -- the exact same size as the h2 title right
+     below it, so the label competed with the heading instead of sitting
+     quietly above it. An eyebrow is a small label by definition. */
+  font-size: var(--l-text-xl);
   font-family: var(--l-serif);
   font-style: italic;
   font-weight: 700;
@@ -1561,8 +1564,12 @@
 .landing-grid-card {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 32px 24px;
+  /* Icon -> title is 16px (12px gap + the icon's own 4px margin-bottom
+     below), title -> description is a tighter 12px -- was a flat 16px
+     between everything, plus 32px vertical padding, which is most of why
+     these cards ran taller than the content needed. */
+  gap: 12px;
+  padding: 24px;
   border-radius: var(--l-radius-md);
   background: var(--l-surface);
   border: 1px solid var(--l-border);
@@ -1580,8 +1587,9 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 52px;
-  height: 52px;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 4px;
   border-radius: var(--l-radius-control);
 }
 
@@ -1594,7 +1602,7 @@
 }
 
 .landing-grid-card-title {
-  font-size: 1.25rem;
+  font-size: var(--l-text-lg);
   font-weight: 800;
   margin: 0;
   color: var(--l-ink);
@@ -1606,7 +1614,7 @@
      without it, a shorter body just leaves dead space below the button
      instead of the button itself lining up with its taller sibling's. */
   flex: 1;
-  font-size: 1.05rem;
+  font-size: var(--l-text-md);
   color: var(--l-ink-soft);
   margin: 0;
   line-height: 1.6;
