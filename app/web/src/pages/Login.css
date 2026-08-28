@@ -860,11 +860,16 @@
   background: var(--l-border);
 }
 
+/* Grid, not a wrapping flex row -- with flex-wrap, a label too long for
+   one line pushed the SOL/USD value onto its own new line, left-aligned
+   with the label instead of staying put on the right. 1fr auto keeps the
+   value column pinned to the row's right edge (auto sizes to its own
+   content, 1fr absorbs everything else) while the label wraps freely on
+   its own, so numbers and label text are never on the same wrapped line. */
 .landing-cost-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
   align-items: baseline;
-  justify-content: space-between;
-  flex-wrap: wrap;
   gap: 4px 16px;
   padding: 16px 24px;
   background: var(--l-bg-alt);
