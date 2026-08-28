@@ -343,7 +343,7 @@ export default function Login() {
             </div>
 
             <div className="landing-hero-right">
-              <h2 className="landing-column-title">What DecExam Provide:</h2>
+              <h2 className="landing-column-title">What DecExam Provides:</h2>
               <p className="landing-eyebrow landing-eyebrow-sentence">Examinations, without the trusted centralized testing agency</p>
               <p className="landing-sub" style={{ marginBottom: "24px" }}>
                 Every question paper, answer key, score, and certificate — proven, not promised. DecExam commits

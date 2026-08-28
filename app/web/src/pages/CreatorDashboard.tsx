@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
 import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
 import { KeyValueList, KeyValueRow } from "../components/KeyValue";
@@ -13,7 +13,7 @@ import { useLog } from "../log";
 import { fetchSessionRosterStats, type SessionRosterStats } from "../rollNumber";
 import { describeError, listTestSessions, programFor, statusLabel } from "../solana";
 import type { TestSessionAccount } from "../hooks";
-import type { PublicKey } from "@solana/web3.js";
+import { PublicKey } from "@solana/web3.js";
 
 type Row = { pubkey: PublicKey; account: TestSessionAccount };
 type StatSlot = SessionRosterStats | "error" | undefined;
@@ -28,10 +28,23 @@ export default function CreatorDashboard() {
   const { publicKey } = useWallet();
   const anchorWallet = useAnchorWallet();
   const { log } = useLog();
+  const navigate = useNavigate();
   const [sessions, setSessions] = useState<Row[] | null>(null);
   const [stats, setStats] = useState<Record<string, StatSlot>>({});
   const [refreshTick, setRefreshTick] = useState(0);
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
+  const [pdaInput, setPdaInput] = useState("");
+  const [pdaError, setPdaError] = useState<string | null>(null);
+
+  const openByPubkey = () => {
+    try {
+      const pda = new PublicKey(pdaInput.trim());
+      setPdaError(null);
+      navigate(`/session/${pda.toBase58()}`);
+    } catch {
+      setPdaError("that doesn't look like a valid test pubkey");
+    }
+  };
 
   useEffect(() => {
     setSessions(null);
@@ -248,6 +261,26 @@ export default function CreatorDashboard() {
             </table>
           </div>
         )}
+      </section>
+
+      {/* "Your tests" above only lists sessions where this wallet is the
+          on-chain authority -- a wallet that's just a configured signer on
+          someone else's test won't see it there. This is the fallback for
+          that case, deliberately secondary (bottom of the page, small),
+          not the page's main way in. */}
+      <section className="card">
+        <h3 style={{ fontSize: "0.85rem", marginBottom: 6 }}>Open a test by pubkey</h3>
+        <p className="hint">For a test you're a signer on but didn't create yourself.</p>
+        <div className="row wrap">
+          <input
+            value={pdaInput}
+            onChange={(e) => setPdaInput(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && openByPubkey()}
+            placeholder="test pubkey"
+          />
+          <button onClick={openByPubkey}>Open</button>
+        </div>
+        {pdaError && <p className="hint error">{pdaError}</p>}
       </section>
     </>
   );

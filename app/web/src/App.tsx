@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import Layout from "./Layout";
+import PublicLayout from "./PublicLayout";
 import Home from "./pages/Home";
 import Login from "./pages/Login";
 import Guide from "./pages/Guide";
@@ -166,8 +167,6 @@ export default function App() {
             </RequireTaker>
           }
         />
-        <Route path="/session/:pda/results" element={<ResultsPage />} />
-        <Route path="/session/:pda/certificate" element={<CertificatePage />} />
         <Route
           path="/session/:pda/audit"
           element={
@@ -176,6 +175,13 @@ export default function App() {
             </RequireCreator>
           }
         />
+      </Route>
+
+      {/* Results and certificates are independently verifiable by anyone
+          with the link -- no role, no sidebar, see PublicLayout.tsx. */}
+      <Route element={<PublicLayout />}>
+        <Route path="/session/:pda/results" element={<ResultsPage />} />
+        <Route path="/session/:pda/certificate" element={<CertificatePage />} />
       </Route>
     </Routes>
   );
