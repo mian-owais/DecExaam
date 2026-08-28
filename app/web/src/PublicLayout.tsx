@@ -1,5 +1,7 @@
 import { Link, Outlet } from "react-router-dom";
 import Icon from "./components/Icon";
+import Layout from "./Layout";
+import { useRole } from "./role";
 
 /**
  * Results and certificates are meant to be independently verifiable by
@@ -7,10 +9,20 @@ import Icon from "./components/Icon";
  * The regular app Layout requires a role (RequireRole redirects to
  * /login otherwise) and shows role-specific sidebar navigation that
  * doesn't apply to a cold visitor just checking a result. This is a
- * minimal standalone shell (a header, no sidebar, no wallet chrome) so
- * those two routes work the same for everyone, logged in or not.
+ * minimal standalone shell (a header, no sidebar, no wallet chrome) for
+ * that cold-visitor case specifically.
+ *
+ * A logged-in user (role already set) gets the real app shell instead,
+ * sidebar and all -- the minimal chrome is only for someone with no role
+ * picked at all, not a rule that these two pages can never show a
+ * sidebar. Layout itself renders its own <Outlet/>, which still resolves
+ * to the same matched child route regardless of how many wrapper layers
+ * sit above it.
  */
 export default function PublicLayout() {
+  const { role } = useRole();
+  if (role !== null) return <Layout />;
+
   return (
     <div className="public-shell">
       <header className="public-shell-header">
