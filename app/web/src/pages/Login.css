@@ -745,9 +745,14 @@
 /* TrendGraphs.css's .chart-card-wrapper sets a 600px min-height so every
    chart in the "By the numbers" 4-up grid stretches evenly -- there's no
    such sibling to match here (this chart sits alone next to the cost
-   estimator), so that min-height only forces a tall, mostly-empty card. */
+   estimator), so that min-height only forces a tall, mostly-empty card.
+   min-height (not a fixed height) so the card still grows to fit its own
+   footer stats -- a fixed height clipped/overflowed once a third stat
+   ("DecExam: $1 flat") was added alongside the original two, since three
+   narrow flex items wrap their value text onto a second line sooner than
+   two wider ones did. */
 .landing-hero-chart .chart-card-wrapper {
-  height: 520px;
+  min-height: 520px;
   margin-top: 0;
   margin-bottom: 24px;
 }
