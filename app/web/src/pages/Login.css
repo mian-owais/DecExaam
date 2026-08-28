@@ -110,11 +110,11 @@
 .landing-nav-inner {
   max-width: 100%;
   margin: 0 auto;
-  padding: 16px 28px;
+  padding: 16px 24px;
   /* Decreased padding to shrink navbar */
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: 24px;
 }
 
 .landing-logo {
@@ -136,7 +136,7 @@
 
 .landing-nav-links {
   display: flex;
-  gap: 22px;
+  gap: 24px;
   flex-wrap: wrap;
 }
 
@@ -166,11 +166,11 @@
 .landing-meta-strip {
   max-width: 100%;
   margin: 0 auto;
-  padding: 10px 28px;
+  padding: 8px 24px;
   display: flex;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   font-family: var(--font-mono);
   font-size: var(--l-text-2xs);
   letter-spacing: 0.06em;
@@ -192,7 +192,7 @@
 .landing-hero {
   max-width: 100%;
   margin: 0 auto;
-  padding: 16px 28px 16px;
+  padding: 16px 24px 16px;
   /* Decreased top padding to pull everything up */
 }
 
@@ -269,7 +269,7 @@
 }
 
 .landing-hero-right .landing-hero-highlight {
-  gap: 20px;
+  gap: 24px;
 }
 
 .landing-hero-right .landing-hero-highlight-icon {
@@ -306,7 +306,7 @@
 .landing-hero-highlights {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  gap: 20px 16px;
+  gap: 24px 16px;
   align-content: start;
 }
 
@@ -333,7 +333,7 @@
 .landing-hero-highlight {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -361,7 +361,7 @@
 }
 
 .landing-hero-highlight-body {
-  margin: 2px 0 0;
+  margin: 4px 0 0;
   font-size: 0.76rem;
   line-height: 1.4;
   color: var(--l-ink-faint);
@@ -369,17 +369,17 @@
 
 .landing-hero-subsections {
   margin-top: 48px;
-  padding-top: 40px;
+  padding-top: 32px;
   border-top: 1px solid var(--l-border);
   display: grid;
   grid-template-columns: 1fr;
-  gap: 40px;
+  gap: 32px;
 }
 
 @media (min-width: 900px) {
   .landing-hero-subsections {
     grid-template-columns: 1fr 1fr;
-    gap: 48px;
+    gap: 32px;
   }
 }
 
@@ -435,7 +435,7 @@
   font-weight: 900;
   line-height: 1.08;
   letter-spacing: -0.03em;
-  margin: 0 0 20px;
+  margin: 0 0 24px;
   background: linear-gradient(135deg, #0f0e0a 0%, #4f4d44 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -459,7 +459,7 @@
 .landing-hero-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
 }
 
 /* Shared button base -- every clickable control on this page (primary,
@@ -481,7 +481,7 @@
 
 .landing .landing-btn-primary,
 .landing .landing-btn-outline {
-  padding: 13px 24px;
+  padding: 12px 24px;
   font-size: 0.9rem;
   transition: transform 0.18s var(--l-ease), box-shadow 0.18s var(--l-ease), border-color 0.18s var(--l-ease),
     background-color 0.18s var(--l-ease);
@@ -533,7 +533,7 @@
   display: inline-flex;
   align-items: center;
   border-radius: var(--l-radius-control);
-  padding: 12px 22px;
+  padding: 12px 24px;
   font-family: var(--font-sans);
   font-weight: 700;
   font-size: 1.05rem;
@@ -588,7 +588,7 @@
   background: linear-gradient(135deg, var(--l-dark) 0%, #1a1915 100%);
   color: #f5f3ed;
   border-radius: var(--l-radius-lg);
-  padding: 26px;
+  padding: 24px;
   box-shadow: var(--l-shadow-hero);
   transform: rotate(2deg);
   transition: transform 0.35s var(--l-ease), box-shadow 0.35s var(--l-ease);
@@ -619,7 +619,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 9px;
+  padding: 4px 8px;
   border-radius: 999px;
   background: rgba(109, 94, 248, 0.25);
   color: #b7aeff;
@@ -631,15 +631,15 @@
 .landing-cert-title {
   font-size: 1.08rem;
   font-weight: 700;
-  margin: 0 0 18px;
+  margin: 0 0 16px;
   color: #f2f1ea;
 }
 
 .landing-cert-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 14px 10px;
-  margin-bottom: 18px;
+  gap: 16px 8px;
+  margin-bottom: 16px;
 }
 
 .landing-cert-label {
@@ -648,7 +648,7 @@
   text-transform: uppercase;
   letter-spacing: 0.07em;
   color: rgba(242, 241, 234, 0.45);
-  margin-bottom: 3px;
+  margin-bottom: 4px;
 }
 
 .landing-cert-value {
@@ -660,13 +660,13 @@
 .landing-cert-divider {
   height: 1px;
   background: rgba(242, 241, 234, 0.14);
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 
 .landing-cert-address {
   font-size: 0.72rem;
   color: rgba(242, 241, 234, 0.55);
-  margin: 0 0 10px;
+  margin: 0 0 8px;
 }
 
 .landing-cert-tagline {
@@ -722,7 +722,7 @@
 .landing-trust-decexam {
   display: flex;
   align-items: flex-start;
-  gap: 6px;
+  gap: 8px;
   color: var(--l-success);
   font-weight: 600;
 }
@@ -791,13 +791,13 @@
 .landing-cost-card {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 24px;
 }
 
 .landing-cost-inputs {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
+  gap: 8px;
 }
 
 .landing-cost-field {
@@ -813,7 +813,7 @@
 
 .landing .landing-cost-field input {
   width: 100%;
-  padding: 14px 16px;
+  padding: 16px 16px;
   border-radius: var(--l-radius-control);
   /* --l-bg (page background) reads as near-identical to this white card,
      so the field had almost no visible boundary -- --l-bg-alt is the
@@ -835,7 +835,7 @@
 .landing-cost-results {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   border-radius: var(--l-radius-md);
   overflow: hidden;
   background: var(--l-border);
@@ -847,7 +847,7 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 4px 16px;
-  padding: 16px 20px;
+  padding: 16px 24px;
   background: var(--l-bg-alt);
   font-size: 1.15rem;
   color: var(--l-ink-soft);
@@ -884,7 +884,7 @@
 .landing-cost-value {
   display: flex;
   align-items: baseline;
-  gap: 6px;
+  gap: 8px;
   font-variant-numeric: tabular-nums;
   color: var(--l-ink);
   font-weight: 700;
@@ -917,13 +917,13 @@
    rule above -- less width/height to spend on a small viewport. */
 @media (max-width: 700px) {
   .landing-band {
-    padding: 36px 24px;
+    padding: 32px 24px;
   }
 }
 
 @media (max-width: 480px) {
   .landing-band {
-    padding: 28px 16px;
+    padding: 24px 16px;
   }
 }
 
@@ -946,7 +946,7 @@
    gap visually (unlike Security etc., which get a bg change) -- the two
    sections' own top/bottom padding stacked into a noticeably dead zone. */
 #how-it-works .landing-section {
-  padding-top: 20px;
+  padding-top: 24px;
 }
 
 .landing-section-eyebrow,
@@ -978,7 +978,7 @@
 .landing-section-desc {
   color: var(--l-ink-soft);
   font-size: 1.2rem;
-  margin: 0 0 20px;
+  margin: 0 0 24px;
   line-height: 1.6;
 }
 
@@ -1016,14 +1016,14 @@
 .landing-stat-strip {
   display: flex;
   flex-wrap: wrap;
-  gap: 20px;
+  gap: 24px;
 }
 
 .landing-stat {
   flex: 1 1 180px;
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: 24px;
   padding: 32px 24px;
   border-radius: var(--l-radius-md);
   background: var(--l-surface);
@@ -1066,7 +1066,7 @@
 .landing-stat-source {
   font-size: 0.8rem;
   color: var(--l-ink-faint);
-  margin-top: 6px;
+  margin-top: 8px;
 }
 
 .landing-subheading {
@@ -1077,7 +1077,7 @@
   color: var(--l-ink);
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  margin: 24px 0 10px;
+  margin: 24px 0 8px;
 }
 
 .landing-subheading:first-child {
@@ -1090,14 +1090,14 @@
    subheading into an actual section break instead of a minor pause. */
 #by-the-numbers .landing-subheading {
   margin-top: 40px;
-  padding-top: 20px;
+  padding-top: 24px;
   border-top: 1px solid var(--l-border);
 }
 
 .landing-chart-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 14px;
+  gap: 16px;
   align-items: stretch;
 }
 
@@ -1128,7 +1128,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 9px 14px 9px 10px;
+  padding: 8px 16px 8px 8px;
   border-radius: var(--l-radius-control);
   border: 2px solid var(--l-border);
   background: var(--l-surface);
@@ -1180,7 +1180,7 @@
   height: 4px;
   background: var(--l-border-strong);
   border-radius: 999px;
-  margin-bottom: 20px;
+  margin-bottom: 24px;
   overflow: hidden;
 }
 
@@ -1194,8 +1194,8 @@
 
 .landing-detail {
   display: flex;
-  gap: 14px;
-  padding: 22px;
+  gap: 16px;
+  padding: 24px;
   border-radius: var(--l-radius-md);
   background: var(--l-surface);
   border: 1px solid var(--l-border);
@@ -1273,9 +1273,9 @@
 .guide-columns {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 20px 40px;
+  gap: 24px 40px;
   align-items: start;
-  margin-top: 20px;
+  margin-top: 24px;
 }
 
 .guide-flow-col {
@@ -1302,13 +1302,13 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 
 .landing .landing-flow-tab {
   display: flex;
   align-items: center;
-  padding: 7px 14px;
+  padding: 8px 16px;
   border-radius: 999px;
   border: 1px solid var(--l-border);
   background: var(--l-surface);
@@ -1357,7 +1357,7 @@
 
 .landing-flow-caption {
   margin: 0;
-  padding: 12px 18px;
+  padding: 12px 16px;
   font-size: var(--l-text-sm);
   color: var(--l-ink-soft);
   border-top: 1px solid var(--l-border);
@@ -1406,7 +1406,7 @@
 .landing-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 14px;
+  gap: 16px;
 }
 
 /* For a fixed 4-card grid (Why it matters), auto-fit's minmax(220px,1fr)
@@ -1462,7 +1462,7 @@
 .landing-two-col {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 40px;
+  gap: 32px;
 }
 
 /* Grid items default to min-width:auto -- won't shrink below their own
@@ -1585,19 +1585,19 @@
 .landing-role-card h3 {
   font-size: 1.1rem;
   font-weight: 750;
-  margin: 0 0 6px;
+  margin: 0 0 8px;
   color: var(--l-ink);
 }
 
 .landing-role-card p {
   color: var(--l-ink-soft);
   font-size: 0.86rem;
-  margin: 0 0 14px;
+  margin: 0 0 16px;
 }
 
 .landing-role-actions {
   display: flex;
-  gap: 10px;
+  gap: 8px;
 }
 
 .landing-role-guide-link {
@@ -1620,7 +1620,7 @@
 
 .landing-footer {
   text-align: center;
-  padding: 28px 28px 36px;
+  padding: 24px 24px 32px;
   color: var(--l-ink-faint);
   font-size: 0.8rem;
   border-top: 1px solid var(--l-border);

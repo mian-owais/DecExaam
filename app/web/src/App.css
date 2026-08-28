@@ -38,6 +38,21 @@
   --radius-md: 12px;
   --radius-lg: 16px;
 
+  /* 8px-based spacing scale -- every margin/padding/gap in the app should
+     resolve to one of these instead of a one-off value, so vertical
+     rhythm reads as intentional rather than accidental. Named by role
+     (micro/tight/...) rather than a numbered t-shirt scale, since "space-3"
+     doesn't tell you anything a reader has to look up -- "space-compact"
+     at least hints at when to reach for it. */
+  --space-micro: 4px; /* icon-to-label, tightest pairings */
+  --space-tight: 8px; /* label to its input, related inline items */
+  --space-compact: 12px; /* compact related-element spacing */
+  --space-md: 16px; /* standard component spacing, one form field to the next */
+  --space-lg: 24px; /* card padding, section-internal spacing */
+  --space-xl: 32px; /* large component separation */
+  --space-2xl: 48px; /* major section separation */
+  --space-3xl: 64px; /* large desktop layout spacing */
+
   --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.5) inset, 0 10px 30px -20px rgba(15, 23, 42, 0.16);
   --shadow-pop: 0 20px 50px -20px rgba(15, 23, 42, 0.24);
 
