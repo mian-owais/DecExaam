@@ -377,10 +377,6 @@ export default function Login() {
           {/* Left Column */}
           <div className="landing-hero-subsection" style={{ display: 'flex', flexDirection: 'column', gap: '48px' }}>
             <div className="landing-hero-chart" id="testing-fee">
-              <span className="landing-section-eyebrow">
-                <Icon name="wallet" size={14} /> Cost
-              </span>
-              <h2 className="landing-section-title">Average cost, per candidate</h2>
               <TestingFeeChart />
             </div>
 
