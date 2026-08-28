@@ -112,6 +112,12 @@ export function useTestSessionState(sessionPda: PublicKey | null, candidate: Pub
   const [session, setSession] = useState<TestSessionAccount | null>(null);
   const [submission, setSubmission] = useState<CandidateSubmissionAccount | null>(null);
   const [now, setNow] = useState<number | null>(null);
+  // Distinguishes "haven't polled yet for this candidate" from "polled and
+  // genuinely found nothing" -- without this, switching to a new candidate
+  // (e.g. clicking a roll number's "details" link) briefly renders
+  // `!submission` as true during the first RPC round-trip, which looks
+  // identical to a real "no submission found" result for a second or two.
+  const [loaded, setLoaded] = useState(false);
   const pollRef = useRef<() => void>(() => {});
 
   // Depend on the base58 string, not the PublicKey object: some callers
@@ -125,6 +131,7 @@ export function useTestSessionState(sessionPda: PublicKey | null, candidate: Pub
   useEffect(() => {
     setSession(null);
     setSubmission(null);
+    setLoaded(false);
     if (!sessionPda) return;
 
     let cancelled = false;
@@ -150,6 +157,7 @@ export function useTestSessionState(sessionPda: PublicKey | null, candidate: Pub
       } catch {
         // ignore
       }
+      if (!cancelled) setLoaded(true);
     };
     pollRef.current = () => {
       poll();
@@ -165,5 +173,5 @@ export function useTestSessionState(sessionPda: PublicKey | null, candidate: Pub
 
   const refresh = useCallback(() => pollRef.current(), []);
 
-  return { session, submission, now, refresh };
+  return { session, submission, now, refresh, loaded };
 }

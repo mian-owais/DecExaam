@@ -116,7 +116,7 @@ export default function ResultsPage() {
     }
   }, [derivedPubkey, candidateInput]);
 
-  const { session, submission } = useTestSessionState(sessionPda, candidatePda);
+  const { session, submission, loaded: sessionStateLoaded } = useTestSessionState(sessionPda, candidatePda);
   const status = session ? statusLabel(session.status) : null;
   const [questions, setQuestions] = useState<Question[] | null>(null);
   const [paperVerified, setPaperVerified] = useState<boolean | null>(null);
@@ -289,7 +289,9 @@ export default function ResultsPage() {
       {status === "completed" && candidatePda && (
         <section className="card">
           <h2>Your score</h2>
-          {!submission ? (
+          {!sessionStateLoaded ? (
+            <p className="hint">looking up your submission...</p>
+          ) : !submission ? (
             <p>no submission found for this candidate</p>
           ) : !submission.scored ? (
             <p>submission exists but hasn't been scored yet -- ask the authority to score it from the dashboard.</p>
@@ -400,6 +402,15 @@ export default function ResultsPage() {
                           <Link
                             className="icon-button"
                             to={`/session/${sessionPda.toBase58()}/results?roll=${r.rollNumber}`}
+                            onClick={() => {
+                              // Same route, just a new `roll` query param -- the section it
+                              // reveals ("Your score", with the full question-by-question
+                              // breakdown) sits at the top of this same page, above the class
+                              // results table. Without this the click looks like it does
+                              // nothing, since whatever loads is off-screen below the fold.
+                              setSearchMode("roll");
+                              window.scrollTo({ top: 0, behavior: "smooth" });
+                            }}
                           >
                             details
                             <Icon name="arrowRight" size={14} />
