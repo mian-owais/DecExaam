@@ -223,7 +223,7 @@ function BlurbGrid<T extends Blurb>({
       {items.map((item) => (
         <div className="landing-grid-card" key={item.title}>
           <span className={`landing-grid-card-icon landing-grid-card-icon-${iconTone(item)}`}>
-            <Icon name={item.icon} size={18} />
+            <Icon name={item.icon} size={20} />
           </span>
           <p className="landing-grid-card-title">{item.title}</p>
           {item.body && <p className="landing-grid-card-body">{item.body}</p>}
@@ -240,7 +240,7 @@ function StatStrip({ stats }: { stats: SourcedStat[] }) {
       {stats.map((s) => (
         <div className="landing-stat" key={s.label}>
           <span className="landing-stat-icon">
-            <Icon name={s.icon} size={18} />
+            <Icon name={s.icon} size={20} />
           </span>
           <div>
             <div className="landing-stat-value">
@@ -291,9 +291,9 @@ export default function Login() {
     <div className="landing">
       <nav className="landing-nav">
         <div className="landing-nav-inner">
-          <span className="landing-logo">
-            <span className="landing-logo-mark">D</span>DecExam
-          </span>
+          <div className="landing-logo">
+            <img src="/decexam-logo.png" alt="DecExam" className="landing-logo-img" />
+          </div>
           <div className="landing-nav-links">
             <button className="landing-nav-link" type="button" onClick={() => scrollToId("how-it-works")}>
               How it works
@@ -326,107 +326,133 @@ export default function Login() {
       </div>
 
       <header className="landing-hero">
-        <div className="landing-hero-main">
-          <div className="landing-hero-copy">
-            <p className="landing-eyebrow landing-eyebrow-sentence">Examinations, without the trusted centralized testing agency</p>
-            <h1 className="landing-headline">
-              Exams you don't have to <span className="landing-headline-italic">trust</span>
+        <div className="landing-hero-window">
+          <div style={{ textAlign: "center", marginBottom: "16px" }}>
+            <h1 className="landing-headline" style={{ fontSize: "clamp(2.5rem, 5vw, 4rem)" }}>
+              Exams you don't have to <span className="landing-headline-italic">TRUST</span>
             </h1>
-            <p className="landing-sub">
-              Every question paper, answer key, score, and certificate — proven, not promised. DecExam commits
-              each one on Solana and makes it independently verifiable, without ever requiring students to know
-              that.
-            </p>
-            <div className="landing-hero-actions">
-              <button className="landing-btn-primary" onClick={() => scrollToId("get-started")}>
-                Launch DecExam
-              </button>
+          </div>
+
+          <div className="landing-hero-main">
+            <div className="landing-hero-left">
+              <h2 className="landing-column-title">Why?</h2>
+              <div className="landing-hero-image-new">
+                <img src="/peshawar-leak.png" alt="Paper leaks tarnish exam transparency" />
+              </div>
+            </div>
+
+            <div className="landing-hero-right">
+              <h2 className="landing-column-title">What DecExam Provide:</h2>
+              <p className="landing-eyebrow landing-eyebrow-sentence">Examinations, without the trusted centralized testing agency</p>
+              <p className="landing-sub" style={{ marginBottom: "28px" }}>
+                Every question paper, answer key, score, and certificate — proven, not promised. DecExam commits
+                each one on Solana and makes it independently verifiable, without ever requiring students to know
+                that.
+              </p>
+              <div className="landing-hero-highlights">
+                {TRUST_METRICS.map((m) => (
+                  <div className="landing-hero-highlight" key={m.label}>
+                    <span className="landing-hero-highlight-icon">
+                      <Icon name={m.icon} size={17} />
+                    </span>
+                    <div>
+                      <p className="landing-hero-highlight-label">{m.label}</p>
+                      <p className="landing-hero-highlight-body">{m.body}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
 
-          <div className="landing-hero-highlights">
-            {TRUST_METRICS.map((m) => (
-              <div className="landing-hero-highlight" key={m.label}>
-                <span className="landing-hero-highlight-icon">
-                  <Icon name={m.icon} size={15} />
-                </span>
-                <div>
-                  <p className="landing-hero-highlight-label">{m.label}</p>
-                  <p className="landing-hero-highlight-body">{m.body}</p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="landing-hero-subsections">
-          <div className="landing-hero-subsection landing-hero-chart" id="testing-fee">
-            <TestingFeeChart />
-          </div>
-
-          <div className="landing-hero-subsection" id="cost-estimate">
-            <p className="landing-subheading">Estimate the cost</p>
-            <CostEstimatorDemo />
+          <div className="landing-hero-actions-centered">
+            <button className="landing-btn-primary" onClick={() => scrollToId("get-started")}>
+              Launch DecExam
+            </button>
           </div>
         </div>
       </header>
 
-      <div className="landing-band" id="how-it-works">
-        <Reveal className="landing-section">
-          <span className="landing-section-eyebrow">
-            <Icon name="route" size={14} /> How it works
-          </span>
-          <h2 className="landing-section-title">Five steps, start to finish</h2>
-          <p className="landing-section-desc">Click through each one to see what actually happens on-chain.</p>
-          <div className="landing-tabpanel-group">
-            <div className="landing-tabs" role="tablist" aria-label="Exam lifecycle steps">
-              {FLOW_STEPS.map((s, i) => (
-                <button
-                  key={s.title}
-                  type="button"
-                  role="tab"
-                  aria-selected={activeStep === i}
-                  className={`landing-tab ${activeStep === i ? "active" : ""}`}
-                  onClick={() => setActiveStep(i)}
-                >
-                  <span className="landing-tab-num">{i + 1}</span>
-                  {s.title}
-                </button>
-              ))}
+        <div className="landing-hero-subsections" style={{ padding: '0 40px', maxWidth: '100%', paddingBottom: '40px' }}>
+          {/* Left Column */}
+          <div className="landing-hero-subsection" style={{ display: 'flex', flexDirection: 'column', gap: '48px' }}>
+            <div className="landing-hero-chart" id="testing-fee">
+              <h2 className="landing-column-title" style={{ fontSize: '2.4rem', marginBottom: '20px' }}>Average Cost:</h2>
+              <TestingFeeChart />
             </div>
-            <div className="landing-progress-track">
-              <div
-                className="landing-progress-fill"
-                style={{ width: `${((activeStep + 1) / FLOW_STEPS.length) * 100}%` }}
-              />
-            </div>
-            <div className="landing-detail" key={activeStep} role="tabpanel">
-              <span className="landing-detail-icon">
-                <Icon name={step.icon} size={20} />
-              </span>
-              <div>
-                <p className="landing-detail-title">{step.title}</p>
-                <p className="landing-detail-body">{step.body}</p>
-              </div>
-            </div>
+
           </div>
-        </Reveal>
+
+          {/* Right Column */}
+          <div className="landing-hero-subsection" style={{ display: 'flex', flexDirection: 'column', gap: '48px' }}>
+            <div id="cost-estimate">
+              <CostEstimatorDemo />
+            </div>
+
+
+          </div>
+        </div>
+
+      <div className="landing-band" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'flex-start', paddingTop: '48px', paddingBottom: '0', paddingLeft: '40px', paddingRight: '40px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '60px', width: '100%' }}>
+          <div id="how-it-works">
+            <Reveal className="landing-section landing-section-stretch" style={{ margin: 0, padding: 0, maxWidth: '100%' }}>
+              <span className="landing-section-eyebrow">
+                <Icon name="route" size={14} /> How it works
+              </span>
+              <h2 className="landing-section-title">Five steps, start to finish</h2>
+              <p className="landing-section-desc">Click through each one to see what actually happens on-chain.</p>
+              <div className="landing-tabpanel-group">
+                <div className="landing-tabs" role="tablist" aria-label="Exam lifecycle steps">
+                  {FLOW_STEPS.map((s, i) => (
+                    <button
+                      key={s.title}
+                      type="button"
+                      role="tab"
+                      aria-selected={activeStep === i}
+                      className={`landing-tab ${activeStep === i ? "active" : ""}`}
+                      onClick={() => setActiveStep(i)}
+                    >
+                      <span className="landing-tab-num">{i + 1}</span>
+                      {s.title}
+                    </button>
+                  ))}
+                </div>
+                <div className="landing-progress-track">
+                  <div
+                    className="landing-progress-fill"
+                    style={{ width: `${((activeStep + 1) / FLOW_STEPS.length) * 100}%` }}
+                  />
+                </div>
+                <div className="landing-detail" key={activeStep} role="tabpanel">
+                  <span className="landing-detail-icon">
+                    <Icon name={step.icon} size={22} />
+                  </span>
+                  <div>
+                    <p className="landing-detail-title">{step.title}</p>
+                    <p className="landing-detail-body">{step.body}</p>
+                  </div>
+                </div>
+              </div>
+            </Reveal>
+          </div>
+
+          <div id="security">
+            <Reveal className="landing-section landing-section-stretch" style={{ margin: 0, padding: 0, maxWidth: '100%' }}>
+              <span className="landing-section-eyebrow">
+                <Icon name="shield" size={14} /> Security
+              </span>
+              <h2 className="landing-section-title">Security isn't a promise — it's part of the protocol</h2>
+              <p className="landing-section-desc">
+                Each of these is a specific, independently verifiable piece of the design.
+              </p>
+              <BlurbGrid items={GUARANTEES} gridClassName="landing-grid landing-grid-2col" iconTone={(f) => f.tone} />
+            </Reveal>
+          </div>
+        </div>
       </div>
 
-      <div className="landing-band landing-band-alt" id="security">
-        <Reveal className="landing-section">
-          <span className="landing-section-eyebrow">
-            <Icon name="shield" size={14} /> Security
-          </span>
-          <h2 className="landing-section-title">Security isn't a promise — it's part of the protocol</h2>
-          <p className="landing-section-desc">
-            Each of these is a specific, independently verifiable piece of the design.
-          </p>
-          <BlurbGrid items={GUARANTEES} gridClassName="landing-grid landing-grid-3x2" iconTone={(f) => f.tone} />
-        </Reveal>
-      </div>
-
-      <div className="landing-band" id="trust">
+      <div className="landing-band" id="trust" style={{ paddingTop: '100px' }}>
         <Reveal className="landing-section">
           <span className="landing-section-eyebrow">
             <Icon name="eyeOff" size={14} /> Trust
@@ -552,7 +578,7 @@ export default function Login() {
               <div className="landing-grid">
                 <div className="landing-grid-card landing-role-card">
                   <span className="landing-role-card-icon">
-                    <Icon name="edit" size={20} />
+                    <Icon name="edit" size={22} />
                   </span>
                   <h3>Test Creator</h3>
                   <p className="landing-grid-card-body">
@@ -573,7 +599,7 @@ export default function Login() {
 
                 <div className="landing-grid-card landing-role-card">
                   <span className="landing-role-card-icon">
-                    <Icon name="users" size={20} />
+                    <Icon name="users" size={22} />
                   </span>
                   <h3>Test Taker</h3>
                   <p className="landing-grid-card-body">

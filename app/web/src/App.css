@@ -3,24 +3,24 @@
 /* ---------------------------------------------------------------------- */
 
 :root {
-  --bg: #eef1f5;
-  --bg-glow: radial-gradient(1100px 520px at 12% -10%, rgba(37, 99, 235, 0.06), transparent 60%),
-    radial-gradient(900px 480px at 100% 0%, rgba(16, 185, 129, 0.04), transparent 55%);
-  --surface: #fbfcfd;
-  --surface-2: #e7ecf1;
-  --surface-hover: #dee5ec;
-  --border: #d8dee6;
-  --border-strong: #c1cbd6;
+  --bg: #faf9f7;
+  --bg-glow: radial-gradient(1100px 520px at 12% -10%, rgba(224, 179, 84, 0.06), transparent 60%),
+    radial-gradient(900px 480px at 100% 0%, rgba(18, 27, 43, 0.04), transparent 55%);
+  --surface: #ffffff;
+  --surface-2: #f0ede4;
+  --surface-hover: #e3ded2;
+  --border: #dcd6c8;
+  --border-strong: #c4baab;
 
-  --text: #101828;
-  --text-muted: #56606d;
-  --text-faint: #838d99;
+  --text: #121b2b;
+  --text-muted: #3d4a60;
+  --text-faint: #6c7c93;
 
-  --accent: #2563eb;
-  --accent-2: #3b82f6;
+  --accent: #e0b354;
+  --accent-2: #c49942;
   --accent-gradient: linear-gradient(135deg, var(--accent), var(--accent-2));
-  --accent-soft: rgba(37, 99, 235, 0.09);
-  --accent-border: rgba(37, 99, 235, 0.35);
+  --accent-soft: rgba(224, 179, 84, 0.15);
+  --accent-border: rgba(224, 179, 84, 0.4);
 
   --success: #10b981;
   --success-soft: rgba(16, 185, 129, 0.13);
@@ -53,12 +53,12 @@
      `.sidebar` (left nav) rules below use these; `.sidebar-wallet`
      (despite its name) lives in the topbar, not the nav rail, and uses
      the regular tokens like everything else in the main content area. */
-  --nav-bg: #0f172a;
-  --nav-surface: #1e293b;
+  --nav-bg: #121b2b;
+  --nav-surface: #1e2d48;
   --nav-border: rgba(255, 255, 255, 0.08);
-  --nav-text: #f8fafc;
-  --nav-text-muted: #94a3b8;
-  --nav-active-bg: rgba(59, 130, 246, 0.18);
+  --nav-text: #faf9f7;
+  --nav-text-muted: #9faec7;
+  --nav-active-bg: rgba(224, 179, 84, 0.18);
 
   color-scheme: light;
 }
@@ -149,19 +149,13 @@ body {
   padding: 0 8px;
 }
 
-.sidebar-brand-mark {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
+.sidebar-brand-logo {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.15);
   flex-shrink: 0;
-  background: var(--accent-gradient);
-  box-shadow: 0 6px 16px -6px rgba(37, 99, 235, 0.5);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: white;
-  font-weight: 800;
-  font-size: 0.9rem;
+  object-fit: contain;
 }
 
 h1 {

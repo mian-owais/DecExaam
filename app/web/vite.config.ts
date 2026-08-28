@@ -69,7 +69,7 @@ export default defineConfig({
   plugins: [
     react(),
     nodePolyfills({ globals: { Buffer: true, process: true } }),
-    mkcert(),
+    // mkcert(),
     storageMiddlewarePlugin(),
   ],
   server: {

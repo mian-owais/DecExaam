@@ -142,7 +142,7 @@ export default function Layout() {
     <div className="shell">
       <aside className={`sidebar ${navOpen ? "open" : ""}`}>
         <div className="sidebar-brand">
-          <span className="sidebar-brand-mark">D</span>
+          <img src="/decexam-logo.png" alt="DecExam" className="sidebar-brand-logo" />
           <h1>
             <Link to="/" onClick={closeNav}>
               DecExam
