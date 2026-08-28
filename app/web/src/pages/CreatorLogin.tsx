@@ -5,6 +5,7 @@ import { useWallet } from "@solana/wallet-adapter-react";
 import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
 import { loadRecentSession } from "../recentSession";
 import AuthShell from "../components/AuthShell";
+import InfoTooltip from "../components/InfoTooltip";
 
 function shorten(base58: string): string {
   return `${base58.slice(0, 4)}...${base58.slice(-4)}`;
@@ -40,7 +41,10 @@ export default function CreatorLogin() {
       <h2>Welcome back</h2>
       {!publicKey && (
         <>
-          <p className="hint">Connect the same wallet you used to create your test(s).</p>
+          <p className="hint">
+            Connect the same wallet you used to create your test(s).{" "}
+            <InfoTooltip label="Wallet authentication securely verifies your blockchain identity -- Phantom, Solflare, Backpack, and other Solana wallets all work. No blockchain knowledge needed to use it." />
+          </p>
           <div className="row wrap" style={{ margin: "14px 0" }}>
             <WalletMultiButton />
           </div>

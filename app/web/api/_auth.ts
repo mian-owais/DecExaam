@@ -4,7 +4,8 @@ import jwt from "jsonwebtoken";
 
 const STUDENT_COOKIE = "decexam_student";
 const TEACHER_COOKIE = "decexam_teacher";
-const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
+const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days -- "remember this device" checked
+const SHORT_SESSION_TTL_SECONDS = 60 * 60 * 24; // 1 day -- unchecked
 
 function secret(): string {
   const s = process.env.AUTH_JWT_SECRET;
@@ -32,9 +33,10 @@ function cookieHeader(name: string, value: string, maxAgeSeconds: number): strin
   return parts.join("; ");
 }
 
-export function setStudentSession(res: VercelResponse, studentId: string): void {
-  const token = jwt.sign({ sub: studentId }, secret(), { expiresIn: SESSION_TTL_SECONDS });
-  res.setHeader("Set-Cookie", cookieHeader(STUDENT_COOKIE, token, SESSION_TTL_SECONDS));
+export function setStudentSession(res: VercelResponse, studentId: string, remember = true): void {
+  const ttl = remember ? SESSION_TTL_SECONDS : SHORT_SESSION_TTL_SECONDS;
+  const token = jwt.sign({ sub: studentId }, secret(), { expiresIn: ttl });
+  res.setHeader("Set-Cookie", cookieHeader(STUDENT_COOKIE, token, ttl));
 }
 
 export function clearStudentSession(res: VercelResponse): void {

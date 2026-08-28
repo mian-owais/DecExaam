@@ -77,12 +77,21 @@ export default function TakerLogin() {
           onKeyDown={(e) => e.key === "Enter" && continueLogin()}
           placeholder="CNIC (e.g. 42101-1234567-1)"
         />
-        <button disabled={checking} onClick={continueLogin}>
-          Continue
+        <button disabled={checking} onClick={continueLogin} className="auth-inline-submit">
+          {checking && <span className="btn-spinner" aria-hidden="true" />}
+          {checking ? "Checking..." : "Continue"}
         </button>
       </div>
-      {checking && <p className="hint">checking your registration...</p>}
-      {error && <p className="hint error">{error}</p>}
+      {checking && (
+        <p className="hint" aria-live="polite">
+          checking your registration...
+        </p>
+      )}
+      {error && (
+        <p className="hint error" role="alert">
+          {error}
+        </p>
+      )}
       {choices && (
         <div style={{ marginTop: 12 }}>
           <p className="hint">You're registered under this name and CNIC for more than one test -- pick one:</p>

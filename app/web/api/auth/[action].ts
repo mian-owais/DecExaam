@@ -83,7 +83,7 @@ async function handleRegister(req: VercelRequest, res: VercelResponse) {
 }
 
 async function handleLogin(req: VercelRequest, res: VercelResponse) {
-  const { email, password } = (req.body ?? {}) as { email?: string; password?: string };
+  const { email, password, remember } = (req.body ?? {}) as { email?: string; password?: string; remember?: boolean };
   if (!email || !password) return void res.status(400).json({ error: "email and password are required" });
 
   const database = db();
@@ -97,7 +97,7 @@ async function handleLogin(req: VercelRequest, res: VercelResponse) {
     res.status(401).json({ error: "incorrect email or password" });
     return;
   }
-  setStudentSession(res, student.id);
+  setStudentSession(res, student.id, remember !== false);
   res.status(200).json({ id: student.id });
 }
 

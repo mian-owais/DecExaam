@@ -27,11 +27,11 @@ export function registerStudent(input: RegisterInput): Promise<{ id: string }> {
   }).then((r) => asJson(r));
 }
 
-export function loginStudent(email: string, password: string): Promise<{ id: string }> {
+export function loginStudent(email: string, password: string, remember = true): Promise<{ id: string }> {
   return fetch("/api/auth/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ email, password, remember }),
     credentials: "include",
   }).then((r) => asJson(r));
 }

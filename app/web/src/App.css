@@ -2928,6 +2928,26 @@ th {
 /* Auth shell (Creator/Student/Taker login split-screen)                 */
 /* ---------------------------------------------------------------------- */
 
+.auth-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 14px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  transition: color 0.15s var(--ease), gap 0.15s var(--ease);
+}
+
+.auth-back-link:hover {
+  color: var(--accent);
+  gap: 9px;
+}
+
+.auth-back-link-icon {
+  transform: rotate(180deg);
+}
+
 .auth-shell {
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
@@ -3001,6 +3021,15 @@ th {
   object-fit: contain;
 }
 
+.auth-branding-subtitle {
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--nav-text-muted);
+  margin-top: -6px;
+}
+
 .auth-branding-eyebrow {
   display: inline-flex;
   align-self: flex-start;
@@ -3021,6 +3050,86 @@ th {
   line-height: 1.5;
   max-width: 32ch;
   margin: 0;
+}
+
+/* Compact "Create -> Secure -> Take -> Verify" process strip -- a generic
+   summary of the exam lifecycle, shared identically across all three
+   login pages (unlike auth-branding-stats below, which is role-specific
+   per page). Kept to icons + one-word labels so it stays a decorative
+   accent, not another block of text to read. */
+.auth-flow {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 4px 38px;
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+
+.auth-flow-step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  position: relative;
+}
+
+.auth-flow-node {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--solana-green);
+  flex-shrink: 0;
+  animation: auth-flow-pulse 2.8s ease-in-out infinite;
+}
+
+.auth-flow-step:nth-child(2) .auth-flow-node {
+  animation-delay: 0.4s;
+}
+
+.auth-flow-step:nth-child(3) .auth-flow-node {
+  animation-delay: 0.8s;
+}
+
+.auth-flow-step:nth-child(4) .auth-flow-node {
+  animation-delay: 1.2s;
+}
+
+@keyframes auth-flow-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(20, 241, 149, 0.28);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(20, 241, 149, 0);
+  }
+}
+
+.auth-flow-label {
+  font-size: 0.65rem;
+  font-weight: 600;
+  color: var(--nav-text-muted);
+  white-space: nowrap;
+}
+
+.auth-flow-connector {
+  position: absolute;
+  top: 15px;
+  left: calc(100% + 4px);
+  width: 34px;
+  height: 1px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.25), rgba(255, 255, 255, 0.06));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-flow-node {
+    animation: none;
+  }
 }
 
 .auth-branding-stats {
@@ -3050,6 +3159,85 @@ th {
   font-weight: 700;
 }
 
+.auth-trust-badges {
+  list-style: none;
+  margin: 14px 0 0;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.auth-trust-badges li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--nav-text-muted);
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.auth-trust-badges li svg {
+  color: var(--solana-purple);
+  flex-shrink: 0;
+}
+
+.info-tooltip {
+  position: relative;
+  display: inline-flex;
+}
+
+.info-tooltip-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  color: inherit;
+  opacity: 0.65;
+  cursor: help;
+}
+
+.info-tooltip-trigger:hover,
+.info-tooltip-trigger:focus-visible {
+  opacity: 1;
+  transform: none;
+}
+
+.info-tooltip-bubble {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%) translateY(4px);
+  width: max-content;
+  max-width: 220px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--nav-surface);
+  color: var(--nav-text);
+  font-size: 0.72rem;
+  font-weight: 500;
+  line-height: 1.4;
+  text-transform: none;
+  letter-spacing: normal;
+  box-shadow: var(--shadow-pop);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s var(--ease), transform 0.15s var(--ease);
+  z-index: 5;
+}
+
+.info-tooltip-trigger:hover + .info-tooltip-bubble,
+.info-tooltip-trigger:focus-visible + .info-tooltip-bubble {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
 .auth-card-col {
   display: flex;
   align-items: center;
@@ -3065,6 +3253,86 @@ th {
 
 .auth-card h2 {
   margin-bottom: 6px;
+}
+
+.password-field {
+  position: relative;
+  display: flex;
+}
+
+.password-field input {
+  width: 100%;
+  padding-right: 40px;
+}
+
+.password-toggle {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  color: var(--text-faint);
+}
+
+.password-toggle:hover {
+  color: var(--text-muted);
+  transform: translateY(-50%);
+}
+
+.remember-device-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.remember-device-field input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+
+.btn-spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+  animation: modal-spin 0.7s linear infinite;
+  flex-shrink: 0;
+}
+
+.auth-submit-btn,
+.auth-inline-submit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.auth-submit-btn {
+  width: 100%;
+}
+
+.auth-submit-success {
+  background: var(--success) !important;
+  border-color: var(--success) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn-spinner {
+    animation: none;
+  }
 }
 
 @media (max-width: 780px) {

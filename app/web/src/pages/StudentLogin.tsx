@@ -3,32 +3,52 @@ import { Link, useNavigate } from "react-router-dom";
 import { loginStudent } from "../studentApi";
 import { useStudentAuth } from "../studentAuth";
 import AuthShell from "../components/AuthShell";
+import Icon from "../components/Icon";
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+type Phase = "idle" | "submitting" | "success";
 
 export default function StudentLogin() {
   const navigate = useNavigate();
   const { refresh } = useStudentAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
+  const [remember, setRemember] = useState(true);
+  const [phase, setPhase] = useState<Phase>("idle");
+  const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string }>({});
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const validate = (): boolean => {
+    const next: typeof fieldErrors = {};
+    if (!email.trim()) next.email = "Enter your email address.";
+    else if (!EMAIL_RE.test(email.trim())) next.email = "Enter a valid email address.";
+    if (!password) next.password = "Enter your password.";
+    setFieldErrors(next);
+    return Object.keys(next).length === 0;
+  };
 
   const handleSubmit = async () => {
-    if (!email.trim() || !password) {
-      setError("enter your email and password");
-      return;
-    }
-    setSubmitting(true);
-    setError(null);
+    if (phase === "submitting" || phase === "success") return; // no double submissions
+    setFormError(null);
+    if (!validate()) return;
+    setPhase("submitting");
     try {
-      await loginStudent(email.trim(), password);
+      await loginStudent(email.trim(), password, remember);
       await refresh();
-      navigate("/student/dashboard");
+      setPhase("success");
+      // Brief confirmation beat before navigating away, not an artificial
+      // delay -- refresh() above has already resolved by the time this
+      // fires, so nothing is blocked waiting on it.
+      setTimeout(() => navigate("/student/dashboard"), 500);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "login failed");
-    } finally {
-      setSubmitting(false);
+      setPhase("idle");
+      setFormError(err instanceof Error ? err.message : "Incorrect email or password. Please try again.");
     }
   };
+
+  const disabled = phase === "submitting" || phase === "success";
 
   return (
     <AuthShell
@@ -40,27 +60,102 @@ export default function StudentLogin() {
         { value: "Encrypted", label: "ID details stored encrypted, never shown in full" },
       ]}
     >
-      <h2>Student account login</h2>
-      <p className="hint">
-        Not the same as taking a specific test with a roll number -- this is your DecExam student account, used to
-        browse and request open tests.
-      </p>
+      <h2>Welcome back</h2>
+      <p className="hint">Sign in to access your secure examination workspace.</p>
+
       <div className="reg-form-grid" style={{ gridTemplateColumns: "1fr" }}>
         <div className="reg-field">
-          <label>Email address</label>
-          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} onKeyDown={(e) => e.key === "Enter" && handleSubmit()} />
+          <label htmlFor="student-email">Email address</label>
+          <input
+            id="student-email"
+            type="email"
+            autoComplete="email"
+            value={email}
+            disabled={disabled}
+            aria-invalid={!!fieldErrors.email}
+            aria-describedby={fieldErrors.email ? "student-email-error" : undefined}
+            onChange={(e) => {
+              setEmail(e.target.value);
+              if (fieldErrors.email) setFieldErrors((f) => ({ ...f, email: undefined }));
+            }}
+            onKeyDown={(e) => e.key === "Enter" && handleSubmit()}
+          />
+          {fieldErrors.email && (
+            <p className="hint error" id="student-email-error" role="alert">
+              {fieldErrors.email}
+            </p>
+          )}
         </div>
         <div className="reg-field">
-          <label>Password</label>
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => e.key === "Enter" && handleSubmit()} />
+          <label htmlFor="student-password">Password</label>
+          <div className="password-field">
+            <input
+              id="student-password"
+              type={showPassword ? "text" : "password"}
+              autoComplete="current-password"
+              value={password}
+              disabled={disabled}
+              aria-invalid={!!fieldErrors.password}
+              aria-describedby={fieldErrors.password ? "student-password-error" : undefined}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                if (fieldErrors.password) setFieldErrors((f) => ({ ...f, password: undefined }));
+              }}
+              onKeyDown={(e) => e.key === "Enter" && handleSubmit()}
+            />
+            <button
+              type="button"
+              className="password-toggle"
+              onClick={() => setShowPassword((v) => !v)}
+              aria-label={showPassword ? "Hide password" : "Show password"}
+              tabIndex={-1}
+            >
+              <Icon name={showPassword ? "eyeOff" : "eye"} size={16} />
+            </button>
+          </div>
+          {fieldErrors.password && (
+            <p className="hint error" id="student-password-error" role="alert">
+              {fieldErrors.password}
+            </p>
+          )}
         </div>
       </div>
-      {error && <p className="hint error">{error}</p>}
-      <div className="row wrap" style={{ marginTop: 8 }}>
-        <button onClick={handleSubmit} disabled={submitting}>
-          {submitting ? "Logging in..." : "Log in"}
+
+      <label className="remember-device-field">
+        <input type="checkbox" checked={remember} disabled={disabled} onChange={(e) => setRemember(e.target.checked)} />
+        Remember this device
+      </label>
+
+      {formError && (
+        <p className="hint error" role="alert" style={{ marginTop: 10 }}>
+          {formError}
+        </p>
+      )}
+
+      <div className="row wrap" style={{ marginTop: 12 }}>
+        <button
+          onClick={handleSubmit}
+          disabled={disabled}
+          className={`auth-submit-btn${phase === "success" ? " auth-submit-success" : ""}`}
+        >
+          {phase === "submitting" && (
+            <>
+              <span className="btn-spinner" aria-hidden="true" /> Signing in...
+            </>
+          )}
+          {phase === "success" && (
+            <>
+              <Icon name="check" size={16} /> Authenticated
+            </>
+          )}
+          {phase === "idle" && (
+            <>
+              Sign in <Icon name="arrowRight" size={15} />
+            </>
+          )}
         </button>
       </div>
+
       <p className="hint" style={{ marginTop: 12 }}>
         Don't have a student account yet? <Link to="/student/register">Create one</Link>.
       </p>
