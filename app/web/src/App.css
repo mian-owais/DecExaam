@@ -89,7 +89,6 @@
 html {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  overflow-x: hidden;
 }
 
 body {
@@ -99,13 +98,6 @@ body {
   background-attachment: fixed;
   color: var(--text);
   line-height: 1.45;
-  /* Backstop, not a fix for a specific bug: a nested overflow-x:auto
-     widget (e.g. the landing page's horizontally-scrolling step tabs)
-     can inflate the document's own scrollWidth by a few px in some
-     browsers even though everything renders correctly clipped -- this
-     guarantees the page itself never gains a stray horizontal scrollbar
-     regardless. Doesn't affect any element's own intentional overflow-x. */
-  overflow-x: hidden;
 }
 
 ::selection {

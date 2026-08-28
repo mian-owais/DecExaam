@@ -78,6 +78,15 @@
   color: var(--l-ink);
   font-family: var(--font-sans);
   line-height: 1.5;
+  /* Scoped here rather than on html/body -- this page has had a couple of
+     small nested-overflow regressions (a horizontally-scrolling widget
+     nudging content wider than the viewport), and clipping at .landing's
+     own box stops that from ever reaching the document's own scrollWidth.
+     The global version of this rule broke position:sticky on the app
+     shell's sidebar (Layout.tsx) on every other page, which never renders
+     inside .landing at all -- scoping it here fixes the landing page
+     without that collateral damage. */
+  overflow-x: hidden;
 }
 
 .landing a {
