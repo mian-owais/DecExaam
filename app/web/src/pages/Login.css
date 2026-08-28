@@ -755,10 +755,8 @@
   border-radius: var(--l-radius-lg);
   padding: 24px;
   box-shadow: var(--l-shadow-sm);
-  height: 600px;
   display: flex;
   flex-direction: column;
-  margin-top: 80px;
 }
 
 /* TrendGraphs.css's .chart-card-wrapper sets a 600px min-height so every
