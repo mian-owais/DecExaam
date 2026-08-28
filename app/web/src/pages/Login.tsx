@@ -321,7 +321,7 @@ export default function Login() {
       </nav>
 
       <div className="landing-meta-strip">
-        <span>Vol. 01 — on-chain examinations</span>
+        <span className="landing-meta-strip-sentence">Vol. 01 — on-chain examinations</span>
         <span className="landing-meta-strip-sentence">Solana · tamper-evident · verifiable</span>
       </div>
 
@@ -377,7 +377,10 @@ export default function Login() {
           {/* Left Column */}
           <div className="landing-hero-subsection" style={{ display: 'flex', flexDirection: 'column', gap: '48px' }}>
             <div className="landing-hero-chart" id="testing-fee">
-              <h2 className="landing-column-title" style={{ fontSize: '2.4rem', marginBottom: '20px' }}>Average Cost:</h2>
+              <span className="landing-section-eyebrow">
+                <Icon name="wallet" size={14} /> Cost
+              </span>
+              <h2 className="landing-section-title">Average cost, per candidate</h2>
               <TestingFeeChart />
             </div>
 
@@ -509,7 +512,7 @@ export default function Login() {
           <p className="landing-subheading">The scale</p>
           <StatStrip stats={SCALE_STATS} />
 
-          <p className="landing-subheading">The documented problem — India</p>
+          <p className="landing-subheading landing-subheading-sentence">The documented problem — India</p>
           <StatStrip stats={DOCUMENTED_STATS} />
 
           <p className="landing-subheading">The trend, and the accountability gap</p>

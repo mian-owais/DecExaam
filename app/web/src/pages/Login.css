@@ -373,6 +373,25 @@
   min-width: 0;
 }
 
+/* Grid's default align-items:stretch already equalizes the two
+   .landing-hero-subsection columns' *outer* height, but neither column's
+   single child (the chart card / the cost card) grows to actually fill
+   that height on its own -- whichever one has less content just leaves
+   empty space below itself, so the two cards' bottom edges never lined
+   up. flex:1 on the child makes it fill its (already-equalized) column,
+   whichever side ends up naturally shorter. */
+.landing-hero-chart,
+#cost-estimate {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+
+.landing-hero-chart .chart-card-wrapper,
+#cost-estimate .landing-cost-card {
+  flex: 1;
+}
+
 .landing-eyebrow {
   display: inline-block;
   color: var(--l-accent);
@@ -646,7 +665,7 @@
 
 .landing-cert-caption {
   text-align: center;
-  font-size: 0.72rem;
+  font-size: var(--l-text-2xs);
   color: var(--l-ink-faint);
   margin-top: 12px;
 }
@@ -754,7 +773,7 @@
 .landing-hero-chart .chart-card-wrapper {
   min-height: 520px;
   margin-top: 0;
-  margin-bottom: 24px;
+  margin-bottom: 0;
 }
 
 .landing-cost-card {
@@ -784,8 +803,12 @@
   width: 100%;
   padding: 14px 16px;
   border-radius: var(--l-radius-control);
+  /* --l-bg (page background) reads as near-identical to this white card,
+     so the field had almost no visible boundary -- --l-bg-alt is the
+     landing page's own "recessed surface" token (already used for e.g.
+     .landing-tab-num's circle), giving it real contrast instead. */
   border: 1px solid var(--l-border-strong);
-  background: var(--l-bg);
+  background: var(--l-bg-alt);
   color: var(--l-ink);
   font-size: 1.4rem;
   font-weight: 700;
@@ -1061,18 +1084,24 @@
 /* How it works -- clickable step tabs + progress + detail panel.         */
 /* ---------------------------------------------------------------------- */
 
+/* The 5 steps (e.g. "Reveal & verify") don't fit this column's width at
+   any reasonable padding -- flex-wrap left the last tab stranded alone on
+   its own row instead. Scrolling horizontally (same idea as .table-scroll
+   elsewhere in the app) keeps all 5 on one row instead. */
 .landing-tabs {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
   gap: 8px;
   margin-bottom: 12px;
+  padding-bottom: 4px;
 }
 
 .landing .landing-tab {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 18px 10px 12px;
+  padding: 9px 14px 9px 10px;
   border-radius: var(--l-radius-control);
   border: 2px solid var(--l-border);
   background: var(--l-surface);
@@ -1081,6 +1110,8 @@
   font-size: 1.0rem;
   font-weight: 700;
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: all 0.18s var(--l-ease);
 }
 
