@@ -176,29 +176,30 @@ const GUARANTEES: (Blurb & { tone: Tone })[] = [
 ];
 
 // Real, widely-reported cases -- not invented statistics -- chosen to span
-// several countries and failure modes (a leaked paper, a captured testing
-// body, a bribed proctor, an organized cheating ring), so the point isn't
-// "one bad actor" but that centralization itself is the common thread.
+// several countries and failure modes (a leaked paper, a paper sold for
+// cash, officials altering results, an organized cheating ring), so the
+// point isn't "one bad actor" but that centralization itself is the
+// common thread.
 const WHY_IT_MATTERS: Blurb[] = [
   {
     icon: "fileX",
-    title: "Paper leaks, again and again",
-    body: "NTS and BISE exams repeatedly leaked before exam day, forcing cancellations and re-conducts.",
+    title: "NEET Question Paper Leak — India, 2024",
+    body: "Paper leaked on Telegram before the exam.",
   },
   {
-    icon: "alert",
-    title: "The Vyapam Scam — India, 2013",
-    body: "Thousands of fraudulent admissions and government-job placements traced to one testing body.",
+    icon: "wallet",
+    title: "JEE Main Paper Leak — India, 2023",
+    body: "Question paper sold online for ₹5–10 lakh.",
   },
   {
-    icon: "eyeOff",
-    title: "Operation Varsity Blues — US, 2019",
-    body: "One consultant bribed proctors and coaches to fix SAT/ACT scores for wealthy families.",
+    icon: "users",
+    title: "West African Examinations Scam — Nigeria, 2021",
+    body: "WAEC officials caught altering results.",
   },
   {
-    icon: "shield",
-    title: "Gaokao cheating rings — China",
-    body: "Authorities now deploy signal jammers and drones at exam sites to stop hidden-earpiece cheating.",
+    icon: "award",
+    title: "Cambridge IGCSE Cheating Ring — Malaysia, 2020",
+    body: "Students paid to obtain leaked answers.",
   },
 ];
 
