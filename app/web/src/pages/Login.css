@@ -39,6 +39,10 @@
   --l-radius-lg: 22px;
   --l-serif: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
   --l-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  /* Every full-bleed .landing-band's content wrapper caps out here instead
+     of max-width:100% -- content stretching edge-to-edge on a genuinely
+     wide monitor (2560px+) reads as unfinished, not spacious. */
+  --l-container-max: 1280px;
 
   /* Shared type scale -- every font-size on this page (and TrendGraphs.css,
      which only ever renders inside .landing) should pick from here rather
@@ -108,7 +112,7 @@
 }
 
 .landing-nav-inner {
-  max-width: 100%;
+  max-width: var(--l-container-max);
   margin: 0 auto;
   padding: 16px 24px;
   /* Decreased padding to shrink navbar */
@@ -164,7 +168,7 @@
 }
 
 .landing-meta-strip {
-  max-width: 100%;
+  max-width: var(--l-container-max);
   margin: 0 auto;
   padding: 8px 24px;
   display: flex;
@@ -190,7 +194,7 @@
 /* ---------------------------------------------------------------------- */
 
 .landing-hero {
-  max-width: 100%;
+  max-width: var(--l-container-max);
   margin: 0 auto;
   padding: 16px 24px 16px;
   /* Decreased top padding to pull everything up */
@@ -368,7 +372,8 @@
 }
 
 .landing-hero-subsections {
-  margin-top: 48px;
+  max-width: var(--l-container-max);
+  margin: 48px auto 0;
   padding-top: 32px;
   border-top: 1px solid var(--l-border);
   display: grid;
@@ -688,21 +693,35 @@
 /* Trust comparison table -- collapses to labeled cards on small screens. */
 /* ---------------------------------------------------------------------- */
 
+/* Every other data block on this page (cost estimator, security/why-it-
+   matters cards, the certificate mockup) reads as a boxed card -- border,
+   rounded corners, a subtle shadow. This table was the one exception, a
+   bare bordered list with no card of its own; boxing it matches the rest
+   of the page instead of standing out as unfinished by comparison. */
 .landing-trust-table {
-  border-top: 1px solid var(--l-border);
+  border: 1px solid var(--l-border);
+  border-radius: var(--l-radius-lg);
+  overflow: hidden;
+  background: var(--l-surface);
+  box-shadow: var(--l-shadow-sm);
 }
 
 .landing-trust-row {
   display: grid;
   grid-template-columns: 1fr 1.2fr 1.2fr;
   gap: 24px;
-  padding: 24px 0;
+  padding: 24px;
   border-bottom: 1px solid var(--l-border);
   align-items: start;
   font-size: 1.25rem;
 }
 
+.landing-trust-row:last-child {
+  border-bottom: none;
+}
+
 .landing-trust-header {
+  background: var(--l-bg-alt);
   font-size: 1.0rem;
   font-weight: 700;
   text-transform: uppercase;
@@ -742,7 +761,7 @@
   .landing-trust-row {
     grid-template-columns: 1fr;
     gap: 4px;
-    padding: 16px 0;
+    padding: 16px;
   }
 
   .landing-trust-traditional::before {
@@ -932,7 +951,7 @@
 }
 
 .landing-section {
-  max-width: 100%;
+  max-width: var(--l-container-max);
   margin: 0 auto;
 }
 
@@ -968,7 +987,11 @@
 
 .landing-section-title {
   display: block;
-  font-size: 2.4rem;
+  /* Was a flat 2.4rem at every viewport -- same size on a phone as a 4K
+     monitor, which is how a heading like "Five steps, start to finish"
+     ends up wrapping awkwardly on mobile. Scales down to 28px on narrow
+     screens, same 38.4px ceiling as before once there's room for it. */
+  font-size: clamp(1.75rem, 4vw + 1rem, 2.4rem);
   font-weight: 900;
   letter-spacing: -0.02em;
   margin: 0 0 8px;
@@ -1477,6 +1500,8 @@
 }
 
 .landing-two-col {
+  max-width: var(--l-container-max);
+  margin: 0 auto;
   display: grid;
   grid-template-columns: 1fr;
   gap: 32px;
