@@ -401,8 +401,7 @@ export default function Login() {
               </span>
               <h2 className="landing-section-title">One point of control, one point of failure</h2>
               <p className="landing-section-desc">
-                Every one of these made headlines because a single point of control — one office, one server, one
-                insider — is exactly the failure mode a testing pipeline can't afford.
+                 A single point of control—such as one office, server, or insider—can become a critical vulnerability and lead to major failures or scandals.
               </p>
               <BlurbGrid items={WHY_IT_MATTERS} gridClassName="landing-grid landing-grid-4" iconTone={() => "danger"} />
             </Reveal>
