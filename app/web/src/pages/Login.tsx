@@ -400,9 +400,7 @@ export default function Login() {
                 <Icon name="alert" size={14} /> Why it matters
               </span>
               <h2 className="landing-section-title">One point of control, one point of failure</h2>
-              <p className="landing-section-desc">
-                 A single point of control—such as one office, server, or insider—can become a critical vulnerability and lead to major failures or scandals.
-              </p>
+            
               <BlurbGrid items={WHY_IT_MATTERS} gridClassName="landing-grid landing-grid-4" iconTone={() => "danger"} />
             </Reveal>
           </div>
@@ -413,9 +411,7 @@ export default function Login() {
                 <Icon name="shield" size={14} /> Security
               </span>
               <h2 className="landing-section-title">Security isn't a promise — it's part of the protocol</h2>
-              <p className="landing-section-desc">
-                Each of these is a specific, independently verifiable piece of the design.
-              </p>
+           
               <BlurbGrid items={GUARANTEES} gridClassName="landing-grid landing-grid-2col" iconTone={(f) => f.tone} />
             </Reveal>
           </div>
