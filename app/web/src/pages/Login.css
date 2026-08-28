@@ -228,7 +228,16 @@
 }
 
 .landing-hero-left {
-  flex: 0 0 auto;
+  /* flex-shrink:0 (the old "0 0 auto") let this column's width come
+     entirely from its content -- the hero image's own max-width:100%
+     then resolves against that same content-driven size, so on a
+     viewport narrower than the image's natural width neither one ever
+     actually shrinks, dragging the whole page wider than the screen.
+     flex-shrink:1 + min-width:0 lets it shrink like .landing-hero-right
+     already does, without changing how wide it sits at desktop where
+     there's room to spare. */
+  flex: 0 1 auto;
+  min-width: 0;
   display: flex;
   flex-direction: column;
 }
@@ -325,6 +334,11 @@
   display: flex;
   align-items: flex-start;
   gap: 10px;
+  min-width: 0;
+}
+
+.landing-hero-highlight > div {
+  min-width: 0;
 }
 
 .landing-hero-highlight-icon {
@@ -831,7 +845,8 @@
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 4px 16px;
   padding: 16px 20px;
   background: var(--l-bg-alt);
   font-size: 1.15rem;
@@ -896,6 +911,21 @@
 .landing-band {
   width: 100%;
   padding: 100px 40px;
+}
+
+/* 100px vertical / 40px horizontal reads fine on desktop but is a lot of
+   dead space and wasted width on a phone -- scales down at the same
+   breakpoints the rest of this page already uses. */
+@media (max-width: 700px) {
+  .landing-band {
+    padding: 64px 24px;
+  }
+}
+
+@media (max-width: 480px) {
+  .landing-band {
+    padding: 48px 16px;
+  }
 }
 
 .landing-band-alt {
@@ -1434,6 +1464,15 @@
   display: grid;
   grid-template-columns: 1fr;
   gap: 40px;
+}
+
+/* Grid items default to min-width:auto -- won't shrink below their own
+   content's intrinsic width. .landing-tabs' horizontally-scrolling step
+   row wants ~740px of natural width, which otherwise drags this whole
+   column (and the page under it) wider than the viewport on mobile
+   instead of letting .landing-tabs scroll internally as intended. */
+.landing-two-col > * {
+  min-width: 0;
 }
 
 @media (min-width: 900px) {

@@ -295,17 +295,17 @@ export default function Login() {
             <img src="/decexam-logo.png" alt="DecExam" className="landing-logo-img" />
           </div>
           <div className="landing-nav-links">
+            <button className="landing-nav-link" type="button" onClick={() => scrollToId("why-it-matters")}>
+              Why it matters
+            </button>
+            <button className="landing-nav-link" type="button" onClick={() => scrollToId("trust")}>
+              Trust
+            </button>
             <button className="landing-nav-link" type="button" onClick={() => scrollToId("how-it-works")}>
               How it works
             </button>
             <button className="landing-nav-link" type="button" onClick={() => scrollToId("security")}>
               Security
-            </button>
-            <button className="landing-nav-link" type="button" onClick={() => scrollToId("trust")}>
-              Trust
-            </button>
-            <button className="landing-nav-link" type="button" onClick={() => scrollToId("why-it-matters")}>
-              Why it matters
             </button>
             <button className="landing-nav-link" type="button" onClick={() => scrollToId("by-the-numbers")}>
               By the numbers
@@ -392,8 +392,51 @@ export default function Login() {
           </div>
         </div>
 
-      <div className="landing-band" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'flex-start', paddingTop: '48px', paddingBottom: '0', paddingLeft: '40px', paddingRight: '40px' }}>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '60px', width: '100%' }}>
+      <div className="landing-band landing-band-alt" id="why-it-matters">
+        <Reveal className="landing-section">
+          <span className="landing-section-eyebrow landing-section-eyebrow-danger">
+            <Icon name="alert" size={14} /> Why it matters
+          </span>
+          <h2 className="landing-section-title">One point of control, one point of failure</h2>
+          <p className="landing-section-desc">
+            Every one of these made headlines because a single point of control — one office, one server, one
+            insider — is exactly the failure mode a testing pipeline can't afford.
+          </p>
+          <BlurbGrid items={WHY_IT_MATTERS} gridClassName="landing-grid landing-grid-4" iconTone={() => "danger"} />
+        </Reveal>
+      </div>
+
+      <div className="landing-band" id="trust">
+        <Reveal className="landing-section">
+          <span className="landing-section-eyebrow">
+            <Icon name="eyeOff" size={14} /> Trust
+          </span>
+          <h2 className="landing-section-title">What you're actually trusting</h2>
+          <p className="landing-section-desc">
+            What matters is whether any of this can be independently checked, by anyone, without asking permission.
+          </p>
+          <div className="landing-trust-table">
+            <div className="landing-trust-row landing-trust-header">
+              <span>Capability</span>
+              <span>Traditional system</span>
+              <span>DecExam</span>
+            </div>
+            {TRUST_ROWS.map((r) => (
+              <div className="landing-trust-row" key={r.label}>
+                <span className="landing-trust-label">{r.label}</span>
+                <span className="landing-trust-traditional">{r.traditional}</span>
+                <span className="landing-trust-decexam">
+                  <Icon name="check" size={13} />
+                  {r.decexam}
+                </span>
+              </div>
+            ))}
+          </div>
+        </Reveal>
+      </div>
+
+      <div className="landing-band">
+        <div className="landing-two-col">
           <div id="how-it-works">
             <Reveal className="landing-section landing-section-stretch" style={{ margin: 0, padding: 0, maxWidth: '100%' }}>
               <span className="landing-section-eyebrow">
@@ -449,49 +492,6 @@ export default function Login() {
             </Reveal>
           </div>
         </div>
-      </div>
-
-      <div className="landing-band" id="trust" style={{ paddingTop: '100px' }}>
-        <Reveal className="landing-section">
-          <span className="landing-section-eyebrow">
-            <Icon name="eyeOff" size={14} /> Trust
-          </span>
-          <h2 className="landing-section-title">What you're actually trusting</h2>
-          <p className="landing-section-desc">
-            What matters is whether any of this can be independently checked, by anyone, without asking permission.
-          </p>
-          <div className="landing-trust-table">
-            <div className="landing-trust-row landing-trust-header">
-              <span>Capability</span>
-              <span>Traditional system</span>
-              <span>DecExam</span>
-            </div>
-            {TRUST_ROWS.map((r) => (
-              <div className="landing-trust-row" key={r.label}>
-                <span className="landing-trust-label">{r.label}</span>
-                <span className="landing-trust-traditional">{r.traditional}</span>
-                <span className="landing-trust-decexam">
-                  <Icon name="check" size={13} />
-                  {r.decexam}
-                </span>
-              </div>
-            ))}
-          </div>
-        </Reveal>
-      </div>
-
-      <div className="landing-band landing-band-alt" id="why-it-matters">
-        <Reveal className="landing-section">
-          <span className="landing-section-eyebrow landing-section-eyebrow-danger">
-            <Icon name="alert" size={14} /> Why it matters
-          </span>
-          <h2 className="landing-section-title">One point of control, one point of failure</h2>
-          <p className="landing-section-desc">
-            Every one of these made headlines because a single point of control — one office, one server, one
-            insider — is exactly the failure mode a testing pipeline can't afford.
-          </p>
-          <BlurbGrid items={WHY_IT_MATTERS} gridClassName="landing-grid landing-grid-4" iconTone={() => "danger"} />
-        </Reveal>
       </div>
 
       <div className="landing-band" id="by-the-numbers">
