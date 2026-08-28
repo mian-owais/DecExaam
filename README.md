@@ -87,6 +87,16 @@ national exam — nothing here is classroom-specific except the labels.
    downloadable CSV template (name + CNIC) can be filled in offline in any
    spreadsheet app and re-uploaded — rows load into the same review list as
    manual entry, so nothing reaches the chain without a final check.
+
+   Alternatively, a student can skip the teacher entirely for the initial
+   step: create their own DecExam account (email + password), browse
+   currently open tests, and send a join request. The teacher reviews
+   incoming requests and batch-approves them the same way — approving
+   still ends in the exact same `register_student` instruction as manual
+   entry, so there's no separate, weaker on-chain path for self-service
+   students. See [Self-service student accounts](#self-service-student-accounts)
+   below for how this stays additive to, not a replacement for, the
+   on-chain trust model.
 3. **Unlock** — enough of the configured multi-sig signers approve, and
    once the scheduled start time arrives, unlocking is permissionless:
    anyone can trigger it once both conditions are met. This opens one
@@ -101,7 +111,9 @@ national exam — nothing here is classroom-specific except the labels.
    from `sha256(session_pda || roll_number)`, so the same roll number
    always reconstructs the same signer, on any device, with nothing stored
    client-side. A submission locks the instant the student clicks
-   **Submit test** or the exam window closes, whichever comes first.
+   **Submit test** or the exam window closes, whichever comes first. A
+   student who registered via a DecExam account and was approved doesn't
+   re-enter anything — logging back in takes them straight to their test.
 5. **Score** — after the window closes, the teacher ends the test; enough
    configured signers approve the reveal (a separate multi-sig threshold
    from unlock's, since this is the single most sensitive action in the
@@ -138,6 +150,11 @@ programs/decexam/         Anchor program (Rust) — all on-chain logic
 
 app/                      local surfpool validator launcher (`npm run validator`)
 app/web/                  React + wallet-adapter browser app (see app/web/README.md)
+  api/                    Vercel serverless functions -- self-service student
+                          accounts, discovery/join-requests, teacher approval
+                          (Postgres via Drizzle; additive to the on-chain flow,
+                          see "Self-service student accounts" below)
+  src/db/schema.ts        Drizzle schema for the above
 ```
 
 ## On-chain instructions
@@ -194,6 +211,19 @@ page.
 > payer keypair at `~/.config/solana/id.json` (`solana-keygen new` if you
 > don't have one yet) — it airdrops that key SOL automatically at startup.
 
+The self-service student-account system (`app/web/api/`) is entirely
+optional and additive — the on-chain flow above works with none of it
+configured. To run it too (needed for `/student/register`, `/join`,
+teacher-side registration *requests*, etc.), set these on the Vercel
+project the `app/web` app deploys to: `DATABASE_URL` (a Postgres instance,
+e.g. [Neon](https://neon.tech)), `AUTH_JWT_SECRET` and `ID_ENCRYPTION_KEY`
+(any long random strings — the latter encrypts stored ID numbers at rest,
+see below), and `RPC_ENDPOINT` (a devnet/mainnet RPC the serverless
+functions use to read on-chain state and compute the on-chain CNIC hash
+server-side). Question-paper storage in production is a connected [Vercel
+Blob](https://vercel.com/docs/storage/vercel-blob) store rather than the
+local dev mock (`api/storage/[key].ts`).
+
 ## Design notes
 
 - **Question secrecy is actually confidential, not just an app-level
@@ -243,3 +273,34 @@ page.
   in a *different* session (a student sitting multiple exams), since the
   seed includes which session it is. The plaintext ID never leaves the
   registering browser's own storage.
+
+### Self-service student accounts
+
+An additive path to the manual "teacher pastes name + CNIC" flow above,
+for the common case where students should be able to find and request a
+test themselves rather than waiting to be handed a roll number.
+
+- **A DecExam account is not an on-chain identity.** It's an ordinary
+  email + `bcrypt`-hashed password account in Postgres, used only to
+  browse open tests and track a student's own join requests — it never
+  substitutes for the derived, wallet-less roll-number identity
+  `TakeTest.tsx`/`ResultsPage.tsx` actually use on-chain. Approving a
+  request still calls the program's real `register_student` instruction,
+  so a self-service registration is indistinguishable on-chain from a
+  teacher-entered one.
+- **ID numbers are encrypted at rest, and a teacher's browser never sees
+  the plaintext.** A student's ID (CNIC or equivalent) is stored
+  AES-256-GCM encrypted (`ID_ENCRYPTION_KEY`) and shown to a teacher only
+  masked. When a teacher approves a request, the server — not the
+  browser — decrypts it just long enough to compute
+  `sha256(normalized ID)`, the same on-chain hash `register_student`
+  expects, and sends only that hash to the browser to sign.
+- **No separate registration-window setting.** Self-service registration
+  is simply open until the test's own on-chain `start_time` — one fewer
+  piece of config to keep in sync with the exam schedule itself, and one
+  fewer place a test could accidentally look "open" after it's already
+  begun.
+- **Teacher-side approval reuses the exact same batching UI/UX as manual
+  registration** (`BatchRegisterModal.tsx`) — pending requests are
+  reviewed and approved in bulk, one wallet approval for the batch, not
+  one per student.

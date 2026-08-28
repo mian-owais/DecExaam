@@ -31,6 +31,14 @@ students register with just a name and take the test with a roll number --
   deployment would want a second secret (e.g. a PIN issued at registration)
   mixed into the derivation too.
 
+  A student can *optionally* also have a DecExam account (email +
+  password) to browse open tests and request to join one without waiting
+  for a teacher to hand them a roll number first -- see step 2b below. That
+  account is a separate, ordinary Postgres login used only for discovery
+  and tracking request status; it is never the on-chain identity above,
+  and once a request is approved the roll-number-derived identity is what
+  actually takes the test.
+
 ## Usage
 
 ```bash
@@ -102,6 +110,21 @@ that flag from the script if you want it.
    warning rather than silently dropped/truncated, and an obvious
    duplicate CNIC *within* the upload is caught before it wastes a
    transaction), so there's still a visual check before clicking Register.
+   > **Or, students register themselves.** A student creates a DecExam
+   > account (`/student/login` -> "Create one", a short form: name,
+   > guardian name, country of residence, an ID number in whatever format
+   > that country uses, email, password, institution -- mobile is optional
+   > and that's the whole form, deliberately trimmed to just what's needed
+   > to register on-chain). From `/join` (searchable list of every
+   > currently open test) or their dashboard, they open a test and send a
+   > join request. The teacher reviews incoming requests on that test's
+   > *Registration requests* page (`/session/:pda/requests`) and
+   > batch-approves them with the same one-wallet-approval batching as
+   > manual entry above -- approval calls the real `register_student`
+   > instruction, so there's no separate/weaker path for a self-registered
+   > student. A student whose request is later approved doesn't need to
+   > remember a roll number at all: logging back into their account takes
+   > them straight into the test.
 3. **Unlock** (dashboard, wallet required) -- *Approve unlock* as enough
    distinct connected wallets to hit the threshold, then *Unlock session*
    (enabled once the threshold is met and the scheduled start time has
