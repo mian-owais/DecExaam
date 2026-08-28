@@ -183,22 +183,22 @@ const WHY_IT_MATTERS: Blurb[] = [
   {
     icon: "fileX",
     title: "Paper leaks, again and again",
-    body: "Pakistan's own exam boards — including NTS- and BISE-administered tests — have repeatedly had to cancel and re-conduct papers after they leaked before the exam even started.",
+    body: "NTS and BISE exams repeatedly leaked before exam day, forcing cancellations and re-conducts.",
   },
   {
     icon: "alert",
     title: "The Vyapam Scam — India, 2013",
-    body: "One of the largest exam-fraud investigations ever uncovered: thousands of fraudulent admissions and government-job placements traced back to a single centralized testing body.",
+    body: "Thousands of fraudulent admissions and government-job placements traced to one testing body.",
   },
   {
     icon: "eyeOff",
     title: "Operation Varsity Blues — US, 2019",
-    body: "A single consultant bribed proctors and coaches to fix SAT/ACT scores for wealthy families — proof of how few people it actually takes to corrupt a centralized pipeline.",
+    body: "One consultant bribed proctors and coaches to fix SAT/ACT scores for wealthy families.",
   },
   {
     icon: "shield",
     title: "Gaokao cheating rings — China",
-    body: "Authorities now deploy signal jammers and drones at exam sites to stop hidden-earpiece cheating rings — a cat-and-mouse game centralized exams keep losing.",
+    body: "Authorities now deploy signal jammers and drones at exam sites to stop hidden-earpiece cheating.",
   },
 ];
 
