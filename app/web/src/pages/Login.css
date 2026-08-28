@@ -946,6 +946,28 @@
   }
 }
 
+/* Trust -> How it works -> By the numbers run three bands in a row with
+   no landing-band-alt color break between any of them -- the same 48px
+   top+bottom every other pair gets reads as a much bigger dead zone here
+   with nothing to visually interrupt it. Halving just the top padding
+   where two same-background bands actually touch closes that gap without
+   changing the padding value everywhere else. */
+.landing-band:not(.landing-band-alt) + .landing-band:not(.landing-band-alt) {
+  padding-top: 24px;
+}
+
+@media (max-width: 700px) {
+  .landing-band:not(.landing-band-alt) + .landing-band:not(.landing-band-alt) {
+    padding-top: 16px;
+  }
+}
+
+@media (max-width: 480px) {
+  .landing-band:not(.landing-band-alt) + .landing-band:not(.landing-band-alt) {
+    padding-top: 12px;
+  }
+}
+
 .landing-band-alt {
   background: var(--l-bg-alt);
 }
