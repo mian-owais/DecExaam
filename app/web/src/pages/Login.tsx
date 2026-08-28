@@ -298,14 +298,14 @@ export default function Login() {
             <button className="landing-nav-link" type="button" onClick={() => scrollToId("why-it-matters")}>
               Why it matters
             </button>
+            <button className="landing-nav-link" type="button" onClick={() => scrollToId("security")}>
+              Security
+            </button>
             <button className="landing-nav-link" type="button" onClick={() => scrollToId("trust")}>
               Trust
             </button>
             <button className="landing-nav-link" type="button" onClick={() => scrollToId("how-it-works")}>
               How it works
-            </button>
-            <button className="landing-nav-link" type="button" onClick={() => scrollToId("security")}>
-              Security
             </button>
             <button className="landing-nav-link" type="button" onClick={() => scrollToId("by-the-numbers")}>
               By the numbers
@@ -392,18 +392,35 @@ export default function Login() {
           </div>
         </div>
 
-      <div className="landing-band landing-band-alt" id="why-it-matters">
-        <Reveal className="landing-section">
-          <span className="landing-section-eyebrow landing-section-eyebrow-danger">
-            <Icon name="alert" size={14} /> Why it matters
-          </span>
-          <h2 className="landing-section-title">One point of control, one point of failure</h2>
-          <p className="landing-section-desc">
-            Every one of these made headlines because a single point of control — one office, one server, one
-            insider — is exactly the failure mode a testing pipeline can't afford.
-          </p>
-          <BlurbGrid items={WHY_IT_MATTERS} gridClassName="landing-grid landing-grid-4" iconTone={() => "danger"} />
-        </Reveal>
+      <div className="landing-band landing-band-alt">
+        <div className="landing-two-col">
+          <div id="why-it-matters">
+            <Reveal className="landing-section landing-section-stretch" style={{ margin: 0, padding: 0, maxWidth: '100%' }}>
+              <span className="landing-section-eyebrow landing-section-eyebrow-danger">
+                <Icon name="alert" size={14} /> Why it matters
+              </span>
+              <h2 className="landing-section-title">One point of control, one point of failure</h2>
+              <p className="landing-section-desc">
+                Every one of these made headlines because a single point of control — one office, one server, one
+                insider — is exactly the failure mode a testing pipeline can't afford.
+              </p>
+              <BlurbGrid items={WHY_IT_MATTERS} gridClassName="landing-grid landing-grid-4" iconTone={() => "danger"} />
+            </Reveal>
+          </div>
+
+          <div id="security">
+            <Reveal className="landing-section landing-section-stretch" style={{ margin: 0, padding: 0, maxWidth: '100%' }}>
+              <span className="landing-section-eyebrow">
+                <Icon name="shield" size={14} /> Security
+              </span>
+              <h2 className="landing-section-title">Security isn't a promise — it's part of the protocol</h2>
+              <p className="landing-section-desc">
+                Each of these is a specific, independently verifiable piece of the design.
+              </p>
+              <BlurbGrid items={GUARANTEES} gridClassName="landing-grid landing-grid-2col" iconTone={(f) => f.tone} />
+            </Reveal>
+          </div>
+        </div>
       </div>
 
       <div className="landing-band" id="trust">
@@ -435,63 +452,46 @@ export default function Login() {
         </Reveal>
       </div>
 
-      <div className="landing-band">
-        <div className="landing-two-col">
-          <div id="how-it-works">
-            <Reveal className="landing-section landing-section-stretch" style={{ margin: 0, padding: 0, maxWidth: '100%' }}>
-              <span className="landing-section-eyebrow">
-                <Icon name="route" size={14} /> How it works
+      <div className="landing-band" id="how-it-works">
+        <Reveal className="landing-section">
+          <span className="landing-section-eyebrow">
+            <Icon name="route" size={14} /> How it works
+          </span>
+          <h2 className="landing-section-title">Five steps, start to finish</h2>
+          <p className="landing-section-desc">Click through each one to see what actually happens on-chain.</p>
+          <div className="landing-tabpanel-group">
+            <div className="landing-tabs" role="tablist" aria-label="Exam lifecycle steps">
+              {FLOW_STEPS.map((s, i) => (
+                <button
+                  key={s.title}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeStep === i}
+                  className={`landing-tab ${activeStep === i ? "active" : ""}`}
+                  onClick={() => setActiveStep(i)}
+                >
+                  <span className="landing-tab-num">{i + 1}</span>
+                  {s.title}
+                </button>
+              ))}
+            </div>
+            <div className="landing-progress-track">
+              <div
+                className="landing-progress-fill"
+                style={{ width: `${((activeStep + 1) / FLOW_STEPS.length) * 100}%` }}
+              />
+            </div>
+            <div className="landing-detail" key={activeStep} role="tabpanel">
+              <span className="landing-detail-icon">
+                <Icon name={step.icon} size={22} />
               </span>
-              <h2 className="landing-section-title">Five steps, start to finish</h2>
-              <p className="landing-section-desc">Click through each one to see what actually happens on-chain.</p>
-              <div className="landing-tabpanel-group">
-                <div className="landing-tabs" role="tablist" aria-label="Exam lifecycle steps">
-                  {FLOW_STEPS.map((s, i) => (
-                    <button
-                      key={s.title}
-                      type="button"
-                      role="tab"
-                      aria-selected={activeStep === i}
-                      className={`landing-tab ${activeStep === i ? "active" : ""}`}
-                      onClick={() => setActiveStep(i)}
-                    >
-                      <span className="landing-tab-num">{i + 1}</span>
-                      {s.title}
-                    </button>
-                  ))}
-                </div>
-                <div className="landing-progress-track">
-                  <div
-                    className="landing-progress-fill"
-                    style={{ width: `${((activeStep + 1) / FLOW_STEPS.length) * 100}%` }}
-                  />
-                </div>
-                <div className="landing-detail" key={activeStep} role="tabpanel">
-                  <span className="landing-detail-icon">
-                    <Icon name={step.icon} size={22} />
-                  </span>
-                  <div>
-                    <p className="landing-detail-title">{step.title}</p>
-                    <p className="landing-detail-body">{step.body}</p>
-                  </div>
-                </div>
+              <div>
+                <p className="landing-detail-title">{step.title}</p>
+                <p className="landing-detail-body">{step.body}</p>
               </div>
-            </Reveal>
+            </div>
           </div>
-
-          <div id="security">
-            <Reveal className="landing-section landing-section-stretch" style={{ margin: 0, padding: 0, maxWidth: '100%' }}>
-              <span className="landing-section-eyebrow">
-                <Icon name="shield" size={14} /> Security
-              </span>
-              <h2 className="landing-section-title">Security isn't a promise — it's part of the protocol</h2>
-              <p className="landing-section-desc">
-                Each of these is a specific, independently verifiable piece of the design.
-              </p>
-              <BlurbGrid items={GUARANTEES} gridClassName="landing-grid landing-grid-2col" iconTone={(f) => f.tone} />
-            </Reveal>
-          </div>
-        </div>
+        </Reveal>
       </div>
 
       <div className="landing-band" id="by-the-numbers">

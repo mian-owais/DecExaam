@@ -1430,6 +1430,23 @@
   }
 }
 
+/* .landing-grid-4's 1020px breakpoint assumes a full-width section --
+   inside .landing-two-col (Why it matters paired with Security) it only
+   ever has a half-width column to work with, so 4-across at 1020px would
+   cramp every card into a sliver no matter how wide the viewport gets.
+   Two classes always outrank .landing-grid-4 alone regardless of media
+   query, so this caps it at 2 columns (matching Security's own
+   landing-grid-2col breakpoint exactly) whenever it's in that context. */
+.landing-two-col .landing-grid-4 {
+  grid-template-columns: 1fr;
+}
+
+@media (min-width: 640px) {
+  .landing-two-col .landing-grid-4 {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
 /* Same reasoning, for a fixed 6-card grid (Security): explicit breakpoints
    land on 1 / 2 / 3 columns so 6 cards always end in full rows (3+3),
    never orphaning a card on auto-fit's whims. */
