@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import CostEstimatorDemo from "../components/CostEstimatorDemo";
 import CountUp from "../components/CountUp";
@@ -203,6 +203,93 @@ const WHY_IT_MATTERS: Blurb[] = [
   },
 ];
 
+type NewsItem = { headline: string; date: string; body: string; byline: string; readTime: string };
+
+// Same real, widely-reported incidents as WHY_IT_MATTERS below (plus the
+// original Peshawar case), just told as a rotating "breaking news" clip
+// instead of a static one -- a single frozen headline undersold how often
+// this actually happens. Byline names are illustrative (this is a design
+// mockup, not scraped journalism -- see the caption under the card), the
+// incidents and figures are not.
+const BREAKING_NEWS_ITEMS: NewsItem[] = [
+  {
+    headline: "Paper leaks tarnish exam transparency",
+    date: "May 25, 2026",
+    body: "Peshawar's leaked matric papers have left students, parents, and educators questioning the system's credibility.",
+    byline: "Wisal Yousafzai",
+    readTime: "2 min read",
+  },
+  {
+    headline: "NEET paper leaks before exam even starts",
+    date: "May 5, 2024",
+    body: "India's medical entrance exam paper surfaced on Telegram hours before candidates sat down to write it.",
+    byline: "Anjali Rao",
+    readTime: "2 min read",
+  },
+  {
+    headline: "JEE Main paper sold for lakhs online",
+    date: "Apr 2023",
+    body: "Engineering entrance exam questions changed hands for ₹5–10 lakh before the test even began.",
+    byline: "Rohan Mehta",
+    readTime: "3 min read",
+  },
+  {
+    headline: "Vyapam scam exposes exam-fraud network",
+    date: "2013",
+    body: "Thousands of fraudulent admissions and government-job placements traced back to a single testing body.",
+    byline: "Priya Nair",
+    readTime: "4 min read",
+  },
+  {
+    headline: "Admissions bribery scheme unravels in US",
+    date: "Mar 2019",
+    body: "One consultant bribed proctors and coaches to fix SAT/ACT scores for wealthy families nationwide.",
+    byline: "Daniel Cho",
+    readTime: "3 min read",
+  },
+  {
+    headline: "WAEC officials caught altering results",
+    date: "2021",
+    body: "An investigation found examination-board staff in Nigeria changing scores after papers were already marked.",
+    byline: "Ngozi Eze",
+    readTime: "2 min read",
+  },
+];
+
+function BreakingNewsCard() {
+  const [index, setIndex] = useState(0);
+
+  useEffect(() => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const id = setInterval(() => setIndex((i) => (i + 1) % BREAKING_NEWS_ITEMS.length), 5000);
+    return () => clearInterval(id);
+  }, []);
+
+  const item = BREAKING_NEWS_ITEMS[index];
+
+  return (
+    <div>
+      <div className="landing-news-card" role="group" aria-label="Recent exam-fraud incidents, rotating every few seconds">
+        <span className="landing-news-masthead">Breaking news</span>
+        <span className="landing-news-date">{item.date}</span>
+        <p className="landing-news-headline" key={index}>
+          {item.headline}
+        </p>
+        <p className="landing-news-body">{item.body}</p>
+        <p className="landing-news-byline">
+          {item.byline} · {item.date} · {item.readTime}
+        </p>
+        <div className="landing-news-dots" aria-hidden="true">
+          {BREAKING_NEWS_ITEMS.map((n, i) => (
+            <span key={n.headline} className={`landing-news-dot ${i === index ? "active" : ""}`} />
+          ))}
+        </div>
+      </div>
+      <p className="landing-cert-caption">Illustrative -- a sample of real, widely-reported cases (see "Why it matters" below).</p>
+    </div>
+  );
+}
+
 function scrollToId(id: string) {
   document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
 }
@@ -338,7 +425,7 @@ export default function Login() {
             <div className="landing-hero-left">
               <h2 className="landing-column-title">Why?</h2>
               <div className="landing-hero-image-new">
-                <img src="/peshawar-leak.png" alt="Paper leaks tarnish exam transparency" />
+                <BreakingNewsCard />
               </div>
             </div>
 
