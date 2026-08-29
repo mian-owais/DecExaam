@@ -207,6 +207,36 @@ export function certificatePda(testSession: PublicKey, candidate: PublicKey): Pu
 }
 
 /**
+ * Runs async tasks with at most `limit` in flight at once, instead of
+ * firing every one of them in parallel via a bare `.forEach`/`Promise.all`.
+ * Built for CreatorDashboard.tsx's per-session roster-stats fetch: each
+ * one makes its own `getProgramAccounts`-backed RPC call
+ * (`listRegistrations`), and a creator with a dozen-plus sessions was
+ * bursting a dozen-plus of those simultaneously on page load -- exactly
+ * the kind of spike a rate-limited RPC provider rejects with "Bad
+ * request, please try again later" (seen in practice on a mobile
+ * connection, where round-trips are slower and the burst overlaps more).
+ * Still fires independently per task (a caller's own `.then()` still runs
+ * as soon as *that* task finishes, not gated on the others) -- this only
+ * caps how many are in flight at once, it doesn't serialize them.
+ */
+export function runWithConcurrency<T>(items: T[], limit: number, task: (item: T) => Promise<void>): void {
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const item = items[next++];
+      await task(item).catch(() => {
+        // Each task is responsible for handling/logging its own failure
+        // (see fetchSessionRosterStats callers) -- this only exists so one
+        // rejection can't stop the worker from picking up the next item.
+      });
+    }
+  };
+  const workers = Array.from({ length: Math.min(limit, items.length) }, worker);
+  void Promise.all(workers);
+}
+
+/**
  * Every TestSession on-chain, newest first -- used by the student-facing
  * "pick a session to join" list.
  *

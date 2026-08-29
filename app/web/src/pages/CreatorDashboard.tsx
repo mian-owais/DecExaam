@@ -11,7 +11,7 @@ import Skeleton from "../components/Skeleton";
 import { TileGrid, TileLink } from "../components/Tile";
 import { useLog } from "../log";
 import { fetchSessionRosterStats, type SessionRosterStats } from "../rollNumber";
-import { describeError, listTestSessions, programFor, statusLabel } from "../solana";
+import { describeError, listTestSessions, programFor, runWithConcurrency, statusLabel } from "../solana";
 import type { TestSessionAccount } from "../hooks";
 import { PublicKey } from "@solana/web3.js";
 
@@ -57,18 +57,21 @@ export default function CreatorDashboard() {
         if (cancelled) return;
         const mine = all.filter((s) => s.account.authority.equals(publicKey));
         setSessions(mine);
-        // Fired independently per session, not behind one blocking
-        // Promise.all -- so the page never waits on the slowest session
-        // before showing anything, and one failure only marks that row.
-        mine.forEach((s) => {
+        // Each session's stats still land independently, as soon as that
+        // one's fetch resolves -- the page never waits on the slowest
+        // session before showing anything, and one failure only marks
+        // that row. runWithConcurrency just caps how many of these
+        // getProgramAccounts-backed fetches are ever in flight at once
+        // (a burst of one per session was tripping RPC rate limits for
+        // creators with a lot of sessions -- see its own doc comment).
+        runWithConcurrency(mine, 4, async (s) => {
           const key = s.pubkey.toBase58();
-          fetchSessionRosterStats(s.pubkey)
-            .then((stat) => {
-              if (!cancelled) setStats((prev) => ({ ...prev, [key]: stat }));
-            })
-            .catch(() => {
-              if (!cancelled) setStats((prev) => ({ ...prev, [key]: "error" }));
-            });
+          try {
+            const stat = await fetchSessionRosterStats(s.pubkey);
+            if (!cancelled) setStats((prev) => ({ ...prev, [key]: stat }));
+          } catch {
+            if (!cancelled) setStats((prev) => ({ ...prev, [key]: "error" }));
+          }
         });
       })
       .catch((err) => {
