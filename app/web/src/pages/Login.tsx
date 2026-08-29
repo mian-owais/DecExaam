@@ -498,7 +498,7 @@ export default function Login() {
         </Reveal>
       </div>
 
-        <div className="landing-hero-subsections" style={{ padding: '0 40px', maxWidth: '100%', paddingBottom: '40px' }}>
+        <div className="landing-hero-subsections">
           {/* Left Column */}
           <div className="landing-hero-subsection" style={{ display: 'flex', flexDirection: 'column', gap: '48px' }}>
             <div className="landing-hero-chart" id="testing-fee">

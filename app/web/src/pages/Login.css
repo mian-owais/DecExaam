@@ -468,8 +468,16 @@
 
 .landing-hero-subsections {
   max-width: var(--l-container-max);
-  margin: 48px auto 0;
-  padding-top: 32px;
+  /* margin-top used to duplicate padding's job (both pushing this section
+     down from whatever's above it) -- dropped so the actual gap above
+     this section is just its own padding now, not the two stacked
+     together. This used to also carry an inline style with the same
+     three properties (padding, max-width, padding-bottom) -- inline
+     always wins over a class for the same property, so every one of
+     these rules was silently dead code until that inline style was
+     removed from the JSX. */
+  margin: 0 auto;
+  padding: 40px;
   border-top: 1px solid var(--l-border);
   display: grid;
   grid-template-columns: 1fr;
@@ -1030,6 +1038,15 @@
 .landing-band {
   width: 100%;
   padding: 48px 40px;
+}
+
+/* How it works sits directly above the cost estimator's own margin-top +
+   padding-top (see .landing-hero-subsections) -- the two combined made
+   for a much bigger gap here than the page's usual band-to-band rhythm.
+   Trims just this section's own bottom, leaving its top (spacing from
+   the hero above it) untouched. */
+#how-it-works {
+  padding-bottom: 24px;
 }
 
 /* Scales down further on narrower screens, same reasoning as the base
