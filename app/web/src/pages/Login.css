@@ -1675,6 +1675,14 @@
   border: 1px solid var(--l-border);
   transition: border-color 0.2s var(--l-ease), transform 0.2s var(--l-ease), box-shadow 0.2s var(--l-ease);
   box-shadow: var(--l-shadow-xs);
+  /* Root causes and Security sit in two independent grids side by side
+     (each its own .landing-two-col column) -- CSS Grid only stretches a
+     card's row to match the tallest card *within its own grid*, so a
+     short one-line title on one side and a wrapped two-line title on the
+     other never lined up despite using the exact same card class. A
+     shared min-height (tall enough for a wrapped two-line title) fixes
+     that without needing the two sections to share one grid. */
+  min-height: 160px;
 }
 
 .landing-grid-card:hover {
