@@ -175,41 +175,51 @@ const GUARANTEES: (Blurb & { tone: Tone })[] = [
   },
 ];
 
-// Real, widely-reported cases -- not invented statistics -- chosen to span
-// several countries and failure modes (a leaked paper, a paper sold for
-// cash, officials altering results, an organized cheating ring), so the
-// point isn't "one bad actor" but that centralization itself is the
-// common thread.
-const WHY_IT_MATTERS: Blurb[] = [
+// Picked from a longer standard list of root causes of exam fraud --
+// these 6, specifically, because each one maps to an actual DecExam
+// mechanism below, not just a general "blockchain is more secure"
+// gesture. Deliberately leaves out ones DecExam doesn't really solve
+// (candidate impersonation, physical security, cheating during the exam
+// itself) rather than overclaiming.
+const ROOT_CAUSES: Blurb[] = [
   {
-    icon: "fileX",
-    title: "NEET Question Paper Leak — India, 2024",
-    body: "Paper leaked on Telegram before the exam.",
+    icon: "database",
+    title: "Centralized Control",
+    body: "One office, one server, one administrator -- a single point of control is a single point of failure.",
   },
   {
-    icon: "wallet",
-    title: "JEE Main Paper Leak — India, 2023",
-    body: "Question paper sold online for ₹5–10 lakh.",
+    icon: "fileX",
+    title: "Question Paper Leakage",
+    body: "The paper is encrypted client-side and the key stays withheld until the exam actually opens -- nothing to leak early.",
+  },
+  {
+    icon: "edit",
+    title: "Data Tampering",
+    body: "The answer key and every result are committed on-chain before anyone can act on them -- a change afterward is detectable, not deniable.",
+  },
+  {
+    icon: "eyeOff",
+    title: "Lack of Transparency",
+    body: "Every commitment, reveal, and score is public and independently verifiable -- not a claim anyone has to take on trust.",
+  },
+  {
+    icon: "activity",
+    title: "Lack of Accountability",
+    body: "Registration, unlock, reveal, and scoring are all permanently recorded on-chain, tied to a signer, and checkable by anyone.",
   },
   {
     icon: "users",
-    title: "West African Examinations Scam — Nigeria, 2021",
-    body: "WAEC officials caught altering results.",
-  },
-  {
-    icon: "award",
-    title: "Cambridge IGCSE Cheating Ring — Malaysia, 2020",
-    body: "Students paid to obtain leaked answers.",
+    title: "Poor Segregation of Duties",
+    body: "Unlocking and revealing the answer key each require a configured threshold of signers -- no single person can act alone.",
   },
 ];
 
 type NewsItem = { headline: string; date: string; body: string; byline: string; readTime: string };
 
-// Same real, widely-reported incidents as WHY_IT_MATTERS below (plus the
-// original Peshawar case), just told as a rotating "breaking news" clip
-// instead of a static one -- a single frozen headline undersold how often
-// this actually happens. Byline names are illustrative (this is a design
-// mockup, not scraped journalism -- see the caption under the card), the
+// Real, widely-reported incidents (India, the US, Nigeria, Pakistan),
+// told as a rotating "breaking news" clip -- a single frozen headline
+// undersold how often this actually happens. Byline names are
+// illustrative (this is a design mockup, not scraped journalism), the
 // incidents and figures are not.
 const BREAKING_NEWS_ITEMS: NewsItem[] = [
   {
@@ -381,7 +391,7 @@ export default function Login() {
           </div>
           <div className="landing-nav-links">
             <button className="landing-nav-link" type="button" onClick={() => scrollToId("why-it-matters")}>
-              Why it matters
+              Root causes
             </button>
             <button className="landing-nav-link" type="button" onClick={() => scrollToId("security")}>
               Security
@@ -482,11 +492,11 @@ export default function Login() {
           <div id="why-it-matters">
             <Reveal className="landing-section landing-section-stretch" style={{ margin: 0, padding: 0, maxWidth: '100%' }}>
               <span className="landing-section-eyebrow landing-section-eyebrow-danger">
-                <Icon name="alert" size={14} /> Why it matters
+                <Icon name="alert" size={14} /> Root causes
               </span>
-              <h2 className="landing-section-title">One point of control, one point of failure</h2>
-            
-              <BlurbGrid items={WHY_IT_MATTERS} gridClassName="landing-grid landing-grid-4" iconTone={() => "danger"} />
+              <h2 className="landing-section-title">Where exam fraud actually comes from</h2>
+
+              <BlurbGrid items={ROOT_CAUSES} gridClassName="landing-grid landing-grid-4" iconTone={() => "danger"} />
             </Reveal>
           </div>
 
