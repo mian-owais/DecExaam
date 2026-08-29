@@ -142,35 +142,29 @@ const FLOW_STEPS: Blurb[] = [
   },
 ];
 
-const GUARANTEES: (Blurb & { tone: Tone })[] = [
+const GUARANTEES: Blurb[] = [
   {
     icon: "unlock",
-    tone: "accent",
     title: "Commit-reveal answer key",
   },
   {
     icon: "bar",
-    tone: "success",
     title: "Deterministic on-chain scoring",
   },
   {
     icon: "layers",
-    tone: "warning",
     title: "Multi-signature approvals",
   },
   {
     icon: "activity",
-    tone: "danger",
     title: "Public audit trail",
   },
   {
     icon: "users",
-    tone: "accent",
     title: "No wallet for students",
   },
   {
     icon: "zap",
-    tone: "success",
     title: "AI-assisted question drafting",
   },
 ];
@@ -310,7 +304,7 @@ function BlurbGrid<T extends Blurb>({
   return (
     <div className={gridClassName}>
       {items.map((item) => (
-        <div className="landing-grid-card" key={item.title}>
+        <div className={`landing-grid-card landing-grid-card-${iconTone(item)}`} key={item.title}>
           <span className={`landing-grid-card-icon landing-grid-card-icon-${iconTone(item)}`}>
             <Icon name={item.icon} size={20} />
           </span>
@@ -501,7 +495,13 @@ export default function Login() {
               </span>
               <h2 className="landing-section-title">Security isn't a promise — it's part of the protocol</h2>
            
-              <BlurbGrid items={GUARANTEES} gridClassName="landing-grid landing-grid-2col" iconTone={(f) => f.tone} />
+              {/* Was per-item tones (f.tone) -- but with Root causes right next
+                  door as a flat "danger" red, a mixed set here meant some
+                  Security cards accidentally matched Root causes' color
+                  instead of reading as its own column. One flat "success"
+                  green instead: problems are red, what DecExam does about
+                  them is green, consistently, card for card. */}
+              <BlurbGrid items={GUARANTEES} gridClassName="landing-grid landing-grid-2col" iconTone={() => "success"} />
             </Reveal>
           </div>
         </div>

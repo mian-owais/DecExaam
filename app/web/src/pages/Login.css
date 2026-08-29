@@ -1701,12 +1701,50 @@
   border-radius: var(--l-radius-control);
 }
 
-.landing-grid-card-icon-accent,
-.landing-grid-card-icon-success,
-.landing-grid-card-icon-warning,
-.landing-grid-card-icon-danger {
+/* Previously all four tones rendered identically (same navy+gold chip
+   regardless of which one was passed in) -- Root causes and Security
+   sitting side by side made that read as "no distinction at all" between
+   the two columns. Each tone now keeps the same dark-chip shape/weight
+   the rest of the page already uses, just re-hued per tone: a dark tint
+   of that tone's own color behind a brighter version of it, rather than
+   introducing a lighter/different chip style. */
+.landing-grid-card-icon-accent {
   background: #121b2b;
   color: #ffcc00;
+}
+
+.landing-grid-card-icon-success {
+  background: #0f2a20;
+  color: #34d399;
+}
+
+.landing-grid-card-icon-warning {
+  background: #2e2410;
+  color: #fbbf24;
+}
+
+.landing-grid-card-icon-danger {
+  background: #2e1a1a;
+  color: #f87171;
+}
+
+/* A quiet top-edge accent on the card itself (not just the icon chip) so
+   the two columns still read as distinct at a glance, before you even
+   look at an icon's color. */
+.landing-grid-card-success {
+  border-top: 3px solid var(--l-success);
+}
+
+.landing-grid-card-danger {
+  border-top: 3px solid var(--l-danger);
+}
+
+.landing-grid-card-warning {
+  border-top: 3px solid var(--l-warning);
+}
+
+.landing-grid-card-accent {
+  border-top: 3px solid var(--l-accent);
 }
 
 .landing-grid-card-title {
