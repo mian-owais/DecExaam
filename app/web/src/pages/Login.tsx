@@ -268,24 +268,21 @@ function BreakingNewsCard() {
   const item = BREAKING_NEWS_ITEMS[index];
 
   return (
-    <div>
-      <div className="landing-news-card" role="group" aria-label="Recent exam-fraud incidents, rotating every few seconds">
-        <span className="landing-news-masthead">Breaking news</span>
-        <span className="landing-news-date">{item.date}</span>
-        <p className="landing-news-headline" key={index}>
-          {item.headline}
-        </p>
-        <p className="landing-news-body">{item.body}</p>
-        <p className="landing-news-byline">
-          {item.byline} · {item.date} · {item.readTime}
-        </p>
-        <div className="landing-news-dots" aria-hidden="true">
-          {BREAKING_NEWS_ITEMS.map((n, i) => (
-            <span key={n.headline} className={`landing-news-dot ${i === index ? "active" : ""}`} />
-          ))}
-        </div>
+    <div className="landing-news-card" role="group" aria-label="Recent exam-fraud incidents, rotating every few seconds">
+      <span className="landing-news-masthead">Breaking news</span>
+      <span className="landing-news-date">{item.date}</span>
+      <p className="landing-news-headline" key={index}>
+        {item.headline}
+      </p>
+      <p className="landing-news-body">{item.body}</p>
+      <p className="landing-news-byline">
+        {item.byline} · {item.date} · {item.readTime}
+      </p>
+      <div className="landing-news-dots" aria-hidden="true">
+        {BREAKING_NEWS_ITEMS.map((n, i) => (
+          <span key={n.headline} className={`landing-news-dot ${i === index ? "active" : ""}`} />
+        ))}
       </div>
-      <p className="landing-cert-caption">Illustrative -- a sample of real, widely-reported cases (see "Why it matters" below).</p>
     </div>
   );
 }
