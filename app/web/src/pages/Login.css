@@ -336,26 +336,42 @@
   box-shadow: var(--l-shadow-hover);
 }
 
-/* Stand-in "photo" for each rotating incident -- a tone-tinted tile with
-   a large icon and a region caption, not a real photo, so nothing here
-   misrepresents an actual image as depicting a specific real event.
-   Reuses landing-news-fade (via the same key={index} remount trick as
-   the headline below) so the image and headline change in lockstep. */
+/* Real (generic, non-incident-specific) photo for each rotating item --
+   the tone background stays underneath as a fallback while the photo
+   loads, or if it fails to. A bottom scrim keeps the region tag legible
+   over any photo regardless of how bright it is. Reuses landing-news-fade
+   (via the same key={index} remount trick as the headline below) so the
+   image and headline change in lockstep. */
 .landing-news-image {
   position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 120px;
+  overflow: hidden;
+  height: 150px;
   margin: -24px -24px 16px;
   border-radius: var(--l-radius-sm) var(--l-radius-sm) 0 0;
   animation: landing-news-fade 0.4s var(--l-ease);
+}
+
+.landing-news-image-photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.landing-news-image::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.6) 0%, transparent 55%);
 }
 
 .landing-news-image-tag {
   position: absolute;
   left: 12px;
   bottom: 10px;
+  z-index: 1;
   padding: 3px 9px;
   border-radius: 999px;
   background: rgba(0, 0, 0, 0.35);
@@ -365,23 +381,52 @@
   letter-spacing: 0.02em;
 }
 
+.landing-news-image-icon {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+}
+
 .landing-news-image-accent {
-  background: linear-gradient(135deg, #121b2b 0%, #1c2b46 100%);
+  background: #121b2b;
+}
+
+.landing-news-image-icon-accent {
+  background: #121b2b;
   color: #ffcc00;
 }
 
 .landing-news-image-success {
-  background: linear-gradient(135deg, #0f2a20 0%, #163b2c 100%);
+  background: #0f2a20;
+}
+
+.landing-news-image-icon-success {
+  background: #0f2a20;
   color: #34d399;
 }
 
 .landing-news-image-warning {
-  background: linear-gradient(135deg, #2e2410 0%, #423313 100%);
+  background: #2e2410;
+}
+
+.landing-news-image-icon-warning {
+  background: #2e2410;
   color: #fbbf24;
 }
 
 .landing-news-image-danger {
-  background: linear-gradient(135deg, #2e1a1a 0%, #402222 100%);
+  background: #2e1a1a;
+}
+
+.landing-news-image-icon-danger {
+  background: #2e1a1a;
   color: #f87171;
 }
 

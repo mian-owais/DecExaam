@@ -211,16 +211,17 @@ type NewsItem = {
   region: string;
   icon: IconName;
   tone: Tone;
+  photo: string;
 };
 
 // Real, widely-reported incidents (India, the US, Nigeria, Pakistan),
 // told as a rotating "breaking news" clip -- a single frozen headline
 // undersold how often this actually happens. Byline names are
 // illustrative (this is a design mockup, not scraped journalism), the
-// incidents and figures are not. No actual news photos here either --
-// icon (with `region` as its caption) reuses the page's own hand-rolled
-// icon system rather than sourcing a real photo for a real incident and
-// implying it depicts that specific event.
+// incidents and figures are not. `photo` is a generic, thematically
+// related stock photo (Pexels license -- free for commercial use, no
+// attribution required) -- none of them are an actual photo of the
+// specific real incident they sit next to, so none imply that.
 const BREAKING_NEWS_ITEMS: NewsItem[] = [
   {
     headline: "Paper leaks tarnish exam transparency",
@@ -231,6 +232,7 @@ const BREAKING_NEWS_ITEMS: NewsItem[] = [
     region: "Peshawar, Pakistan",
     icon: "fileX",
     tone: "danger",
+    photo: "/news/pakistan-leak.jpg",
   },
   {
     headline: "NEET paper leaks before exam even starts",
@@ -241,6 +243,7 @@ const BREAKING_NEWS_ITEMS: NewsItem[] = [
     region: "India",
     icon: "fileX",
     tone: "danger",
+    photo: "/news/india-neet.jpg",
   },
   {
     headline: "JEE Main paper sold for lakhs online",
@@ -251,6 +254,7 @@ const BREAKING_NEWS_ITEMS: NewsItem[] = [
     region: "India",
     icon: "wallet",
     tone: "warning",
+    photo: "/news/jee-main.jpg",
   },
   {
     headline: "Vyapam scam exposes exam-fraud network",
@@ -261,6 +265,7 @@ const BREAKING_NEWS_ITEMS: NewsItem[] = [
     region: "Madhya Pradesh, India",
     icon: "route",
     tone: "accent",
+    photo: "/news/vyapam.jpg",
   },
   {
     headline: "Admissions bribery scheme unravels in US",
@@ -271,6 +276,7 @@ const BREAKING_NEWS_ITEMS: NewsItem[] = [
     region: "United States",
     icon: "alert",
     tone: "warning",
+    photo: "/news/us-admissions.jpg",
   },
   {
     headline: "WAEC officials caught altering results",
@@ -281,6 +287,7 @@ const BREAKING_NEWS_ITEMS: NewsItem[] = [
     region: "Nigeria",
     icon: "edit",
     tone: "danger",
+    photo: "/news/waec-nigeria.jpg",
   },
 ];
 
@@ -297,8 +304,11 @@ function BreakingNewsCard() {
 
   return (
     <div className="landing-news-card" role="group" aria-label="Recent exam-fraud incidents, rotating every few seconds">
-      <div className={`landing-news-image landing-news-image-${item.tone}`} key={`image-${index}`}>
-        <Icon name={item.icon} size={32} />
+      <div className={`landing-news-image landing-news-image-${item.tone}`} key={`image-${index}`} aria-hidden="true">
+        <img src={item.photo} alt="" className="landing-news-image-photo" />
+        <span className={`landing-news-image-icon landing-news-image-icon-${item.tone}`}>
+          <Icon name={item.icon} size={15} />
+        </span>
         <span className="landing-news-image-tag">{item.region}</span>
       </div>
       <span className="landing-news-masthead">Breaking news</span>
