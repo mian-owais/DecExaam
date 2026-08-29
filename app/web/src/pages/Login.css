@@ -225,11 +225,6 @@
   /* Increased gap to spread columns out */
 }
 
-.landing-hero-copy {
-  flex: 1 1 380px;
-  min-width: 0;
-}
-
 .landing-column-title {
   color: maroon;
   font-size: 2.8rem;
@@ -1745,24 +1740,6 @@
   }
 }
 
-/* Same reasoning, for a fixed 6-card grid (Security): explicit breakpoints
-   land on 1 / 2 / 3 columns so 6 cards always end in full rows (3+3),
-   never orphaning a card on auto-fit's whims. */
-.landing-grid-3x2 {
-  grid-template-columns: 1fr;
-}
-
-@media (min-width: 640px) {
-  .landing-grid-3x2 {
-    grid-template-columns: repeat(2, 1fr);
-  }
-}
-
-@media (min-width: 960px) {
-  .landing-grid-3x2 {
-    grid-template-columns: repeat(3, 1fr);
-  }
-}
 
 .landing-grid-2col {
   grid-template-columns: 1fr;

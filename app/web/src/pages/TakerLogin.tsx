@@ -17,7 +17,8 @@ export default function TakerLogin() {
   const goToTest = (m: StudentSessionMatch) =>
     navigate(`/session/${m.sessionPda.toBase58()}/take?roll=${m.rollNumber}`);
 
-  const continueLogin = async () => {
+  const continueLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
     const name = nameInput.trim();
     const cnic = cnicInput.trim();
     if (!name || !cnic) {
@@ -69,19 +70,37 @@ export default function TakerLogin() {
         Enter the same name and CNIC your teacher registered you with -- you'll go straight to your test, no
         test pubkey or roll number to remember.
       </p>
-      <div className="row wrap" style={{ marginTop: 8 }}>
-        <input value={nameInput} onChange={(e) => setNameInput(e.target.value)} placeholder="full name" />
-        <input
-          value={cnicInput}
-          onChange={(e) => setCnicInput(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && continueLogin()}
-          placeholder="CNIC (e.g. 42101-1234567-1)"
-        />
-        <button disabled={checking} onClick={continueLogin} className="auth-inline-submit">
-          {checking && <span className="btn-spinner" aria-hidden="true" />}
-          {checking ? "Checking..." : "Continue"}
-        </button>
-      </div>
+      {/* Labels are sr-only rather than absent: the two fields read
+          unambiguously in context, so a visible label each would just add
+          noise, but the placeholders they used to rely on disappear as
+          soon as the student types and are not announced as field names. */}
+      <form onSubmit={continueLogin} noValidate>
+        <div className="row wrap" style={{ marginTop: 8 }}>
+          <label className="sr-only" htmlFor="taker-name">
+            Full name
+          </label>
+          <input
+            id="taker-name"
+            autoComplete="name"
+            value={nameInput}
+            onChange={(e) => setNameInput(e.target.value)}
+            placeholder="full name"
+          />
+          <label className="sr-only" htmlFor="taker-cnic">
+            CNIC
+          </label>
+          <input
+            id="taker-cnic"
+            value={cnicInput}
+            onChange={(e) => setCnicInput(e.target.value)}
+            placeholder="CNIC (e.g. 42101-1234567-1)"
+          />
+          <button type="submit" disabled={checking} className="auth-inline-submit">
+            {checking && <span className="btn-spinner" aria-hidden="true" />}
+            {checking ? "Checking..." : "Continue"}
+          </button>
+        </div>
+      </form>
       {checking && (
         <p className="hint" aria-live="polite">
           checking your registration...

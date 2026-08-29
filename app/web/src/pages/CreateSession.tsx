@@ -321,16 +321,16 @@ export default function CreateSession() {
         {publishListing && (
           <div className="reg-form-grid">
             <div className="reg-field">
-              <label>Test creator / organization</label>
-              <input value={listOrgName} onChange={(e) => setListOrgName(e.target.value)} placeholder="e.g. Springfield High School" />
+              <label htmlFor="listing-org">Test creator / organization</label>
+              <input id="listing-org" autoComplete="organization" value={listOrgName} onChange={(e) => setListOrgName(e.target.value)} placeholder="e.g. Springfield High School" />
             </div>
             <div className="reg-field">
-              <label>Available seats</label>
-              <input type="number" min={0} value={listSeats} onChange={(e) => setListSeats(e.target.value)} placeholder="leave blank for unlimited" />
+              <label htmlFor="listing-seats">Available seats</label>
+              <input id="listing-seats" type="number" min={0} value={listSeats} onChange={(e) => setListSeats(e.target.value)} placeholder="leave blank for unlimited" />
             </div>
             <div className="reg-field span-2">
-              <label>Description</label>
-              <textarea value={listDescription} onChange={(e) => setListDescription(e.target.value)} />
+              <label htmlFor="listing-description">Description</label>
+              <textarea id="listing-description" value={listDescription} onChange={(e) => setListDescription(e.target.value)} />
             </div>
             <div className="reg-field span-2">
               <label>Eligibility requirements</label>

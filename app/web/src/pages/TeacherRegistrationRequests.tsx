@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import { useEnsureTeacherSession } from "../teacherAuth";
+import { useUnsavedWork } from "../useAutoRefresh";
 import { COUNTRIES } from "../countries";
 import Skeleton from "../components/Skeleton";
 import EmptyState from "../components/EmptyState";
@@ -40,6 +41,15 @@ export default function TeacherRegistrationRequests() {
   const [showModal, setShowModal] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
   const [openCandidate, setOpenCandidate] = useState<TeacherRequestRow | null>(null);
+
+  // A teacher ticking their way through a long list of requests before
+  // hitting "approve selected" has real, unsaved work: the periodic
+  // reload would silently empty the selection and they would only find
+  // out when the bulk-action bar vanished mid-review. Filters and paging
+  // deliberately don't count -- those are cheap to redo, and suppressing
+  // the refresh for them would leave the queue stale exactly while
+  // someone is working through it.
+  useUnsavedWork(selected.size > 0);
 
   const refresh = useCallback(async () => {
     if (!pda) return;

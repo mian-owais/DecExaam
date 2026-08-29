@@ -11,8 +11,27 @@ export type StudentProfile = {
 };
 
 async function asJson<T>(res: Response): Promise<T> {
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error((body as { error?: string }).error || `request failed (${res.status})`);
+  // Parsed as text first so an unparseable body can be told apart from a
+  // genuinely empty one. The previous `res.json().catch(() => ({}))`
+  // collapsed both into `{}` and, on a 200, handed that back as if it
+  // were the real payload -- which is not a hypothetical: when an
+  // /api/* route is missing (an undeployed function, a rewrite catching
+  // it, a CDN error page), the SPA's own index.html comes back with
+  // status 200, and every caller then received `{}` typed as whatever it
+  // asked for. A caller expecting a list crashed on `.filter`, and
+  // fetchCurrentStudent() reported a signed-out visitor as signed in.
+  const text = await res.text();
+  let body: unknown = undefined;
+  if (text) {
+    try {
+      body = JSON.parse(text);
+    } catch {
+      // A non-JSON error body is still the best error message available.
+      if (!res.ok) throw new Error(`request failed (${res.status})`);
+      throw new Error(`unexpected non-JSON response from ${res.url || "the server"} (${res.status})`);
+    }
+  }
+  if (!res.ok) throw new Error((body as { error?: string } | undefined)?.error || `request failed (${res.status})`);
   return body as T;
 }
 

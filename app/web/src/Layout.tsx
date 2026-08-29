@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
 import Icon from "./components/Icon";
+import ErrorBoundary from "./components/ErrorBoundary";
+import RouteFallback from "./components/RouteFallback";
 import WalletCard from "./components/WalletCard";
 import NotificationBell from "./components/NotificationBell";
 import { useValidatorHealth } from "./hooks";
@@ -189,8 +191,22 @@ export default function Layout() {
           )}
         </div>
 
+        {/* Scoped to the content area rather than the whole shell: the
+            sidebar, topbar and wallet status are identical on every route,
+            so tearing them down and rebuilding them for each lazy chunk
+            would make an otherwise instant navigation look like a full
+            page load. */}
         <main className="app">
-          <Outlet />
+          {/* Keyed by pathname so the boundary resets on navigation. An
+              error boundary latches its error state otherwise, which
+              would leave the crash screen showing even after the user
+              clicked a sidebar link to get away from the broken page --
+              the sidebar is right there and visibly stops working. */}
+          <ErrorBoundary key={pathname}>
+            <Suspense fallback={<RouteFallback />}>
+              <Outlet />
+            </Suspense>
+          </ErrorBoundary>
         </main>
       </div>
 

@@ -1,5 +1,8 @@
-import { Link, Outlet } from "react-router-dom";
+import { Suspense } from "react";
+import { Link, Outlet, useLocation } from "react-router-dom";
 import Icon from "./components/Icon";
+import ErrorBoundary from "./components/ErrorBoundary";
+import RouteFallback from "./components/RouteFallback";
 import Layout from "./Layout";
 import { useRole } from "./role";
 import { useAutoRefresh } from "./useAutoRefresh";
@@ -27,6 +30,7 @@ export default function PublicLayout() {
   // the exam-taking route anyway (RequireTaker guards it), so the
   // exclusion pattern this hook checks just never matches in that case.
   useAutoRefresh();
+  const { pathname } = useLocation();
   const { role } = useRole();
   if (role !== null) return <Layout />;
 
@@ -43,7 +47,12 @@ export default function PublicLayout() {
         </Link>
       </header>
       <main className="app">
-        <Outlet />
+        {/* Keyed by pathname for the same reason as in Layout.tsx. */}
+        <ErrorBoundary key={pathname}>
+          <Suspense fallback={<RouteFallback />}>
+            <Outlet />
+          </Suspense>
+        </ErrorBoundary>
       </main>
     </div>
   );

@@ -93,7 +93,12 @@ export default function StudentRegister() {
     setErrors((prev) => ({ ...prev, [field]: validateField(field, form) }));
   };
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (e: React.FormEvent) => {
+    // The form's own validation is turned off (noValidate below) in favour
+    // of the field-level rules in idFormat.ts, which produce the same
+    // messages on blur and on submit. Letting the browser also validate
+    // would put a second, differently-worded native bubble on top of them.
+    e.preventDefault();
     const nextErrors: Partial<Record<keyof FormState, string>> = {};
     for (const field of ALL_FIELDS) {
       const msg = validateField(field, form);
@@ -137,23 +142,37 @@ export default function StudentRegister() {
         test, so you won't re-enter them.
       </p>
 
+      {/* A real <form>, not a div: it is what makes Enter submit from any
+          field, and what lets a password manager recognise this as a
+          sign-up and offer to save the credentials afterwards. Neither
+          behaviour can be reproduced by wiring onKeyDown to every input
+          -- browsers key their credential handling off form submission. */}
+      <form onSubmit={handleSubmit} noValidate>
       <div className="reg-form-section">
         <h3>Personal information</h3>
         <div className="reg-form-grid">
-          <Field label="Full name" required error={err("fullName")}>
-            <input value={form.fullName} onChange={(e) => setField("fullName", e.target.value)} onBlur={() => handleBlur("fullName")} />
+          <Field name="fullName" label="Full name" required error={err("fullName")}>
+            {(a) => (
+              <input {...a} autoComplete="name" value={form.fullName} onChange={(e) => setField("fullName", e.target.value)} onBlur={() => handleBlur("fullName")} />
+            )}
           </Field>
-          <Field label="Father's / Mother's / Guardian's name" required error={err("guardianName")}>
-            <input value={form.guardianName} onChange={(e) => setField("guardianName", e.target.value)} onBlur={() => handleBlur("guardianName")} />
+          <Field name="guardianName" label="Father's / Mother's / Guardian's name" required error={err("guardianName")}>
+            {(a) => (
+              <input {...a} value={form.guardianName} onChange={(e) => setField("guardianName", e.target.value)} onBlur={() => handleBlur("guardianName")} />
+            )}
           </Field>
-          <Field label="Country of residence" required error={err("countryResidence")}>
-            <select value={form.countryResidence} onChange={(e) => setField("countryResidence", e.target.value)} onBlur={() => handleBlur("countryResidence")}>
-              <option value="">Select...</option>
-              {COUNTRIES.map((c) => <option key={c}>{c}</option>)}
-            </select>
+          <Field name="countryResidence" label="Country of residence" required error={err("countryResidence")}>
+            {(a) => (
+              <select {...a} autoComplete="country-name" value={form.countryResidence} onChange={(e) => setField("countryResidence", e.target.value)} onBlur={() => handleBlur("countryResidence")}>
+                <option value="">Select...</option>
+                {COUNTRIES.map((c) => <option key={c}>{c}</option>)}
+              </select>
+            )}
           </Field>
-          <Field label="Current institution / school / university" required error={err("institution")}>
-            <input value={form.institution} onChange={(e) => setField("institution", e.target.value)} onBlur={() => handleBlur("institution")} />
+          <Field name="institution" label="Current institution / school / university" required error={err("institution")}>
+            {(a) => (
+              <input {...a} autoComplete="organization" value={form.institution} onChange={(e) => setField("institution", e.target.value)} onBlur={() => handleBlur("institution")} />
+            )}
           </Field>
         </div>
       </div>
@@ -161,21 +180,26 @@ export default function StudentRegister() {
       <div className="reg-form-section">
         <h3>Identification</h3>
         <div className="reg-form-grid">
-          <Field label="Identification type" required>
-            <select value={form.idType} onChange={(e) => setField("idType", e.target.value as IdType)}>
-              <option value="cnic">CNIC</option>
-              <option value="passport">Passport</option>
-              <option value="national_id">National ID</option>
-              <option value="other">Other government-issued ID</option>
-            </select>
+          <Field name="idType" label="Identification type" required>
+            {(a) => (
+              <select {...a} value={form.idType} onChange={(e) => setField("idType", e.target.value as IdType)}>
+                <option value="cnic">CNIC</option>
+                <option value="passport">Passport</option>
+                <option value="national_id">National ID</option>
+                <option value="other">Other government-issued ID</option>
+              </select>
+            )}
           </Field>
-          <Field label={`${idTypeLabel} number`} required error={err("idNumber")}>
-            <input
-              value={form.idNumber}
-              onChange={(e) => setField("idNumber", e.target.value)}
-              onBlur={() => handleBlur("idNumber")}
-              placeholder={form.idType === "cnic" ? "42101-1234567-1" : idTypeLabel}
-            />
+          <Field name="idNumber" label={`${idTypeLabel} number`} required error={err("idNumber")}>
+            {(a) => (
+              <input
+                {...a}
+                value={form.idNumber}
+                onChange={(e) => setField("idNumber", e.target.value)}
+                onBlur={() => handleBlur("idNumber")}
+                placeholder={form.idType === "cnic" ? "42101-1234567-1" : idTypeLabel}
+              />
+            )}
           </Field>
         </div>
       </div>
@@ -183,11 +207,15 @@ export default function StudentRegister() {
       <div className="reg-form-section">
         <h3>Contact information</h3>
         <div className="reg-form-grid">
-          <Field label="Email address" required error={err("email")}>
-            <input type="email" value={form.email} onChange={(e) => setField("email", e.target.value)} onBlur={() => handleBlur("email")} />
+          <Field name="email" label="Email address" required error={err("email")}>
+            {(a) => (
+              <input {...a} type="email" autoComplete="email" value={form.email} onChange={(e) => setField("email", e.target.value)} onBlur={() => handleBlur("email")} />
+            )}
           </Field>
-          <Field label="Mobile number" error={err("mobile")}>
-            <input value={form.mobile} onChange={(e) => setField("mobile", e.target.value)} onBlur={() => handleBlur("mobile")} />
+          <Field name="mobile" label="Mobile number" error={err("mobile")}>
+            {(a) => (
+              <input {...a} type="tel" autoComplete="tel" value={form.mobile} onChange={(e) => setField("mobile", e.target.value)} onBlur={() => handleBlur("mobile")} />
+            )}
           </Field>
         </div>
       </div>
@@ -195,11 +223,19 @@ export default function StudentRegister() {
       <div className="reg-form-section">
         <h3>Account security</h3>
         <div className="reg-form-grid">
-          <Field label="Password" required error={err("password")}>
-            <input type="password" value={form.password} onChange={(e) => setField("password", e.target.value)} onBlur={() => handleBlur("password")} />
+          {/* autoComplete="new-password" on both, which is what tells a
+              password manager to offer a generated password here rather
+              than trying to fill a saved one, and stops the browser
+              treating "confirm" as a second login field. */}
+          <Field name="password" label="Password" required error={err("password")}>
+            {(a) => (
+              <input {...a} type="password" autoComplete="new-password" value={form.password} onChange={(e) => setField("password", e.target.value)} onBlur={() => handleBlur("password")} />
+            )}
           </Field>
-          <Field label="Confirm password" required error={err("confirmPassword")}>
-            <input type="password" value={form.confirmPassword} onChange={(e) => setField("confirmPassword", e.target.value)} onBlur={() => handleBlur("confirmPassword")} />
+          <Field name="confirmPassword" label="Confirm password" required error={err("confirmPassword")}>
+            {(a) => (
+              <input {...a} type="password" autoComplete="new-password" value={form.confirmPassword} onChange={(e) => setField("confirmPassword", e.target.value)} onBlur={() => handleBlur("confirmPassword")} />
+            )}
           </Field>
           <div className="reg-field span-2">
             <PasswordStrengthMeter password={form.password} />
@@ -219,13 +255,18 @@ export default function StudentRegister() {
         {err("acceptTerms") && <p className="reg-field-error">{err("acceptTerms")}</p>}
       </div>
 
-      {submitError && <p className="hint error">{submitError}</p>}
+      {submitError && (
+        <p className="hint error" role="alert">
+          {submitError}
+        </p>
+      )}
 
       <div className="row wrap">
-        <button onClick={handleSubmit} disabled={submitting}>
+        <button type="submit" disabled={submitting}>
           {submitting ? "Creating account..." : "Create account"}
         </button>
       </div>
+      </form>
       <p className="hint" style={{ marginTop: 12 }}>
         Already have a student account? <Link to="/student/login">Log in</Link>.
       </p>
@@ -233,20 +274,54 @@ export default function StudentRegister() {
   );
 }
 
+/**
+ * One labelled control in the registration grid.
+ *
+ * `children` is a render callback rather than a plain node so the field
+ * can hand its control the attributes only it knows: the id its <label>
+ * points at, and the id of its error message. Wrapping the input in the
+ * <label> (the previous approach) associates the two well enough for a
+ * screen reader, but leaves no way to reference the error text, so a
+ * failed field announced only its label and the user was told the value
+ * was wrong without being told why.
+ */
 function Field({
-  label, required, error, hint, span2, children,
+  name, label, required, error, hint, span2, children,
 }: {
-  label: string; required?: boolean; error?: string; hint?: string; span2?: boolean; children: React.ReactNode;
+  name: string;
+  label: string;
+  required?: boolean;
+  error?: string;
+  hint?: string;
+  span2?: boolean;
+  children: (a11y: {
+    id: string;
+    "aria-invalid": boolean | undefined;
+    "aria-describedby": string | undefined;
+  }) => React.ReactNode;
 }) {
+  const id = `reg-${name}`;
+  const errorId = `${id}-error`;
   return (
     <div className={`reg-field${span2 ? " span-2" : ""}`}>
-      <label>
+      <label htmlFor={id}>
         {label}
         {required && <span className="required-mark">*</span>}
         {hint && <span className="hint"> ({hint})</span>}
       </label>
-      {children}
-      {error && <p className="reg-field-error">{error}</p>}
+      {children({
+        id,
+        "aria-invalid": error ? true : undefined,
+        "aria-describedby": error ? errorId : undefined,
+      })}
+      {/* role="alert" so the message is announced when it appears on
+          blur, rather than sitting there silently for a screen-reader
+          user who has already tabbed on to the next field. */}
+      {error && (
+        <p className="reg-field-error" id={errorId} role="alert">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

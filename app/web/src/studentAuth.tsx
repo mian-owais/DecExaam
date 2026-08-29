@@ -25,6 +25,18 @@ export function StudentAuthProvider({ children }: { children: ReactNode }) {
     setLoading(true);
     try {
       setStudent(await fetchCurrentStudent());
+    } catch (err) {
+      // "Who am I" failing is not the same as "nobody is signed in", but
+      // it has to resolve to the same UI state -- there is no session we
+      // can prove, so the app must behave as though there is none.
+      //
+      // Caught rather than propagated because every caller awaits this
+      // right after a successful login or registration: an unhandled
+      // rejection there would surface as an error message on a flow that
+      // actually worked. Logged so a backend outage is still diagnosable
+      // rather than silently indistinguishable from a signed-out visitor.
+      console.error("Could not load the current student session:", err);
+      setStudent(null);
     } finally {
       setLoading(false);
     }

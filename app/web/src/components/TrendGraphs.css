@@ -334,3 +334,21 @@
     font-size: var(--l-text-md);
   }
 }
+
+/* Placeholder occupying a chart's footprint while recharts loads -- see
+   components/ChartPlaceholder.tsx. Borrows the card's own border and
+   radius so the section reads as "charts, not here yet" rather than as a
+   gap in the layout. */
+.chart-placeholder {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: linear-gradient(90deg, var(--surface-2) 25%, var(--surface-hover) 50%, var(--surface-2) 75%);
+  background-size: 200% 100%;
+  animation: skeleton-pulse 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chart-placeholder {
+    animation: none;
+  }
+}

@@ -29,7 +29,8 @@ export default function StudentLogin() {
     return Object.keys(next).length === 0;
   };
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
     if (phase === "submitting" || phase === "success") return; // no double submissions
     setFormError(null);
     if (!validate()) return;
@@ -63,6 +64,13 @@ export default function StudentLogin() {
       <h2>Welcome back</h2>
       <p className="hint">Sign in to access your secure examination workspace.</p>
 
+      {/* A real <form> around the credentials: browsers key their
+          save-password prompt off an actual form submission, so without
+          this the autoComplete hints below describe fields the password
+          manager is never told were submitted. It also makes Enter work
+          from any field, which the per-input onKeyDown handlers used to
+          approximate one input at a time. */}
+      <form onSubmit={handleSubmit} noValidate>
       <div className="reg-form-grid" style={{ gridTemplateColumns: "1fr" }}>
         <div className="reg-field">
           <label htmlFor="student-email">Email address</label>
@@ -78,7 +86,6 @@ export default function StudentLogin() {
               setEmail(e.target.value);
               if (fieldErrors.email) setFieldErrors((f) => ({ ...f, email: undefined }));
             }}
-            onKeyDown={(e) => e.key === "Enter" && handleSubmit()}
           />
           {fieldErrors.email && (
             <p className="hint error" id="student-email-error" role="alert">
@@ -101,8 +108,7 @@ export default function StudentLogin() {
                 setPassword(e.target.value);
                 if (fieldErrors.password) setFieldErrors((f) => ({ ...f, password: undefined }));
               }}
-              onKeyDown={(e) => e.key === "Enter" && handleSubmit()}
-            />
+              />
             <button
               type="button"
               className="password-toggle"
@@ -134,7 +140,7 @@ export default function StudentLogin() {
 
       <div className="row wrap" style={{ marginTop: 12 }}>
         <button
-          onClick={handleSubmit}
+          type="submit"
           disabled={disabled}
           className={`auth-submit-btn${phase === "success" ? " auth-submit-success" : ""}`}
         >
@@ -155,6 +161,7 @@ export default function StudentLogin() {
           )}
         </button>
       </div>
+      </form>
 
       <p className="hint" style={{ marginTop: 12 }}>
         Don't have a student account yet? <Link to="/student/register">Create one</Link>.

@@ -77,7 +77,8 @@ export default function TakeTest() {
    * does the reverse lookup (CNIC -> roll number via `CnicMarker`) and the
    * case-insensitive name check as a second factor.
    */
-  const handleStart = async () => {
+  const handleStart = async (e: React.FormEvent) => {
+    e.preventDefault();
     if (!sessionPda) return;
     const name = nameInput.trim();
     const cnic = cnicInput.trim();
@@ -461,17 +462,35 @@ export default function TakeTest() {
       <section className="card">
         <h2>Take test</h2>
         <p className="hint">Enter your name and CNIC to begin -- no wallet needed.</p>
-        <div className="row wrap">
-          <input value={nameInput} onChange={(e) => setNameInput(e.target.value)} placeholder="full name" />
-          <input
-            value={cnicInput}
-            onChange={(e) => setCnicInput(e.target.value)}
-            placeholder="CNIC (e.g. 42101-1234567-1)"
-          />
-          <button disabled={checking} onClick={handleStart}>
-            Start
-          </button>
-        </div>
+        {/* sr-only labels for the same reason as TakerLogin's: the
+            placeholders vanish on first keystroke and are not announced
+            as the fields' names. */}
+        <form onSubmit={handleStart} noValidate>
+          <div className="row wrap">
+            <label className="sr-only" htmlFor="take-name">
+              Full name
+            </label>
+            <input
+              id="take-name"
+              autoComplete="name"
+              value={nameInput}
+              onChange={(e) => setNameInput(e.target.value)}
+              placeholder="full name"
+            />
+            <label className="sr-only" htmlFor="take-cnic">
+              CNIC
+            </label>
+            <input
+              id="take-cnic"
+              value={cnicInput}
+              onChange={(e) => setCnicInput(e.target.value)}
+              placeholder="CNIC (e.g. 42101-1234567-1)"
+            />
+            <button type="submit" disabled={checking}>
+              Start
+            </button>
+          </div>
+        </form>
         {checking && <p className="hint">checking your registration...</p>}
         {loginError && <p className="hint error">{loginError}</p>}
         {!checking && !loginError && activeRoll !== null && !registration && (

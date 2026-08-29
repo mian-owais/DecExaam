@@ -1,19 +1,29 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import CostEstimatorDemo from "../components/CostEstimatorDemo";
 import CountUp from "../components/CountUp";
 import Icon from "../components/Icon";
 import Reveal from "../components/Reveal";
-import {
-  AccountabilityChart,
-  StalledCasesChart,
-  TestingFeeChart,
-  CostImpactChart,
-  CumulativeBreachesChart,
-} from "../components/TrendGraphs";
+import ChartPlaceholder from "../components/ChartPlaceholder";
 import "../components/TrendGraphs.css";
 import { useRole } from "../role";
 import "./Login.css";
+
+// Recharts is ~300 KB of the landing page's bundle and every chart that
+// uses it sits below the fold, so none of it is needed to paint the hero
+// -- the first and often only thing a visitor actually sees. Loading it
+// lazily lets the copy render on its own, with the charts filling in as
+// the reader scrolls down to them.
+//
+// All five resolve through one `trendGraphs()` factory so they share a
+// single chunk and a single request: the first chart to mount pulls it,
+// the other four resolve straight from the module cache.
+const trendGraphs = () => import("../components/TrendGraphs");
+const AccountabilityChart = lazy(() => trendGraphs().then((m) => ({ default: m.AccountabilityChart })));
+const StalledCasesChart = lazy(() => trendGraphs().then((m) => ({ default: m.StalledCasesChart })));
+const TestingFeeChart = lazy(() => trendGraphs().then((m) => ({ default: m.TestingFeeChart })));
+const CostImpactChart = lazy(() => trendGraphs().then((m) => ({ default: m.CostImpactChart })));
+const CumulativeBreachesChart = lazy(() => trendGraphs().then((m) => ({ default: m.CumulativeBreachesChart })));
 
 type IconName = Parameters<typeof Icon>[0]["name"];
 type Blurb = { icon: IconName; title: string; body?: string };
@@ -546,7 +556,9 @@ export default function Login() {
           {/* Left Column */}
           <div className="landing-hero-subsection" style={{ display: 'flex', flexDirection: 'column', gap: '48px' }}>
             <div className="landing-hero-chart" id="testing-fee">
-              <TestingFeeChart />
+              <Suspense fallback={<ChartPlaceholder height={520} />}>
+                <TestingFeeChart />
+              </Suspense>
             </div>
 
           </div>
@@ -640,11 +652,26 @@ export default function Login() {
           <StatStrip stats={DOCUMENTED_STATS} />
 
           <p className="landing-subheading">The trend, and the accountability gap</p>
+          {/* One boundary around all four rather than four separate ones:
+              they share a chunk, so they become ready simultaneously, and
+              four independently-popping placeholders would read as the
+              page glitching rather than as a section loading. */}
           <div className="landing-chart-grid">
-            <CumulativeBreachesChart />
-            <CostImpactChart />
-            <StalledCasesChart />
-            <AccountabilityChart />
+            <Suspense
+              fallback={
+                <>
+                  <ChartPlaceholder />
+                  <ChartPlaceholder />
+                  <ChartPlaceholder />
+                  <ChartPlaceholder />
+                </>
+              }
+            >
+              <CumulativeBreachesChart />
+              <CostImpactChart />
+              <StalledCasesChart />
+              <AccountabilityChart />
+            </Suspense>
           </div>
         </Reveal>
       </div>
