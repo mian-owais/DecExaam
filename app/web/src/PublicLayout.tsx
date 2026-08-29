@@ -2,6 +2,7 @@ import { Link, Outlet } from "react-router-dom";
 import Icon from "./components/Icon";
 import Layout from "./Layout";
 import { useRole } from "./role";
+import { useAutoRefresh } from "./useAutoRefresh";
 
 /**
  * Results and certificates are meant to be independently verifiable by
@@ -20,6 +21,12 @@ import { useRole } from "./role";
  * sit above it.
  */
 export default function PublicLayout() {
+  // Called unconditionally (before the early return below) since a
+  // logged-in visitor renders <Layout/> instead, which calls its own
+  // copy of this same hook -- an anonymous visitor here can never be on
+  // the exam-taking route anyway (RequireTaker guards it), so the
+  // exclusion pattern this hook checks just never matches in that case.
+  useAutoRefresh();
   const { role } = useRole();
   if (role !== null) return <Layout />;
 

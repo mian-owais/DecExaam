@@ -8,6 +8,7 @@ import { useValidatorHealth } from "./hooks";
 import { useLog } from "./log";
 import { loadRecentSession } from "./recentSession";
 import { useRole } from "./role";
+import { useAutoRefresh } from "./useAutoRefresh";
 
 function SidebarLink({
   to,
@@ -38,6 +39,7 @@ function SidebarLink({
 const NO_WALLET_ROUTE = /\/(join|take|results|certificate)(\/|$|\?)/;
 
 export default function Layout() {
+  useAutoRefresh();
   const healthy = useValidatorHealth();
   const { entries, toasts } = useLog();
   const { pda } = useParams();
