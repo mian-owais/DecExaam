@@ -336,6 +336,61 @@
   box-shadow: var(--l-shadow-hover);
 }
 
+/* Stand-in "photo" for each rotating incident -- a tone-tinted tile with
+   a large icon and a region caption, not a real photo, so nothing here
+   misrepresents an actual image as depicting a specific real event.
+   Reuses landing-news-fade (via the same key={index} remount trick as
+   the headline below) so the image and headline change in lockstep. */
+.landing-news-image {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 120px;
+  margin: -24px -24px 16px;
+  border-radius: var(--l-radius-sm) var(--l-radius-sm) 0 0;
+  animation: landing-news-fade 0.4s var(--l-ease);
+}
+
+.landing-news-image-tag {
+  position: absolute;
+  left: 12px;
+  bottom: 10px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.35);
+  color: #fff;
+  font-size: var(--l-text-2xs);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.landing-news-image-accent {
+  background: linear-gradient(135deg, #121b2b 0%, #1c2b46 100%);
+  color: #ffcc00;
+}
+
+.landing-news-image-success {
+  background: linear-gradient(135deg, #0f2a20 0%, #163b2c 100%);
+  color: #34d399;
+}
+
+.landing-news-image-warning {
+  background: linear-gradient(135deg, #2e2410 0%, #423313 100%);
+  color: #fbbf24;
+}
+
+.landing-news-image-danger {
+  background: linear-gradient(135deg, #2e1a1a 0%, #402222 100%);
+  color: #f87171;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing-news-image {
+    animation: none;
+  }
+}
+
 .landing-news-masthead {
   display: block;
   font-family: var(--font-sans);

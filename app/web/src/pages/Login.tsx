@@ -202,13 +202,25 @@ const ROOT_CAUSES: Blurb[] = [
   },
 ];
 
-type NewsItem = { headline: string; date: string; body: string; byline: string; readTime: string };
+type NewsItem = {
+  headline: string;
+  date: string;
+  body: string;
+  byline: string;
+  readTime: string;
+  region: string;
+  icon: IconName;
+  tone: Tone;
+};
 
 // Real, widely-reported incidents (India, the US, Nigeria, Pakistan),
 // told as a rotating "breaking news" clip -- a single frozen headline
 // undersold how often this actually happens. Byline names are
 // illustrative (this is a design mockup, not scraped journalism), the
-// incidents and figures are not.
+// incidents and figures are not. No actual news photos here either --
+// icon (with `region` as its caption) reuses the page's own hand-rolled
+// icon system rather than sourcing a real photo for a real incident and
+// implying it depicts that specific event.
 const BREAKING_NEWS_ITEMS: NewsItem[] = [
   {
     headline: "Paper leaks tarnish exam transparency",
@@ -216,6 +228,9 @@ const BREAKING_NEWS_ITEMS: NewsItem[] = [
     body: "Peshawar's leaked matric papers have left students, parents, and educators questioning the system's credibility.",
     byline: "Wisal Yousafzai",
     readTime: "2 min read",
+    region: "Peshawar, Pakistan",
+    icon: "fileX",
+    tone: "danger",
   },
   {
     headline: "NEET paper leaks before exam even starts",
@@ -223,6 +238,9 @@ const BREAKING_NEWS_ITEMS: NewsItem[] = [
     body: "India's medical entrance exam paper surfaced on Telegram hours before candidates sat down to write it.",
     byline: "Anjali Rao",
     readTime: "2 min read",
+    region: "India",
+    icon: "fileX",
+    tone: "danger",
   },
   {
     headline: "JEE Main paper sold for lakhs online",
@@ -230,6 +248,9 @@ const BREAKING_NEWS_ITEMS: NewsItem[] = [
     body: "Engineering entrance exam questions changed hands for ₹5–10 lakh before the test even began.",
     byline: "Rohan Mehta",
     readTime: "3 min read",
+    region: "India",
+    icon: "wallet",
+    tone: "warning",
   },
   {
     headline: "Vyapam scam exposes exam-fraud network",
@@ -237,6 +258,9 @@ const BREAKING_NEWS_ITEMS: NewsItem[] = [
     body: "Thousands of fraudulent admissions and government-job placements traced back to a single testing body.",
     byline: "Priya Nair",
     readTime: "4 min read",
+    region: "Madhya Pradesh, India",
+    icon: "route",
+    tone: "accent",
   },
   {
     headline: "Admissions bribery scheme unravels in US",
@@ -244,6 +268,9 @@ const BREAKING_NEWS_ITEMS: NewsItem[] = [
     body: "One consultant bribed proctors and coaches to fix SAT/ACT scores for wealthy families nationwide.",
     byline: "Daniel Cho",
     readTime: "3 min read",
+    region: "United States",
+    icon: "alert",
+    tone: "warning",
   },
   {
     headline: "WAEC officials caught altering results",
@@ -251,6 +278,9 @@ const BREAKING_NEWS_ITEMS: NewsItem[] = [
     body: "An investigation found examination-board staff in Nigeria changing scores after papers were already marked.",
     byline: "Ngozi Eze",
     readTime: "2 min read",
+    region: "Nigeria",
+    icon: "edit",
+    tone: "danger",
   },
 ];
 
@@ -267,9 +297,13 @@ function BreakingNewsCard() {
 
   return (
     <div className="landing-news-card" role="group" aria-label="Recent exam-fraud incidents, rotating every few seconds">
+      <div className={`landing-news-image landing-news-image-${item.tone}`} key={`image-${index}`}>
+        <Icon name={item.icon} size={32} />
+        <span className="landing-news-image-tag">{item.region}</span>
+      </div>
       <span className="landing-news-masthead">Breaking news</span>
       <span className="landing-news-date">{item.date}</span>
-      <p className="landing-news-headline" key={index}>
+      <p className="landing-news-headline" key={`headline-${index}`}>
         {item.headline}
       </p>
       <p className="landing-news-body">{item.body}</p>
