@@ -424,15 +424,15 @@ const CostImpactChart: React.FC = () => {
 
       <div className="chart-footer">
         <div className="chart-stat danger">
-          <span className="stat-label">India, 15-yr total:</span>
+          <span className="stat-label">India total:</span>
           <span className="stat-value">$3.01B</span>
         </div>
         <div className="chart-stat">
-          <span className="stat-label">United States, 15-yr total:</span>
+          <span className="stat-label">United States total:</span>
           <span className="stat-value">$0.94B</span>
         </div>
         <div className="chart-stat">
-          <span className="stat-label">China, 15-yr total:</span>
+          <span className="stat-label">China total:</span>
           <span className="stat-value">$0.79B</span>
         </div>
       </div>
