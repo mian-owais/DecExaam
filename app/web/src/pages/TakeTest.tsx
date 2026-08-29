@@ -146,6 +146,17 @@ export default function TakeTest() {
   const [marked, setMarked] = useState<Set<number>>(new Set());
   const [showReviewModal, setShowReviewModal] = useState(false);
   const initialized = useRef(false);
+  const questionNavRef = useRef<HTMLDivElement>(null);
+
+  // The nav is now a single scrollable row instead of a wrapping grid, so
+  // jumping to a question (Skip, a saved answer advancing, or a click far
+  // down the list) can leave the newly-current button scrolled out of
+  // view -- bring it back into the visible strip each time it changes.
+  useEffect(() => {
+    questionNavRef.current
+      ?.querySelector(".current")
+      ?.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
+  }, [currentIndex]);
 
   useEffect(() => {
     if (!studentKeypair) return;
@@ -546,7 +557,7 @@ export default function TakeTest() {
               <span><span className="question-nav-dot marked" /> Marked for review</span>
               <span><span className="question-nav-dot" /> Not visited</span>
             </div>
-            <div className="question-nav">
+            <div className="question-nav" ref={questionNavRef}>
               {questions.map((_, i) => {
                 const classes = [
                   i === currentIndex ? "current" : "",

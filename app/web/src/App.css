@@ -1399,10 +1399,20 @@ ul.log li:first-child {
 /* Question navigator (Take test)                                         */
 /* ---------------------------------------------------------------------- */
 
+/* A single scrollable row rather than a wrapping grid -- on a phone a
+   40-question grid used to run to 5+ rows and push the actual question
+   text below the fold before a student had even started reading it. */
 .question-nav {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+
+.question-nav::-webkit-scrollbar {
+  display: none;
 }
 
 .question-nav button {
@@ -1415,6 +1425,7 @@ ul.log li:first-child {
   border: 1px solid var(--border);
   box-shadow: none;
   font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
 }
 
 .question-nav button:hover:not(:disabled) {
