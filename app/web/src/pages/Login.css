@@ -205,7 +205,7 @@
 .landing-hero {
   max-width: var(--l-container-max);
   margin: 0 auto;
-  padding: 16px 24px 16px;
+  padding: 16px 24px 8px;
   /* Decreased top padding to pull everything up */
 }
 
@@ -214,7 +214,7 @@
   display: flex;
   flex-direction: column;
   justify-content: center;
-  padding-bottom: 24px;
+  padding-bottom: 8px;
 }
 
 .landing-hero-main {
@@ -1043,9 +1043,12 @@
 /* How it works sits directly above the cost estimator's own margin-top +
    padding-top (see .landing-hero-subsections) -- the two combined made
    for a much bigger gap here than the page's usual band-to-band rhythm.
-   Trims just this section's own bottom, leaving its top (spacing from
-   the hero above it) untouched. */
+   Trims this section's own bottom for that reason. Its top is trimmed
+   too, separately -- the hero above it already carries its own bottom
+   padding plus the centered hero-window's, so the default 48px on top
+   of that read as a large dead zone under the Launch button. */
 #how-it-works {
+  padding-top: 20px;
   padding-bottom: 24px;
 }
 
