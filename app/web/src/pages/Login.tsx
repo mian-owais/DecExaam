@@ -160,8 +160,8 @@ const GUARANTEES: Blurb[] = [
     title: "Public audit trail",
   },
   {
-    icon: "users",
-    title: "No wallet for students",
+    icon: "shield",
+    title: "Independently verifiable certificates",
   },
   {
     icon: "zap",
