@@ -257,7 +257,14 @@
 
 .landing-hero-right {
   flex: 1 1 0;
-  min-width: 0;
+  /* .landing-hero-left is content-driven (flex: 0 1 auto, ~420px from the
+     breaking-news card) while this column just takes "whatever's left" --
+     with min-width:0 that remainder shrinks continuously as the viewport
+     narrows, with no floor, so right around 510-620px it was measured
+     collapsing to as little as 4px wide (found while auditing
+     responsiveness) before the row was narrow enough to actually wrap.
+     A real minimum forces the wrap to happen first instead. */
+  min-width: 300px;
   display: flex;
   flex-direction: column;
 }
