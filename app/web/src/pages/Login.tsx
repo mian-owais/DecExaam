@@ -185,32 +185,26 @@ const ROOT_CAUSES: Blurb[] = [
   {
     icon: "database",
     title: "Centralized Control",
-    body: "One office, one server, one administrator -- a single point of control is a single point of failure.",
   },
   {
     icon: "fileX",
     title: "Question Paper Leakage",
-    body: "The paper is encrypted client-side and the key stays withheld until the exam actually opens -- nothing to leak early.",
   },
   {
     icon: "edit",
     title: "Data Tampering",
-    body: "The answer key and every result are committed on-chain before anyone can act on them -- a change afterward is detectable, not deniable.",
   },
   {
     icon: "eyeOff",
     title: "Lack of Transparency",
-    body: "Every commitment, reveal, and score is public and independently verifiable -- not a claim anyone has to take on trust.",
   },
   {
     icon: "activity",
     title: "Lack of Accountability",
-    body: "Registration, unlock, reveal, and scoring are all permanently recorded on-chain, tied to a signer, and checkable by anyone.",
   },
   {
     icon: "users",
     title: "Poor Segregation of Duties",
-    body: "Unlocking and revealing the answer key each require a configured threshold of signers -- no single person can act alone.",
   },
 ];
 
