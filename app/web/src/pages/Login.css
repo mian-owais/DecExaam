@@ -632,6 +632,15 @@
   box-shadow: var(--l-shadow-ring-hover);
 }
 
+/* --l-ink is a dark, near-black token meant for this page's light bands --
+   Guide.tsx's "Back to home" sits on .landing-nav's own dark background
+   instead (same navy as --l-ink itself), which made the button's text
+   exactly as dark as the bar behind it: an invisible label inside a
+   perfectly visible border. */
+.landing-nav .landing-btn-outline {
+  color: var(--nav-text);
+}
+
 .landing .landing-btn-sm {
   padding: 8px 16px;
   font-size: 0.8rem;
