@@ -141,15 +141,23 @@
 }
 
 .stat-label {
-  font-size: 1.0rem;
+  font-size: 0.8rem;
   font-weight: 700;
   color: var(--l-ink-soft);
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.03em;
+  line-height: 1.3;
+  /* Reserves room for a two-line label (e.g. "United States total:")
+     so the value below always sits at the same offset as a card whose
+     label fits on one line -- without this, values drift out of
+     alignment across a row depending on each label's wrap. */
+  min-height: 2.6em;
+  display: flex;
+  align-items: flex-end;
 }
 
 .stat-value {
-  font-size: 1.6rem;
+  font-size: 1.25rem;
   font-weight: 700;
   color: var(--l-ink);
   letter-spacing: -0.01em;
