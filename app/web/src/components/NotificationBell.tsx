@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import Icon from "./Icon";
 import { useStudentAuth } from "../studentAuth";
+import { usePoll } from "../usePoll";
 import { fetchNotifications, markNotificationRead, type StudentNotification } from "../testListingApi";
 
 /**
@@ -26,6 +27,15 @@ export default function NotificationBell() {
   useEffect(() => {
     if (student) refresh();
   }, [student]);
+
+  // Notifications are the other half of the same problem as the request
+  // list on StudentDashboard: they are written server-side by someone else
+  // (a teacher approving or rejecting), so fetching once on mount meant the
+  // bell silently stayed empty until the page happened to reload. Another
+  // plain Postgres read, so polling it costs no Solana RPC credits. 30s
+  // rather than 15 -- this is an ambient badge, not the thing the student
+  // is watching for.
+  usePoll(refresh, 30_000, !!student);
 
   useEffect(() => {
     if (!open) return;

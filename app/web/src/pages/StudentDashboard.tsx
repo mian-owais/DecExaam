@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useStudentAuth } from "../studentAuth";
+import { usePoll } from "../usePoll";
 import { KeyValueList, KeyValueRow } from "../components/KeyValue";
 import { ID_TYPE_LABEL } from "../idFormat";
 import { maskId } from "../idMask";
 import EmptyState from "../components/EmptyState";
+import Icon from "../components/Icon";
 import Skeleton from "../components/Skeleton";
 import Badge from "../components/Badge";
 import StatusBadge from "../components/StatusBadge";
@@ -30,7 +32,24 @@ export default function StudentDashboard() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
 
-  const refresh = useCallback(() => {
+  // Split deliberately from refreshOpenTests below. This one is a single
+  // Postgres read behind a Vercel Function -- no Solana RPC, so no Helius
+  // credits -- which is what makes it safe to poll every 15s. It is also
+  // the only thing on this page that changes without the student doing
+  // anything: a teacher approving their request flips Pending -> Registered
+  // server-side, and before this the student only saw that when the whole
+  // page happened to reload.
+  const refreshMyRequests = useCallback(() => {
+    fetchMyRequests()
+      .then(setMyRequests)
+      .catch(() => setMyRequests([]));
+  }, []);
+
+  // The open-tests list, by contrast, calls listTestSessions() -- a
+  // getProgramAccounts scan, the most credit-expensive call the app makes.
+  // Fetched once on mount, never on a timer: new tests appear on the order
+  // of days, not seconds.
+  const refreshOpenTests = useCallback(() => {
     listTestSessions()
       .then(async (sessions) => {
         const listings = await fetchAllTestListings();
@@ -45,10 +64,12 @@ export default function StudentDashboard() {
         setOpenTests(merged);
       })
       .catch(() => setOpenTests([]));
-    fetchMyRequests()
-      .then(setMyRequests)
-      .catch(() => setMyRequests([]));
   }, []);
+
+  const refresh = useCallback(() => {
+    refreshOpenTests();
+    refreshMyRequests();
+  }, [refreshOpenTests, refreshMyRequests]);
 
   useEffect(() => {
     if (!loading && !student) navigate("/student/login");
@@ -57,6 +78,10 @@ export default function StudentDashboard() {
   useEffect(() => {
     if (student) refresh();
   }, [student, refresh]);
+
+  // 15s, plus an immediate re-read whenever the tab regains focus, so a
+  // teacher's approval lands without the student reloading anything.
+  usePoll(refreshMyRequests, 15_000, !!student);
 
   if (loading) {
     return (
@@ -81,12 +106,29 @@ export default function StudentDashboard() {
   const pendingCount = (myRequests ?? []).filter((r) => r.status === "pending").length;
   const registeredCount = (myRequests ?? []).filter((r) => r.status === "approved").length;
 
-  // Nearest future registered test -- the dashboard's "what's next" highlight.
+  // The dashboard's "what's next" highlight: the registered test the student
+  // should be looking at right now.
+  //
+  // Includes tests that have already started, not only future ones. The
+  // filter used to be `startTime > now`, which meant the card vanished at
+  // the exact moment the exam opened -- precisely when the student needs
+  // the shortcut into it -- leaving them to scroll down and hunt for the
+  // "take test" link in the requests table.
+  //
+  // A live exam sorts ahead of anything merely scheduled; among the rest,
+  // soonest first.
   const upcoming = (myRequests ?? [])
     .filter((r) => r.status === "approved")
     .map((r) => ({ request: r, test: (openTests ?? []).find((t) => t.pda === r.testPda) }))
-    .filter((u): u is { request: MyRequest; test: OpenTest } => !!u.test && u.test.startTime * 1000 > Date.now())
-    .sort((a, b) => a.test.startTime - b.test.startTime)[0];
+    .filter(
+      (u): u is { request: MyRequest; test: OpenTest } =>
+        !!u.test && (u.test.onChainStatus === "unlocked" || u.test.startTime * 1000 > Date.now())
+    )
+    .sort((a, b) => {
+      const liveA = a.test.onChainStatus === "unlocked" ? 0 : 1;
+      const liveB = b.test.onChainStatus === "unlocked" ? 0 : 1;
+      return liveA - liveB || a.test.startTime - b.test.startTime;
+    })[0];
 
   const handleCancel = async (id: string) => {
     setBusyId(id);
@@ -129,21 +171,53 @@ export default function StudentDashboard() {
         <StatCard icon="award" tone="success" value={myRequests === null ? "..." : registeredCount} label="Registered tests" />
       </div>
 
-      {upcoming && (
-        <section className="card">
-          <h2>Your next test</h2>
-          <div className="test-card-title-row">
-            <div>
-              <p style={{ margin: "0 0 4px", fontWeight: 700, fontSize: "1rem" }}>{upcoming.test.listing.title}</p>
-              <p className="hint" style={{ margin: 0 }}>
-                {upcoming.test.listing.creatorOrgName && `${upcoming.test.listing.creatorOrgName} -- `}
-                Starts {new Date(upcoming.test.startTime * 1000).toLocaleString()}
-              </p>
-            </div>
-            <StatusBadge status={upcoming.request.status} />
-          </div>
-        </section>
-      )}
+      {upcoming &&
+        (() => {
+          // A roll number is what the exam page identifies the student by,
+          // so without one there is nowhere to link to -- the card stays
+          // static rather than offering a button that goes nowhere.
+          const live = upcoming.test.onChainStatus === "unlocked";
+          const roll = upcoming.request.rollNumber;
+          const href = roll === null ? null : `/session/${upcoming.request.testPda}/take?roll=${roll}`;
+
+          const body = (
+            <>
+              <div className="next-test-main">
+                <div>
+                  <p className="next-test-title">{upcoming.test.listing.title}</p>
+                  <p className="hint" style={{ margin: 0 }}>
+                    {upcoming.test.listing.creatorOrgName && `${upcoming.test.listing.creatorOrgName} -- `}
+                    {live ? "In progress now" : `Starts ${new Date(upcoming.test.startTime * 1000).toLocaleString()}`}
+                  </p>
+                </div>
+                <StatusBadge status={upcoming.request.status} />
+              </div>
+              {href && (
+                <span className={`next-test-cta${live ? " next-test-cta-live" : ""}`}>
+                  {live ? "Take test now" : "Open test"}
+                  <Icon name="arrowRight" size={16} />
+                </span>
+              )}
+            </>
+          );
+
+          return (
+            <section className="card next-test">
+              <h2>Your next test</h2>
+              {/* A real <Link>, not a click handler on the card: it has to
+                  be reachable by keyboard, openable in a new tab, and
+                  announced as a link. The whole card is the target so it
+                  is hard to miss on a phone. */}
+              {href ? (
+                <Link to={href} className="next-test-link">
+                  {body}
+                </Link>
+              ) : (
+                <div className="next-test-link next-test-link-static">{body}</div>
+              )}
+            </section>
+          );
+        })()}
 
       <section className="card">
         <h2>Currently open tests</h2>

@@ -4208,3 +4208,102 @@ th {
   flex-wrap: wrap;
   gap: var(--space-tight);
 }
+
+/* ---------------------------------------------------------------------- */
+/* "Your next test" shortcut (StudentDashboard)                           */
+/* ---------------------------------------------------------------------- */
+
+/*
+ * The whole card is one tap target into the exam. It exists because the
+ * only other way in was the "take test" link buried in the requests table
+ * further down the page -- on a phone that is a scroll and a hunt, at the
+ * one moment a student is least inclined to do either.
+ */
+.next-test-link {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-compact);
+  padding: var(--space-compact);
+  margin: calc(var(--space-compact) * -1);
+  border-radius: var(--radius-md);
+  text-decoration: none;
+  color: inherit;
+  transition: background 0.15s var(--ease), transform 0.12s var(--ease);
+}
+
+/* Hover is a desktop-only affordance; the arrow and the filled CTA below
+   are what signal "this does something" on touch, where nothing hovers. */
+a.next-test-link:hover {
+  background: var(--surface-2);
+}
+
+a.next-test-link:active {
+  transform: scale(0.995);
+}
+
+/* No roll number yet, so nowhere to link -- render the same layout without
+   any of the interactive affordances. */
+.next-test-link-static {
+  cursor: default;
+}
+
+.next-test-main {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-compact);
+}
+
+.next-test-title {
+  margin: 0 0 var(--space-micro);
+  font-weight: 700;
+  font-size: var(--text-md);
+  color: var(--text);
+}
+
+/* Reads as a button without being one -- the <a> around it is already the
+   control, and nesting a real button inside a link is invalid. */
+.next-test-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-tight);
+  align-self: flex-start;
+  min-height: var(--tap-min);
+  padding: 0 var(--space-md);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+/* A live exam gets the full-strength treatment: this is the one thing on
+   the page the student should be tapping, and time is running. */
+.next-test-cta-live {
+  background: var(--accent-gradient);
+  border-color: transparent;
+  color: #fff;
+  box-shadow: 0 6px 16px -8px rgba(37, 99, 235, 0.35);
+}
+
+a.next-test-link:hover .next-test-cta {
+  border-color: var(--border-strong);
+}
+
+/* Full width on a phone, where a left-aligned button next to empty space
+   reads as an afterthought rather than the primary action. */
+@media (max-width: 640px) {
+  .next-test-cta {
+    align-self: stretch;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .next-test-link,
+  a.next-test-link:active {
+    transition: none;
+    transform: none;
+  }
+}
