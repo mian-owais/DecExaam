@@ -14,7 +14,15 @@ import { useLocation } from "react-router-dom";
 // answer is no, waits for the next tick instead of clobbering work in
 // progress. A deferred reload is cheap (the data is stale for another
 // minute); a reload that eats a half-written question paper is not.
-const REFRESH_INTERVAL_MS = 60_000;
+// 5 minutes, not 1. Every tick is a full page reload, so it re-runs each
+// page's mount-time fetches -- on the session dashboard that means a
+// filtered getProgramAccounts for the roster plus another for the stats,
+// the most credit-expensive calls the app makes, once a minute forever.
+// The data that genuinely moves during an exam (session state, submissions)
+// is polled directly by useTestSessionState every 6s and does not depend on
+// this at all; what this backstops is slower-moving material like a roster
+// or a listing, where a five-minute staleness window is unnoticeable.
+const REFRESH_INTERVAL_MS = 300_000;
 
 // Routes where a reload is *never* acceptable, regardless of what the
 // heuristics below think:

@@ -127,12 +127,13 @@ function McqEditor({
     <div>
       {options.map((opt, i) => (
         <div className="row wrap" key={i} style={{ marginBottom: 6 }}>
-          <input
-            type="radio"
-            checked={correctOptionIndex === i}
-            onChange={() => onChange(options, i)}
-            title="correct answer"
-          />
+          <label className="tap-target" title="correct answer" aria-label={`Mark option ${i + 1} as the correct answer`}>
+            <input
+              type="radio"
+              checked={correctOptionIndex === i}
+              onChange={() => onChange(options, i)}
+            />
+          </label>
           <textarea
             rows={1}
             className="answer-input"

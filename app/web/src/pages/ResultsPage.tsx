@@ -315,7 +315,7 @@ export default function ResultsPage() {
                   </Link>
                 </p>
               )}
-              <div className="table-scroll">
+              <div className="table-scroll table-cards">
                 <table>
                   <thead>
                     <tr>
@@ -335,10 +335,10 @@ export default function ResultsPage() {
                       );
                       return (
                         <tr key={i}>
-                          <td>Q{i + 1}</td>
-                          <td>{q.prompt}</td>
-                          <td>{describeRawAnswer(q, raw)}</td>
-                          <td>
+                          <td data-label="#">Q{i + 1}</td>
+                          <td data-label="Question">{q.prompt}</td>
+                          <td data-label="Your answer">{describeRawAnswer(q, raw)}</td>
+                          <td data-label="Result">
                             <Badge tone={correct ? "success" : "danger"}>{correct ? "correct" : "incorrect"}</Badge>
                           </td>
                         </tr>
@@ -372,7 +372,7 @@ export default function ResultsPage() {
             <EmptyState icon="users" title="No students registered" description="No one was registered for this test." />
           )}
           {!classResultsLoading && classResults && classResults.length > 0 && (
-            <div className="table-scroll">
+            <div className="table-scroll table-cards">
               <table>
                 <thead>
                   <tr>
@@ -387,9 +387,9 @@ export default function ResultsPage() {
                     const pct = r.scored && r.questionCount > 0 ? (r.score ?? 0) / r.questionCount : null;
                     return (
                       <tr key={r.rollNumber}>
-                        <td>{r.rollNumber}</td>
-                        <td>{r.name}</td>
-                        <td>
+                        <td data-label="Roll No.">{r.rollNumber}</td>
+                        <td data-label="Student name">{r.name}</td>
+                        <td data-label="Score">
                           {r.scored && pct !== null ? (
                             <Badge tone={scoreTone(pct)}>
                               {r.score}/{r.questionCount} · {Math.round(pct * 100)}%
@@ -492,7 +492,7 @@ export default function ResultsPage() {
               </KeyValueList>
 
               {questions && (
-                <div className="table-scroll" style={{ marginTop: 14 }}>
+                <div className="table-scroll table-cards" style={{ marginTop: 14 }}>
                   <table>
                     <thead>
                       <tr>
@@ -504,9 +504,9 @@ export default function ResultsPage() {
                     <tbody>
                       {questions.map((q, i) => (
                         <tr key={i}>
-                          <td>Q{i + 1}</td>
-                          <td>{q.prompt}</td>
-                          <td className="mono">
+                          <td data-label="#">Q{i + 1}</td>
+                          <td data-label="Question">{q.prompt}</td>
+                          <td className="mono" data-label="Accepted answer(s)">
                             {session.revealedAnswerKey[i]?.accepted.map((a) => toHex(a)).join(" or ")}
                           </td>
                         </tr>

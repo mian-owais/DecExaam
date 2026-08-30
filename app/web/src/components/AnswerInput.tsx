@@ -15,7 +15,7 @@ export default function AnswerInput({
     return (
       <div>
         {question.options.map((opt, i) => (
-          <label key={i} className="row" style={{ marginBottom: 6 }}>
+          <label key={i} className="row exam-answer-option" style={{ marginBottom: 6 }}>
             <input
               type="radio"
               disabled={disabled}
@@ -32,7 +32,7 @@ export default function AnswerInput({
   if (question.type === "trueFalse" && answer.type === "trueFalse") {
     return (
       <div className="row wrap">
-        <label className="row">
+        <label className="row exam-answer-option">
           <input
             type="radio"
             disabled={disabled}
@@ -41,7 +41,7 @@ export default function AnswerInput({
           />{" "}
           True
         </label>
-        <label className="row">
+        <label className="row exam-answer-option">
           <input
             type="radio"
             disabled={disabled}

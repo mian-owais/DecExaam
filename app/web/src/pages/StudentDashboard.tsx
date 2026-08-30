@@ -216,7 +216,7 @@ export default function StudentDashboard() {
           />
         )}
         {myRequests !== null && myRequests.length > 0 && (
-          <div className="table-scroll">
+          <div className="table-scroll table-cards">
             <table>
               <thead>
                 <tr>
@@ -229,11 +229,11 @@ export default function StudentDashboard() {
               <tbody>
                 {myRequests.map((r) => (
                   <tr key={r.id}>
-                    <td>{r.title ?? r.testPda}</td>
-                    <td>
+                    <td data-label="Test">{r.title ?? r.testPda}</td>
+                    <td data-label="Status">
                       <StatusBadge status={r.status} />
                     </td>
-                    <td className="hint">{new Date(r.requestedAt).toLocaleString()}</td>
+                    <td className="hint" data-label="Requested">{new Date(r.requestedAt).toLocaleString()}</td>
                     <td>
                       <span className="row" style={{ gap: 10 }}>
                         {r.status === "approved" && r.rollNumber !== null && (

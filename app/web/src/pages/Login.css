@@ -73,6 +73,7 @@
   --l-shadow-ring-hover: 0 0 0 3px rgba(109, 94, 248, 0.15);
 
   min-height: 100vh;
+  min-height: 100dvh;
   width: 100%;
   background: var(--l-bg);
   color: var(--l-ink);
@@ -211,6 +212,7 @@
 
 .landing-hero-window {
   min-height: calc(100vh - 160px);
+  min-height: calc(100dvh - 160px);
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -967,7 +969,7 @@
   height: 20px;
 }
 
-@media (max-width: 700px) {
+@media (max-width: 640px) {
   .landing-trust-header {
     display: none;
   }
@@ -1165,7 +1167,7 @@
 
 /* Scales down further on narrower screens, same reasoning as the base
    rule above -- less width/height to spend on a small viewport. */
-@media (max-width: 700px) {
+@media (max-width: 640px) {
   .landing-band {
     padding: 32px 24px;
   }
@@ -1193,7 +1195,7 @@
   padding-top: 16px;
 }
 
-@media (max-width: 700px) {
+@media (max-width: 640px) {
   .landing-band:not(.landing-band-alt):has(+ .landing-band:not(.landing-band-alt)) {
     padding-bottom: 12px;
   }
@@ -1394,7 +1396,7 @@
   align-items: stretch;
 }
 
-@media (max-width: 700px) {
+@media (max-width: 640px) {
   .landing-chart-grid {
     grid-template-columns: 1fr;
   }
@@ -1575,7 +1577,7 @@
   margin-top: 8px;
 }
 
-@media (min-width: 960px) {
+@media (min-width: 1024px) {
   .guide-columns {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
@@ -1698,7 +1700,7 @@
 
 .landing-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
   gap: 16px;
 }
 
@@ -1711,13 +1713,13 @@
   grid-template-columns: 1fr;
 }
 
-@media (min-width: 620px) {
+@media (min-width: 640px) {
   .landing-grid-4 {
     grid-template-columns: repeat(2, 1fr);
   }
 }
 
-@media (min-width: 1020px) {
+@media (min-width: 1024px) {
   .landing-grid-4 {
     grid-template-columns: repeat(4, 1fr);
   }

@@ -186,7 +186,12 @@ export default function TeacherRegistrationRequests() {
               </button>
             </div>
 
-            <div className="table-scroll">
+            {/* table-cards: below 640px each row renders as a stacked
+                card instead of a squeezed eleven-column scroller. The
+                secondary columns are dropped there (see .col-secondary in
+                App.css) -- tapping the row still opens the drawer with
+                the complete record. */}
+            <div className="table-scroll table-cards">
               <table>
                 <thead>
                   <tr>
@@ -207,22 +212,28 @@ export default function TeacherRegistrationRequests() {
                   {data.items.map((row) => (
                     <tr key={row.id} className="table-row-clickable" onClick={() => setOpenCandidate(row)}>
                       <td onClick={(e) => e.stopPropagation()}>
-                        <input
-                          type="checkbox"
-                          checked={selected.has(row.id)}
-                          disabled={row.status !== "pending"}
-                          onChange={() => toggleSelect(row)}
-                        />
+                        {/* The label is the tap target -- a bare 20px
+                            checkbox sits inside a row that opens a drawer
+                            on tap, so a near miss opens the drawer instead
+                            of selecting the candidate. See .tap-target. */}
+                        <label className="tap-target" aria-label={`Select ${row.fullName}`}>
+                          <input
+                            type="checkbox"
+                            checked={selected.has(row.id)}
+                            disabled={row.status !== "pending"}
+                            onChange={() => toggleSelect(row)}
+                          />
+                        </label>
                       </td>
-                      <td>{row.fullName}</td>
-                      <td className="hint">{row.guardianName}</td>
-                      <td className="mono">{row.idNumberMasked}</td>
-                      <td className="hint">{row.countryResidence}</td>
-                      <td className="hint">{row.email}</td>
-                      <td className="hint">{row.mobile}</td>
-                      <td className="hint">{row.institution}</td>
-                      <td className="hint">{new Date(row.requestedAt).toLocaleDateString()}</td>
-                      <td>
+                      <td data-label="Candidate">{row.fullName}</td>
+                      <td className="hint col-secondary" data-label="Guardian">{row.guardianName}</td>
+                      <td className="mono cell-nowrap" data-label="ID">{row.idNumberMasked}</td>
+                      <td className="hint col-secondary" data-label="Country">{row.countryResidence}</td>
+                      <td className="hint col-secondary" data-label="Email">{row.email}</td>
+                      <td className="hint col-secondary" data-label="Mobile">{row.mobile}</td>
+                      <td className="hint col-secondary" data-label="Institution">{row.institution}</td>
+                      <td className="hint" data-label="Requested">{new Date(row.requestedAt).toLocaleDateString()}</td>
+                      <td data-label="Status">
                         <StatusBadge status={row.status} />
                       </td>
                       <td onClick={(e) => e.stopPropagation()}>

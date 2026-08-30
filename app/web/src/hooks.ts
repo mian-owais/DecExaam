@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import * as anchor from "@coral-xyz/anchor";
 import type { PublicKey } from "@solana/web3.js";
 import { useConnection } from "@solana/wallet-adapter-react";
-import { chainTime, readOnlyProgram, submissionPda } from "./solana";
+import { chainTime, connection as rpcConnection, readOnlyProgram, submissionPda } from "./solana";
 
 export type QuestionAnswerKeyAccount = {
   accepted: Buffer[];
@@ -66,7 +66,10 @@ export function useValidatorHealth(): boolean | null {
         .then(() => setHealthy(true))
         .catch(() => setHealthy(false));
     check();
-    const interval = setInterval(check, 5000);
+    // 30s, not 5s. This drives a status pill that says "connected" or
+    // "unreachable" -- nobody is watching it change. At 5s it was 720 RPC
+    // calls an hour on every page in the app, for a two-word label.
+    const interval = setInterval(check, 30_000);
     return () => clearInterval(interval);
   }, [connection]);
 
@@ -88,12 +91,27 @@ export function useBalance(publicKey: PublicKey | null): number | null {
         .then(setBalance)
         .catch(() => {});
     refresh();
-    const interval = setInterval(refresh, 4000);
+    // A wallet balance changes when its owner signs something, which they
+    // did deliberately and already know about; it does not need re-reading
+    // every four seconds.
+    const interval = setInterval(refresh, 30_000);
     return () => clearInterval(interval);
   }, [connection, publicKey]);
 
   return balance;
 }
+
+// How often the session poller runs. 6s rather than the original 2s: this
+// hook is mounted on the three busiest pages (TakeTest, SessionDashboard,
+// ResultsPage) and nothing it watches changes faster than a human can act.
+// At 2s a single student sitting a one-hour exam cost ~7,900 RPC calls, so
+// one 30-candidate exam ran to roughly a quarter of a 1M monthly credit
+// allowance; the whole hook now costs about a twelfth of that.
+const POLL_INTERVAL_MS = 6_000;
+
+// Re-read the chain clock every Nth poll (10 x 6s = once a minute) instead
+// of on every one. See the comment at the call site.
+const CLOCK_SYNC_EVERY = 10;
 
 /**
  * Polls a TestSession (and, if `candidate` is given, its CandidateSubmission)
@@ -135,35 +153,77 @@ export function useTestSessionState(sessionPda: PublicKey | null, candidate: Pub
     if (!sessionPda) return;
 
     let cancelled = false;
-    const poll = async () => {
+    // Counts polls so the chain clock can be re-read on only some of them
+    // (see CLOCK_SYNC_EVERY).
+    let tick = 0;
+
+    const poll = async (force = false) => {
+      const subPda = candidate ? submissionPda(sessionPda, candidate) : null;
+      const keys = subPda ? [sessionPda, subPda] : [sessionPda];
+
+      // One getMultipleAccounts rather than two separate .fetch() calls.
+      // Anchor's per-account fetch helpers each cost a round trip; the two
+      // accounts are always wanted together, so they may as well arrive
+      // together. Decoded through the program's own coder, which is what
+      // .fetch() does internally once the bytes are in hand.
       try {
-        const acc = await readOnlyProgram.account.testSession.fetch(sessionPda);
-        if (!cancelled) setSession(acc as unknown as TestSessionAccount);
+        const infos = await rpcConnection.getMultipleAccountsInfo(keys);
+        if (!cancelled) {
+          if (infos[0]) {
+            try {
+              setSession(
+                readOnlyProgram.coder.accounts.decode("testSession", infos[0].data) as unknown as TestSessionAccount
+              );
+            } catch {
+              // present but undecodable -- leave the last good value alone
+            }
+          }
+          if (subPda) {
+            let next: CandidateSubmissionAccount | null = null;
+            if (infos[1]) {
+              try {
+                next = readOnlyProgram.coder.accounts.decode(
+                  "candidateSubmission",
+                  infos[1].data
+                ) as unknown as CandidateSubmissionAccount;
+              } catch {
+                next = null;
+              }
+            }
+            setSubmission(next);
+          }
+        }
       } catch {
-        // not created yet
+        // RPC unreachable -- keep whatever was last known rather than
+        // blanking the page mid-exam.
       }
-      if (candidate) {
+
+      // The chain clock is only re-read occasionally. TakeTest.tsx already
+      // runs a 1s local ticker seeded from this value (see `localNow`
+      // there), so polling it every tick bought nothing but bought it at
+      // two RPC calls a time -- getSlot plus getBlockTime were half of
+      // everything this hook spent. Drift between syncs is a second or two
+      // on a display-only countdown; the program itself gates on its own
+      // clock regardless of what the browser shows.
+      if (force || tick % CLOCK_SYNC_EVERY === 0) {
         try {
-          const subPda = submissionPda(sessionPda, candidate);
-          const acc = await readOnlyProgram.account.candidateSubmission.fetch(subPda);
-          if (!cancelled) setSubmission(acc as unknown as CandidateSubmissionAccount);
+          const t = await chainTime();
+          if (!cancelled) setNow(t);
         } catch {
-          if (!cancelled) setSubmission(null);
+          // ignore
         }
       }
-      try {
-        const t = await chainTime();
-        if (!cancelled) setNow(t);
-      } catch {
-        // ignore
-      }
+      tick += 1;
       if (!cancelled) setLoaded(true);
     };
     pollRef.current = () => {
-      poll();
+      // An out-of-band refresh follows a mutation the user just made, so it
+      // re-syncs the clock too rather than waiting for the next scheduled
+      // sync.
+      poll(true);
     };
-    poll();
-    const interval = setInterval(poll, 2000);
+    poll(true);
+    const interval = setInterval(poll, POLL_INTERVAL_MS);
     return () => {
       cancelled = true;
       clearInterval(interval);

@@ -205,7 +205,7 @@ export default function CreatorDashboard() {
           />
         )}
         {sessions !== null && sessions.length > 0 && (
-          <div className="table-scroll">
+          <div className="table-scroll table-cards">
             <table className="sessions-table">
               <colgroup>
                 <col style={{ width: "34%" }} />
@@ -230,11 +230,11 @@ export default function CreatorDashboard() {
                   const status = statusLabel(s.account.status);
                   return (
                     <tr key={key}>
-                      <td>{s.account.name || <span className="hint">(unnamed test)</span>}</td>
-                      <td>
+                      <td data-label="Test">{s.account.name || <span className="hint">(unnamed test)</span>}</td>
+                      <td data-label="Status">
                         <StatusBadge status={status} />
                       </td>
-                      <td>
+                      <td data-label="Registered">
                         {stat === undefined ? (
                           "…"
                         ) : stat === "error" ? (
@@ -243,7 +243,7 @@ export default function CreatorDashboard() {
                           `${stat.registered} registered`
                         )}
                       </td>
-                      <td>{stat === undefined ? "…" : stat === "error" ? "-" : `${stat.certificatesIssued} certified`}</td>
+                      <td data-label="Certified">{stat === undefined ? "…" : stat === "error" ? "-" : `${stat.certificatesIssued} certified`}</td>
                       <td>
                         <div className="row wrap">
                           <Link to={`/session/${key}`}>Open</Link>

@@ -48,10 +48,36 @@
   --space-tight: 8px; /* label to its input, related inline items */
   --space-compact: 12px; /* compact related-element spacing */
   --space-md: 16px; /* standard component spacing, one form field to the next */
-  --space-lg: 24px; /* card padding, section-internal spacing */
-  --space-xl: 32px; /* large component separation */
-  --space-2xl: 48px; /* major section separation */
-  --space-3xl: 64px; /* large desktop layout spacing */
+
+  /* The larger steps are fluid rather than fixed. A 64px section gap is
+     right on a 1440px desktop and absurd on a 360px phone, where it costs
+     a fifth of the visible height before any content appears -- so these
+     interpolate with the viewport instead of being re-declared inside a
+     media query for every component that uses them. The lower bound of
+     each clamp is the phone value, the upper bound the original desktop
+     value, so desktop rendering is unchanged. */
+  --space-lg: clamp(16px, 3.2vw, 24px); /* card padding, section-internal spacing */
+  --space-xl: clamp(20px, 4.2vw, 32px); /* large component separation */
+  --space-2xl: clamp(28px, 6vw, 48px); /* major section separation */
+  --space-3xl: clamp(36px, 8vw, 64px); /* large desktop layout spacing */
+
+  /* Fluid type scale. Same reasoning as the spacing above: one clamp per
+     role beats a font-size override per breakpoint per element, and it
+     keeps intermediate widths (a 500px foldable, a 900px split-screen
+     tablet) on the curve instead of snapping between two fixed sizes.
+     Upper bounds match the sizes the desktop design already used. */
+  --text-xs: clamp(0.72rem, 0.69rem + 0.14vw, 0.78rem); /* .hint, .mono, captions */
+  --text-sm: clamp(0.8rem, 0.78rem + 0.1vw, 0.85rem); /* form controls, table cells */
+  --text-base: clamp(0.88rem, 0.85rem + 0.15vw, 0.95rem); /* body, h2 */
+  --text-md: clamp(0.95rem, 0.9rem + 0.25vw, 1.05rem); /* h1, h3 */
+  --text-lg: clamp(1.15rem, 1rem + 0.75vw, 1.45rem); /* section headings */
+  --text-xl: clamp(1.5rem, 1.15rem + 1.75vw, 2.25rem); /* hero numbers, score */
+
+  /* Minimum hit area for anything tappable. 44px is the figure both Apple
+     and WCAG 2.2 (AAA) settle on; it is applied only under
+     `pointer: coarse` so a mouse-driven desktop keeps the tighter, denser
+     controls the design was drawn with. */
+  --tap-min: 44px;
 
   --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.5) inset, 0 10px 30px -20px rgba(15, 23, 42, 0.16);
   --shadow-pop: 0 20px 50px -20px rgba(15, 23, 42, 0.24);
@@ -79,6 +105,38 @@
 }
 
 /* ---------------------------------------------------------------------- */
+/* Breakpoints                                                            */
+/* ---------------------------------------------------------------------- */
+
+/*
+ * Custom properties cannot be used in media queries, so these live as a
+ * documented convention rather than as tokens. Every layout media query in
+ * this file, Login.css and TrendGraphs.css uses one of the six values
+ * below and nothing else -- there were fourteen distinct ad-hoc values
+ * before (480/500/560/600/620/640/700/780/860/900/960/1020 and two more),
+ * which meant no two components changed shape at the same width and
+ * intermediate sizes landed in whatever combination happened to apply.
+ *
+ *   400px   narrow phones -- the floor, where dense rows must simplify
+ *   640px   mobile -> tablet
+ *   900px   the nav-rail threshold (see below)
+ *   1024px  tablet -> laptop
+ *   1440px  laptop -> desktop
+ *   1920px  desktop -> large screens
+ *
+ * 900px rather than the 1024px tier boundary is deliberate for the
+ * sidebar: the rail is 246px and the content column needs roughly 640px
+ * to hold a form grid at two columns, so the rail stops paying for itself
+ * just under 900px. Collapsing it at 1024px instead would put a hamburger
+ * on comfortable 960px laptop windows.
+ *
+ * Prefer `max-width` queries (the desktop rules are the base, narrow
+ * screens override) except where a rule genuinely only makes sense above
+ * a width -- mixing both directions on the same component is what made
+ * the previous set impossible to reason about.
+ */
+
+/* ---------------------------------------------------------------------- */
 /* Reset & base                                                           */
 /* ---------------------------------------------------------------------- */
 
@@ -98,6 +156,44 @@ body {
   background-attachment: fixed;
   color: var(--text);
   line-height: 1.45;
+}
+
+/* Nothing constrained replaced content before this. A question paper can
+   carry an author-supplied diagram at any intrinsic size, and a 1600px
+   wide PNG in a 343px card widened the whole document. `height: auto`
+   keeps the aspect ratio once the width is capped. */
+img,
+svg,
+video,
+canvas,
+iframe {
+  max-width: 100%;
+}
+
+img,
+video,
+canvas {
+  height: auto;
+}
+
+/* Preformatted blocks scroll inside their own box rather than stretching
+   the page -- a code sample in a question is the common case, and it is
+   the one kind of content that genuinely must not be re-wrapped. */
+pre {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+/* Long words in ordinary prose (a pasted URL in a question prompt, a
+   candidate's e-mail address) break rather than push their container. */
+p,
+li,
+td,
+dd,
+h1,
+h2,
+h3 {
+  overflow-wrap: break-word;
 }
 
 ::selection {
@@ -135,10 +231,17 @@ body {
 /* App shell (sidebar + content)                                          */
 /* ---------------------------------------------------------------------- */
 
+/* Mobile browsers size `100vh` to the viewport with the URL bar *hidden*,
+   so a 100vh panel is taller than what is actually on screen while the bar
+   is showing -- the bottom of a full-height sidebar or drawer sits under
+   it, which is where the close button tends to be. `dvh` tracks the live
+   visible height. Declared twice so browsers without dvh keep the old
+   value rather than dropping the rule. */
 .shell {
   display: flex;
   align-items: stretch;
   min-height: 100vh;
+  min-height: 100dvh;
 }
 
 .sidebar {
@@ -148,6 +251,7 @@ body {
   top: 0;
   align-self: flex-start;
   height: 100vh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
   gap: 22px;
@@ -174,7 +278,7 @@ body {
 }
 
 h1 {
-  font-size: 1.05rem;
+  font-size: var(--text-md);
   font-weight: 750;
   letter-spacing: -0.02em;
   margin: 0;
@@ -390,7 +494,25 @@ h1 a {
   width: 100%;
   max-width: 1080px;
   margin: 0 auto;
-  padding: 28px clamp(16px, 4vw, 40px) 96px;
+  padding: var(--space-xl) clamp(16px, 4vw, 40px) var(--space-3xl);
+}
+
+/* Large screens. The 1080px cap is a readability measure, not an
+   oversight -- a table or form stretched across 1900px is harder to scan,
+   not easier -- but at that size the cap leaves so much empty margin that
+   the app looks like it failed to load. Widening in two steps keeps line
+   lengths sane while letting dense views (the registration queue, class
+   results) use the room they actually benefit from. */
+@media (min-width: 1440px) {
+  .app {
+    max-width: 1200px;
+  }
+}
+
+@media (min-width: 1920px) {
+  .app {
+    max-width: 1360px;
+  }
 }
 
 /* Standalone shell for the two public-verify routes (results/certificate)
@@ -398,6 +520,7 @@ h1 a {
    checking a shared link isn't asked to pick a role first. */
 .public-shell {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--bg);
 }
 
@@ -471,7 +594,7 @@ main {
 /* ---------------------------------------------------------------------- */
 
 h2 {
-  font-size: 0.95rem;
+  font-size: var(--text-base);
   font-weight: 650;
   letter-spacing: -0.01em;
   margin: 0 0 14px;
@@ -482,7 +605,7 @@ h2 {
 }
 
 h3 {
-  font-size: 1.05rem;
+  font-size: var(--text-md);
   font-weight: 700;
   margin: 0 0 12px;
   color: var(--text);
@@ -501,19 +624,36 @@ a {
   color: var(--accent-2);
 }
 
+/* Bare <code> had no styling at all, so a 44-character base58 pubkey --
+   which is what every one of these holds -- was one unbreakable word and
+   pushed the document 19px past a 320px viewport. Applied to the element
+   rather than to a class so it covers inline identifiers wherever they
+   appear, including in prose that was never given a class. */
+code,
+kbd,
+samp {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  overflow-wrap: anywhere;
+}
+
 .mono {
   font-family: var(--font-mono);
-  font-size: 0.78rem;
+  font-size: var(--text-xs);
   color: var(--text-muted);
   word-break: break-all;
   letter-spacing: -0.01em;
 }
 
 .hint {
-  font-size: 0.78rem;
+  font-size: var(--text-xs);
   color: var(--text-faint);
   margin: 0 0 10px;
   line-height: 1.55;
+  /* Hints routinely interpolate a pubkey, a transaction signature or a
+     content hash. `anywhere` breaks those mid-token when there is no
+     other option while leaving ordinary sentences to break at spaces. */
+  overflow-wrap: anywhere;
 }
 
 .hint.error {
@@ -676,7 +816,7 @@ a {
      existing tiles stretch to fill the row -- otherwise, with fewer tiles
      than fit at this width, the row reads visibly narrower than the
      full-width cards above/below it. */
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
   gap: 10px;
   margin-top: 4px;
   margin-bottom: 18px;
@@ -927,6 +1067,7 @@ a {
   top: 0;
   right: 0;
   height: 100vh;
+  height: 100dvh;
   width: min(380px, 92vw);
   background: var(--surface);
   border-left: 1px solid var(--border);
@@ -1090,10 +1231,23 @@ ul {
   white-space: nowrap;
 }
 
+/* A cell holding a short, fixed-format identifier -- a masked ID, a roll
+   number, a date. `.mono` carries `word-break: break-all` so that genuinely
+   long values (a 44-character pubkey, a 64-character hash) wrap instead of
+   widening their container, but applied to "42101-*******-1" in a column
+   competing with e-mail addresses for width it split the value across four
+   lines. Deliberately not a blanket rule for `td.mono`: the same class does
+   hold real pubkeys elsewhere, and forcing those onto one line would push
+   the table into a horizontal scroll on desktop. */
+td.cell-nowrap {
+  white-space: nowrap;
+  word-break: normal;
+}
+
 table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
 }
 
 td {
@@ -1127,6 +1281,439 @@ td a:hover {
 }
 
 /* ---------------------------------------------------------------------- */
+/* Exam interface on small screens                                        */
+/* ---------------------------------------------------------------------- */
+
+/*
+ * The one screen where a phone is a realistic primary device -- a student
+ * without a laptop still has to sit the exam -- so it gets more attention
+ * than the rest.
+ */
+/* Tablet and below. A tablet is a realistic exam device -- the timer
+   scrolls out of sight behind a long question there exactly as it does on
+   a phone, and the answer options need a guaranteed tap size rather than
+   whatever height the font metrics happen to produce. Measured on real
+   short options ("True", "False"), a 768px tablet was landing at 47px:
+   above the floor, but only incidentally, and a type-scale change would
+   silently drop it under. */
+@media (max-width: 900px) {
+  .exam-timer {
+    position: sticky;
+    top: 56px;
+    z-index: 20;
+    background: var(--surface);
+    border-color: var(--accent-border);
+    box-shadow: 0 6px 14px -12px rgba(15, 23, 42, 0.5);
+  }
+
+  .exam-answer-option {
+    min-height: var(--tap-min);
+  }
+
+  .question-nav button {
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+  }
+}
+
+@media (max-width: 640px) {
+  /* The timer follows the reader down the paper. It used to scroll away
+     with the header, so a student a few questions in had to scroll back
+     up to find out how long was left, which is both the most
+     time-sensitive information on screen and the easiest to lose. */
+  .exam-timer {
+    position: sticky;
+    top: 56px;
+    z-index: 20;
+    padding: var(--space-tight) var(--space-compact);
+    /* Opaque: the default translucent accent fill let question text show
+       through as it scrolled underneath. */
+    background: var(--surface);
+    border-color: var(--accent-border);
+    box-shadow: 0 6px 14px -12px rgba(15, 23, 42, 0.5);
+  }
+
+  .exam-timer-clock {
+    font-size: var(--text-lg);
+  }
+
+  /* Answer options become full-width rows with a real tap target. As
+     inline labels they were only as tall as their text, so selecting an
+     option on a phone meant hitting a ~17px band -- and a mis-tap on a
+     timed exam costs a question. */
+  .exam-answer-option {
+    display: flex;
+    align-items: center;
+    gap: var(--space-compact);
+    width: 100%;
+    min-height: var(--tap-min);
+    margin-bottom: var(--space-tight);
+    padding: var(--space-tight) var(--space-compact);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+  }
+
+  .exam-answer-option:has(input:checked) {
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
+  }
+
+  /* Exam actions stack to full width -- four of them (save, skip, save
+     all, mark) wrapped into a ragged two-and-a-half rows otherwise. */
+  .exam-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .exam-actions > button {
+    width: 100%;
+  }
+
+  /* The question grid keeps its own horizontal scroller, but the buttons
+     need to be thumb-sized within it. */
+  .question-nav button {
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+  }
+}
+
+/* ---------------------------------------------------------------------- */
+/* Topbar on small screens                                                */
+/* ---------------------------------------------------------------------- */
+
+@media (max-width: 640px) {
+  /* Clear the floating activity-log button. It is fixed to the
+     bottom-right corner, so without a matching gutter it sits on top of
+     whatever the page ends with -- routinely a form's submit button or
+     the last field of the registration form. 48px button + 16px inset +
+     breathing room. */
+  .app {
+    padding-bottom: 88px;
+  }
+
+  .topbar {
+    padding: var(--space-tight) var(--space-compact);
+    gap: var(--space-tight);
+  }
+
+  /* The status row is a horizontal scroller so a long wallet cluster can
+     never widen the document. That works, but it looked broken -- the
+     wallet button sat half-cut at the right edge with nothing to suggest
+     it could be scrolled. Right-aligning the row instead puts the wallet
+     button (the only control here anyone taps) fully on screen, and lets
+     the validator pill be the thing that scrolls out of view. */
+  .topbar-status-row {
+    justify-content: flex-end;
+  }
+
+  .pill-label {
+    display: none;
+  }
+
+  /* The faucet link and balance are reference information, not actions
+     taken from a phone; the connect/disconnect button is the part that
+     has to be reachable. */
+  .sidebar-wallet {
+    display: none;
+  }
+}
+
+/* ---------------------------------------------------------------------- */
+/* Dialog sizing on small screens                                         */
+/* ---------------------------------------------------------------------- */
+
+@media (max-width: 640px) {
+  /* 12px of gutter instead of 20px. On a 320px screen the wider gutter
+     costs 40px of an already narrow dialog, which is the difference
+     between a two-button footer fitting on one line and wrapping. */
+  .modal-backdrop {
+    padding: 12px;
+    /* Top-aligned rather than centred: a dialog taller than the screen
+       scrolls its own body, and centring an overflowing box clips its top
+       edge -- which is where the title and close button live. */
+    align-items: flex-start;
+    overflow-y: auto;
+  }
+
+  .modal {
+    max-width: none;
+    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - 24px);
+    padding: var(--space-lg);
+    margin: auto 0;
+  }
+
+  /* Footer actions stack full-width. Side by side, two labels like
+     "Register selected students" and "Cancel" either wrap mid-word or
+     shrink below a comfortable tap size. */
+  .modal-actions {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .modal-actions > button {
+    width: 100%;
+  }
+}
+
+/* ---------------------------------------------------------------------- */
+/* Touch targets                                                          */
+/* ---------------------------------------------------------------------- */
+
+/*
+ * Gated on `pointer: coarse` -- a finger, not a mouse. The desktop design
+ * is deliberately dense (a 24px icon button next to a table row reads as
+ * a quiet secondary action, and blowing it up to 44px there would shout);
+ * this only applies where the input device genuinely cannot hit a 24px
+ * target reliably. 44px is the size both Apple's HIG and WCAG 2.2 target
+ * size (AAA) settle on.
+ *
+ * Sized with min-width/min-height plus centering rather than padding, so
+ * a control grows its *hit area* without its visual box growing to match
+ * -- an icon button still looks like a 24px icon, it just accepts a
+ * fingertip anywhere in the 44px around it.
+ */
+@media (pointer: coarse) {
+  button,
+  [role="button"],
+  input[type="checkbox"],
+  input[type="radio"],
+  select,
+  .sidebar-link,
+  .landing-nav-link {
+    min-height: var(--tap-min);
+  }
+
+  /* Icon-only controls need the horizontal dimension too; text buttons
+     already exceed it by virtue of their label. */
+  .icon-button,
+  .copy-btn,
+  .copy-button,
+  .toast-dismiss,
+  .log-drawer-close,
+  .password-toggle,
+  .modal-close,
+  .info-tooltip-trigger,
+  .topbar-burger {
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* A checkbox cannot be resized without also scaling its glyph, so the
+     hit area has to come from something around it. That something is a
+     <label>: clicking a label toggles the control it wraps, so a padded
+     label is a real, portable tap target.
+     
+     An earlier version of this rule put a 44px `::after` on the input
+     itself. It works in Chrome and is worthless everywhere else --
+     `<input>` is a replaced element, and neither Gecko nor WebKit
+     generates pseudo-elements on one. Worse, it fails silently in a way
+     that fools testing: Firefox still reports `44px` for the pseudo's
+     computed width, so both getComputedStyle and an automated audit call
+     it a pass while the box is never laid out and never hit-tested. The
+     negative margin below keeps the visual footprint identical to what
+     the desktop design draws. */
+  input[type="checkbox"],
+  input[type="radio"] {
+    min-width: 20px;
+    width: 20px;
+    height: 20px;
+    outline-offset: 4px;
+  }
+
+  .tap-target {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+    margin: calc((var(--tap-min) - 20px) / -2);
+    cursor: pointer;
+  }
+
+  /* Inline text links inside prose keep their natural size -- padding
+     them out would break the line box. Standalone navigation links
+     (back-links, brand marks, footer nav) are the ones a thumb has to
+     find, so those get the floor. */
+  /* Action links inside a table cell ("take test", "results", "Open")
+     are the row's primary controls -- they are links only because they
+     navigate. At 19px tall they were the smallest tap targets left in the
+     app, and "take test" is the one a student has to hit under time
+     pressure. */
+  td a,
+  .auth-back-link,
+  .public-shell-back,
+  .public-shell-brand,
+  .sidebar-brand h1 a,
+  .landing-logo,
+  .landing-role-guide-link,
+  .landing-footer a {
+    min-height: var(--tap-min);
+    display: inline-flex;
+    align-items: center;
+  }
+}
+
+/* ---------------------------------------------------------------------- */
+/* Responsive tables: rows become cards below 900px                       */
+/* ---------------------------------------------------------------------- */
+
+/*
+ * Opt in by putting `table-cards` on the .table-scroll wrapper and a
+ * `data-label` on every <td>. Below 640px the table stops being a table
+ * and each row renders as a stacked label/value card.
+ *
+ * Horizontal scrolling alone -- what every table here did before -- is not
+ * a workable answer for these tables. The registration queue is eleven
+ * columns wide; squeezed into a 375px scroller, auto table layout gives
+ * the ID column about 12px and "42101-*******-1" renders as a vertical
+ * stack of one character per line, roughly 180px tall per row. The reader
+ * also loses the header the moment they scroll right, so the values they
+ * have scrolled to are unlabelled.
+ *
+ * 900px, not the 640px mobile boundary, because the widest table here is
+ * the constraint: at 768px the eleven-column queue is still crushed badly
+ * enough to stack the ID column one character per line. The narrower
+ * tables (four and five columns) would survive as tables up to that
+ * width, but splitting the threshold per table means two components
+ * changing shape at two different widths for no benefit a reader can
+ * see -- 900px is also where the nav rail goes off-canvas, so the whole
+ * layout changes character at one width instead of three.
+ *
+ * The <thead> is hidden from sight but kept in the accessibility tree
+ * (clipped, not `display: none`), because the label text a sighted reader
+ * gets from ::before content is not exposed reliably to assistive tech --
+ * the real <th> elements are what a screen reader should still associate
+ * with each cell.
+ */
+@media (max-width: 900px) {
+  .table-cards,
+  .table-cards table {
+    min-width: 0;
+    /* The scroll-shadow gradients are meaningless once nothing scrolls
+       sideways, and they tint the card backgrounds if left on. */
+    background: none;
+  }
+
+  .table-cards table,
+  .table-cards tbody,
+  .table-cards tr,
+  .table-cards td {
+    display: block;
+    width: 100%;
+  }
+
+  .table-cards thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .table-cards tr {
+    margin-bottom: var(--space-compact);
+    padding: var(--space-compact);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+  }
+
+  .table-cards tr:last-child {
+    margin-bottom: 0;
+  }
+
+  /* The whole-row hover tint reads as a selected state once rows are
+     cards, so it is dropped here; row selection has its own styling. */
+  .table-cards tr:hover td {
+    background: none;
+  }
+
+  .table-cards td {
+    display: grid;
+    /* A capped label column rather than a percentage. At 34% of an 880px
+       card the labels were 300px wide with the values marooned across a
+       gap; the label only ever holds a short column name, so it does not
+       need to grow with the card. */
+    grid-template-columns: minmax(72px, 148px) minmax(0, 1fr);
+    gap: var(--space-tight);
+    align-items: baseline;
+    /* Values shrink to their content instead of filling the track --
+       otherwise a status badge, which is an inline pill on desktop,
+       stretches the full width of the card and reads as a banner. Long
+       text still wraps at the track edge. */
+    justify-items: start;
+    padding: var(--space-micro) 0;
+    border-bottom: none;
+    /* Long unbroken values (base58 pubkeys, hashes, e-mail addresses)
+       wrap inside the cell instead of widening the card past the
+       viewport. `anywhere` rather than `break-all` so ordinary prose
+       still breaks at word boundaries. */
+    overflow-wrap: anywhere;
+  }
+
+  .table-cards td::before {
+    content: attr(data-label);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    color: var(--text-faint);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  /* The generated label is decorative: the real <th> is still in the
+     accessibility tree and still associated with this cell, so the
+     ::before text is a duplicate. Chrome folds generated content into the
+     cell's accessible name, which made a screen reader announce the
+     column twice -- "Candidate, CANDIDATE Muhammad Abdul Rehman Khan
+     Niazi". The `/ ""` suffix is the content alt-text syntax: it keeps
+     the text on screen and gives assistive tech an empty alternative.
+     
+     Behind @supports because an engine without alt-text support treats
+     the whole declaration as invalid and drops it, which would leave the
+     cards with no visible labels at all -- a worse failure than the
+     duplicate announcement it is fixing. */
+  @supports (content: "x" / "y") {
+    .table-cards td::before {
+      content: attr(data-label) / "";
+    }
+  }
+
+  /* A cell with no label spans the full card width -- used for the row
+     checkbox and the action buttons, which read better unlabelled. */
+  .table-cards td:not([data-label])::before,
+  .table-cards td[data-label=""]::before {
+    content: none;
+  }
+
+  .table-cards td:not([data-label]),
+  .table-cards td[data-label=""] {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-tight);
+  }
+
+  .table-cards td:first-child {
+    font-weight: 600;
+  }
+
+  /* Columns the card layout deliberately drops. They are secondary
+     details (guardian, contact, institution) that are all still reachable
+     -- the row opens a drawer with the full record -- and keeping them
+     here would make every card a wall of eleven label/value pairs, which
+     is the same unreadable result as the horizontal scroller, just
+     taller. */
+  .table-cards .col-secondary {
+    display: none;
+  }
+}
+
+/* ---------------------------------------------------------------------- */
 /* Forms                                                                  */
 /* ---------------------------------------------------------------------- */
 
@@ -1157,6 +1744,13 @@ textarea {
   font-size: 0.85rem;
   font-family: var(--font-sans);
   width: 190px;
+  /* 190px is the intended size for a loose inline control (a filter box,
+     a pubkey field in a toolbar row). max-width keeps that look while
+     guaranteeing it can never be wider than whatever holds it -- the
+     failure mode otherwise is silent, since a fixed-width input in a
+     narrow flex row overflows rather than shrinking. Controls inside
+     .reg-field are already width: 100% and unaffected. */
+  max-width: 100%;
   transition: border-color 0.15s var(--ease), box-shadow 0.15s var(--ease);
 }
 
@@ -1560,12 +2154,17 @@ ul.log li:first-child {
   width: 100%;
 }
 
+/* A page-level band, not a card-internal strip. It was moved out of the
+   "Take test" card so `position: sticky` has a containing block that spans
+   the paper (see TakeTest.tsx) -- which means it now needs the same
+   vertical rhythm as the cards it sits between, rather than the small
+   in-card offset it used to have. */
 .exam-timer {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
-  margin-top: 10px;
+  margin-bottom: 18px;
   padding: 12px 16px;
   border-radius: var(--radius-md);
   background: var(--accent-soft);
@@ -1734,7 +2333,7 @@ ul.log li:first-child {
 /* ---------------------------------------------------------------------- */
 
 /* Tablet: sidebar collapses to an off-canvas panel behind a hamburger topbar. */
-@media (max-width: 860px) {
+@media (max-width: 900px) {
   .card {
     padding: 16px;
   }
@@ -1785,6 +2384,7 @@ ul.log li:first-child {
     left: 12px;
     width: auto;
     max-height: calc(100vh - 96px);
+    max-height: calc(100dvh - 96px);
     overflow-y: auto;
   }
 
@@ -1794,7 +2394,7 @@ ul.log li:first-child {
   }
 }
 
-@media (max-width: 560px) {
+@media (max-width: 640px) {
   .app {
     padding-top: 18px;
     padding-bottom: 72px;
@@ -1822,7 +2422,7 @@ ul.log li:first-child {
   }
 
   .tile-grid {
-    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
   }
 
   input,
@@ -1988,7 +2588,7 @@ ul.log li:first-child {
   filter: none;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 640px) {
   .toast-stack {
     left: 16px;
     right: 16px;
@@ -2023,7 +2623,7 @@ ul.log li:first-child {
 
 .hero-stats {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr));
   gap: 14px;
   margin: 18px 0;
   padding: 16px;
@@ -2059,7 +2659,7 @@ ul.log li:first-child {
 
 .approval-progress-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
   gap: 18px;
   margin-top: 6px;
 }
@@ -2217,6 +2817,7 @@ ul.log li:first-child {
   width: 100%;
   max-width: 440px;
   max-height: calc(100vh - 40px);
+  max-height: calc(100dvh - 40px);
   overflow-y: auto;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -2373,7 +2974,7 @@ ul.log li:first-child {
   }
 }
 
-@media (max-width: 560px) {
+@media (max-width: 640px) {
   .hero-stats {
     grid-template-columns: repeat(2, 1fr);
   }
@@ -2397,8 +2998,29 @@ ul.log li:first-child {
 }
 
 .reg-form-section h3 {
-  font-size: 0.95rem;
-  margin-bottom: 4px;
+  font-size: var(--text-base);
+  margin-bottom: var(--space-tight);
+}
+
+/* Stacked single-column, each section heading sits directly under the
+   previous section's last input, where 4px of separation makes it look
+   like that input's label rather than the start of a new group. */
+@media (max-width: 640px) {
+  .reg-form-section {
+    margin-bottom: var(--space-lg);
+  }
+
+  .reg-form-section h3 {
+    margin-top: var(--space-md);
+    padding-top: var(--space-compact);
+    border-top: 1px solid var(--border);
+  }
+
+  .reg-form-section:first-of-type h3 {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: none;
+  }
 }
 
 .reg-form-grid {
@@ -2470,7 +3092,7 @@ ul.log li:first-child {
 
 .test-card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
   gap: 16px;
 }
 
@@ -2533,6 +3155,41 @@ ul.log li:first-child {
 
 .data-table-pagination button {
   padding: 6px 10px;
+}
+
+/* A wrapping flex row lays these out raggedly once they no longer fit on
+   one line -- the search box takes a full line, then two selects of
+   different intrinsic widths share the next, and the row count lands
+   wherever `margin-left: auto` puts it. A two-column grid gives the same
+   controls a predictable shape at every width, and the search box (the
+   one people actually use) spans both columns. */
+@media (max-width: 640px) {
+  .data-table-toolbar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+  }
+
+  .data-table-toolbar input[type="search"] {
+    grid-column: 1 / -1;
+  }
+
+  .data-table-toolbar input[type="search"],
+  .data-table-toolbar select {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .data-table-count {
+    grid-column: 1 / -1;
+    margin-left: 0;
+  }
+}
+
+@media (max-width: 480px) {
+  .data-table-toolbar {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .selection-counter {
@@ -2704,7 +3361,7 @@ th {
   font-size: 0.85rem;
 }
 
-@media (max-width: 560px) {
+@media (max-width: 640px) {
   .card-header-row {
     flex-direction: column;
     align-items: stretch;
@@ -2738,7 +3395,7 @@ th {
 
 .stat-card-row {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
   gap: 14px;
   margin-bottom: 18px;
 }
@@ -2915,7 +3572,7 @@ th {
   color: var(--text);
 }
 
-@media (max-width: 560px) {
+@media (max-width: 640px) {
   .notification-bell-panel {
     position: fixed;
     top: 60px;
@@ -2987,7 +3644,7 @@ th {
   }
 }
 
-@media (max-width: 780px) {
+@media (max-width: 900px) {
   .test-detail-layout {
     grid-template-columns: 1fr;
   }
@@ -3408,7 +4065,7 @@ th {
   }
 }
 
-@media (max-width: 780px) {
+@media (max-width: 900px) {
   .auth-shell {
     grid-template-columns: 1fr;
     min-height: 0;

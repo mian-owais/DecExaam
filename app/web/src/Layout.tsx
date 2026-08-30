@@ -173,8 +173,13 @@ export default function Layout() {
           </button>
           {isCreator && (
             <div className="topbar-status-row">
+              {/* "validator:" is dropped on narrow screens (see .pill-label
+                  in App.css) -- the coloured pill already says what the
+                  state is, and on a 375px topbar the prefix costs about a
+                  third of the row that the wallet button needs. */}
               <span className={`pill ${healthy ? "ok" : "bad"}`}>
-                validator: {healthy === null ? "checking..." : healthy ? "connected" : "unreachable"}
+                <span className="pill-label">validator: </span>
+                {healthy === null ? "checking..." : healthy ? "connected" : "unreachable"}
               </span>
               {showWallet && (
                 <div className="wallet-cluster">

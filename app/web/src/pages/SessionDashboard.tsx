@@ -115,9 +115,15 @@ export default function SessionDashboard() {
       });
   }, [sessionPda]);
 
+  // Waits for the roster before running. `roster` is in the dependency list
+  // so the stats follow it, but on mount it is still empty -- which fired
+  // this once against an empty roster and again the moment the real one
+  // landed: two identical getProgramAccounts calls per page load, on the
+  // most credit-expensive RPC method the app makes, half of them wasted.
   useEffect(() => {
+    if (!rosterLoaded) return;
     refreshStats();
-  }, [refreshStats, roster]);
+  }, [refreshStats, roster, rosterLoaded]);
 
   const handleCopyPda = () => {
     if (!sessionPda) return;

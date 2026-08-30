@@ -541,17 +541,6 @@ export default function TakeTest() {
             creation. Do not proceed; contact the test creator.
           </p>
         )}
-        {session?.isUnlocked && !locked && !examOver && secondsLeft !== null && (
-          <div
-            className={
-              "exam-timer" +
-              (secondsLeft <= 60 ? " exam-timer-danger" : secondsLeft <= 300 ? " exam-timer-warning" : "")
-            }
-          >
-            <span className="exam-timer-label">Time left</span>
-            <span className="exam-timer-clock mono">{formatClock(secondsLeft)}</span>
-          </div>
-        )}
         {session?.isUnlocked && (locked || examOver) && (
           <p>{locked ? "Your test is locked and final." : "Time's up -- no more changes accepted."}</p>
         )}
@@ -567,6 +556,25 @@ export default function TakeTest() {
           </p>
         )}
       </section>
+
+      {/* Outside the header card on purpose. `position: sticky` only sticks
+          within its own parent's box, and that card ends a few pixels
+          below the timer -- so while the CSS said "sticky", the timer
+          scrolled off the top of a phone screen along with the card and
+          was gone for the rest of the paper. As a sibling of the sections
+          its containing block is the page column, which spans the whole
+          scroll. */}
+      {session?.isUnlocked && !locked && !examOver && secondsLeft !== null && (
+        <div
+          className={
+            "exam-timer" +
+            (secondsLeft <= 60 ? " exam-timer-danger" : secondsLeft <= 300 ? " exam-timer-warning" : "")
+          }
+        >
+          <span className="exam-timer-label">Time left</span>
+          <span className="exam-timer-clock mono">{formatClock(secondsLeft)}</span>
+        </div>
+      )}
 
       {questions && answers && (
         <>
@@ -605,7 +613,7 @@ export default function TakeTest() {
               disabled={!canAnswer || busy}
               onChange={(a) => setAnswers((prev) => prev && prev.map((old, i) => (i === currentIndex ? a : old)))}
             />
-            <div className="row wrap" style={{ marginTop: 12 }}>
+            <div className="row wrap exam-actions" style={{ marginTop: 12 }}>
               <button disabled={!canAnswer || busy} onClick={() => handleSave(currentIndex)}>
                 Save answer
               </button>
