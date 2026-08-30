@@ -4,8 +4,24 @@ import { db } from "../_db.js";
 import { auditLog, joinRequests, notifications, testListings } from "../../src/db/schema.js";
 import { requireTeacherWallet } from "../_auth.js";
 
-const MAX_BATCH = 10;
+// Was 10, tied historically to nothing more than "keep the round-trip count
+// small". Raised now that the round-trip count itself is what changed (see
+// below) -- 100 keeps the worst case (every item hits the rare not-found/
+// already-decided path, 2 round trips each, at CONCURRENCY in flight) well
+// under any plausible function timeout, while cutting a 500,000-student
+// self-service campaign from 50,000 approval actions down to ~5,000.
+const MAX_BATCH = 100;
+
+// How many items' DB work runs concurrently. Neon's HTTP driver has no
+// persistent connection to exhaust (each query/batch is its own request to
+// Neon's proxy), so this is bounded for the same reason sendInBatches.ts's
+// client-side concurrency is: a burst of 100 simultaneous requests is more
+// likely to trip a rate limit or just add contention than to finish faster
+// than a bounded 8 would.
+const CONCURRENCY = 8;
+
 type Item = { requestId: string; rollNumber: number };
+type Result = { requestId: string; ok: boolean; error?: string };
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== "POST") {
@@ -25,42 +41,86 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const [listing] = await database.select().from(testListings).where(eq(testListings.testPda, testPda)).limit(1);
   if (!listing || listing.createdByWallet !== wallet) return void res.status(403).json({ error: "you are not the creator of this test" });
 
-  const results: { requestId: string; ok: boolean; error?: string }[] = [];
-  for (const item of items) {
+  /**
+   * One item's worth of work, down from the original 4 sequential
+   * round-trips to 1 on the common (successful) path:
+   *
+   *   old: SELECT (check it exists/is pending) -> UPDATE -> INSERT audit -> INSERT notification
+   *   new: UPDATE ... WHERE status='pending' RETURNING *  ->  batch([INSERT audit, INSERT notification])
+   *
+   * The initial SELECT is folded into the UPDATE's own WHERE clause --
+   * a conditional update either succeeds and returns the row (so
+   * everything the audit/notification inserts need, including studentId,
+   * comes back in that same round trip) or matches nothing, which *is*
+   * the not-found/already-decided check, just discovered a different way.
+   * This also closes a small pre-existing race: two overlapping approval
+   * batches touching the same request now can't both pass a "is it still
+   * pending" check and then both write -- only one UPDATE can ever match.
+   *
+   * The audit and notification inserts are batched together via
+   * `db.batch()`, which Neon's driver documents as submitting multiple
+   * queries "over HTTP as a single... transaction" -- one round trip, and
+   * atomic (today's version could leave an audit entry with no matching
+   * notification, or vice versa, if the second insert threw; batching
+   * removes that gap as a side effect of removing the round trip).
+   *
+   * The not-found/already-decided path costs one extra round trip (a
+   * plain SELECT) to recover the specific reason for the response -- the
+   * same two distinct messages ("request not found" vs "request is
+   * already X") the old code gave, which a bare 0-rows-updated result
+   * can't distinguish on its own. That path was already the cheap one
+   * before (a single SELECT, no writes), so this keeps it just as cheap.
+   */
+  async function processItem(item: Item): Promise<Result> {
     try {
-      const [request] = await database
-        .select()
-        .from(joinRequests)
-        .where(and(eq(joinRequests.id, item.requestId), eq(joinRequests.testPda, testPda)))
-        .limit(1);
-      if (!request) {
-        results.push({ requestId: item.requestId, ok: false, error: "request not found" });
-        continue;
-      }
-      if (request.status !== "pending") {
-        results.push({ requestId: item.requestId, ok: false, error: `request is already ${request.status}` });
-        continue;
-      }
-
-      await database
+      const [updated] = await database
         .update(joinRequests)
         .set({ status: "approved", decidedAt: new Date(), decidedByWallet: wallet, rollNumber: item.rollNumber, registrationTxSig: txSignature })
-        .where(eq(joinRequests.id, item.requestId));
+        .where(and(eq(joinRequests.id, item.requestId), eq(joinRequests.testPda, testPda), eq(joinRequests.status, "pending")))
+        .returning();
 
-      await database.insert(auditLog).values({
-        actorType: "teacher", actorId: wallet, action: "registered", testPda, studentId: request.studentId,
-        details: { rollNumber: item.rollNumber, txSignature },
-      });
-      await database.insert(notifications).values({
-        studentId: request.studentId,
-        message: `You're registered for "${listing.title}" as roll number ${item.rollNumber}.`,
-      });
+      if (!updated) {
+        const [existing] = await database
+          .select({ status: joinRequests.status })
+          .from(joinRequests)
+          .where(and(eq(joinRequests.id, item.requestId), eq(joinRequests.testPda, testPda)))
+          .limit(1);
+        return {
+          requestId: item.requestId,
+          ok: false,
+          error: existing ? `request is already ${existing.status}` : "request not found",
+        };
+      }
 
-      results.push({ requestId: item.requestId, ok: true });
+      await database.batch([
+        database.insert(auditLog).values({
+          actorType: "teacher", actorId: wallet, action: "registered", testPda, studentId: updated.studentId,
+          details: { rollNumber: item.rollNumber, txSignature },
+        }),
+        database.insert(notifications).values({
+          studentId: updated.studentId,
+          message: `You're registered for "${listing.title}" as roll number ${item.rollNumber}.`,
+        }),
+      ]);
+
+      return { requestId: item.requestId, ok: true };
     } catch (err) {
-      results.push({ requestId: item.requestId, ok: false, error: err instanceof Error ? err.message : String(err) });
+      return { requestId: item.requestId, ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   }
+
+  // Bounded concurrency, results collected by index -- not push-on-finish
+  // -- so the response stays in the same order as `items` regardless of
+  // which items happen to finish first.
+  const results: Result[] = new Array(items.length);
+  let next = 0;
+  async function worker() {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await processItem(items[i]);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, items.length) }, worker));
 
   res.status(200).json({ results });
 }

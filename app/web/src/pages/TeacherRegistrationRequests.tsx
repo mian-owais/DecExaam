@@ -18,7 +18,12 @@ import {
   type TestListing,
 } from "../testListingApi";
 
-const MAX_BATCH = 10;
+// Mirrors api/requests/prepare-register.ts and batch-register.ts's own
+// MAX_BATCH -- see the comment there for why 100 is safe. Selection
+// already persists across pages (the `selected` Map below), so a teacher
+// can page through this list (20/page) building up to 100 selected before
+// approving them all in one batch.
+const MAX_BATCH = 100;
 
 export default function TeacherRegistrationRequests() {
   const { pda } = useParams<{ pda: string }>();

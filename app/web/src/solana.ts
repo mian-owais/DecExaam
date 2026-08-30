@@ -369,6 +369,33 @@ async function buildBatchTx(
   return { tx, blockhash, lastValidBlockHeight };
 }
 
+/**
+ * Runs `task` over every index in `[0, count)` with at most `limit` in
+ * flight at once, rethrowing the *first* failure once every task has
+ * settled (rather than either stopping at the first one, which would leave
+ * already-in-flight transactions in a signed-but-unconfirmed limbo, or
+ * swallowing failures the way `runWithConcurrency` above deliberately does
+ * for its own best-effort use case). A batch send calling this needs the
+ * opposite contract: every transaction gets its chance to land, and the
+ * caller still finds out if any of them didn't.
+ */
+async function runConcurrentlyOrThrow(count: number, limit: number, task: (index: number) => Promise<void>): Promise<void> {
+  let next = 0;
+  let firstError: unknown;
+  const worker = async () => {
+    while (next < count) {
+      const i = next++;
+      try {
+        await task(i);
+      } catch (err) {
+        firstError ??= err;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, count) }, worker));
+  if (firstError !== undefined) throw firstError;
+}
+
 export async function sendInBatches(
   wallet: SigningWallet,
   instructions: TransactionInstruction[],
@@ -376,8 +403,23 @@ export async function sendInBatches(
   // Fired once per transaction right after it's actually sent (before
   // confirmation) -- lets a caller like a transaction-confirmation modal
   // show a real signature/Explorer link as soon as one exists, rather than
-  // waiting for every chunk in the batch to fully confirm first.
-  onSignature?: (signature: string) => void
+  // waiting for every chunk in the batch to fully confirm first. Chunks now
+  // confirm concurrently (see below), so calls to this can interleave
+  // across chunks rather than strictly following chunk order -- every
+  // chunk still fires it exactly once, which is all any caller relies on.
+  onSignature?: (signature: string) => void,
+  // How many chunks may be in flight (sent-but-not-yet-confirmed) at once.
+  // The previous version of this function sent and fully confirmed one
+  // 10-instruction transaction at a time -- correct, but for a roster large
+  // enough to need thousands of chunks, that serial round-trip is the
+  // difference between minutes and hours of wall-clock time (each
+  // `confirmTransaction` call blocks the next chunk from even being sent).
+  // Bounded rather than unbounded: firing all chunks at once would burst
+  // an already rate-limited RPC provider exactly the way `runWithConcurrency`
+  // above exists to prevent. 8 is a conservative starting point, not a
+  // measured optimum -- tune it against whatever RPC provider is actually
+  // in use if this becomes the bottleneck at real scale.
+  concurrency = 8
 ): Promise<number> {
   const chunks: TransactionInstruction[][] = [];
   for (let i = 0; i < instructions.length; i += batchSize) {
@@ -387,7 +429,7 @@ export async function sendInBatches(
   const built = await Promise.all(chunks.map((chunk) => buildBatchTx(wallet, chunk)));
   const signed = await wallet.signAllTransactions(built.map((b) => b.tx));
 
-  for (let i = 0; i < signed.length; i++) {
+  await runConcurrentlyOrThrow(signed.length, concurrency, async (i) => {
     const maxAttempts = 3;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
@@ -400,7 +442,7 @@ export async function sendInBatches(
           { signature, blockhash: built[i].blockhash, lastValidBlockHeight: built[i].lastValidBlockHeight },
           "confirmed"
         );
-        break;
+        return;
       } catch (err) {
         if (!isBlockhashExpiredError(err) || attempt === maxAttempts) throw err;
         // Same blockhash-expiry idiom as RetryingAnchorProvider above: the
@@ -412,7 +454,7 @@ export async function sendInBatches(
         signed[i] = await wallet.signTransaction(built[i].tx);
       }
     }
-  }
+  });
   return signed.length;
 }
 

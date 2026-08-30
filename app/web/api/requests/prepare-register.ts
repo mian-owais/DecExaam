@@ -6,7 +6,15 @@ import { requireTeacherWallet } from "../_auth.js";
 import { decryptId, onChainCnicHash } from "../_crypto.js";
 import { fetchNextRollNumber } from "../_solana.js";
 
-const MAX_BATCH = 10;
+// Mirrors batch-register.ts's MAX_BATCH -- kept in sync manually since
+// they're two separate serverless functions with no shared config module
+// (see api/_solana.ts's own comment on why cross-function code isn't
+// imported here either). This endpoint itself scales fine at any
+// reasonable batch size already: fetchNextRollNumber below runs once per
+// call regardless of item count, and the rest is one batched SELECT plus
+// synchronous per-item decryption -- no per-item network round trip to
+// begin with, so nothing here needed changing to support a larger batch.
+const MAX_BATCH = 100;
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== "POST") {
