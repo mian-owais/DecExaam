@@ -33,13 +33,29 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return;
   }
 
-  const wallet = requireTeacherWallet(req);
-  if (!wallet) return void res.status(401).json({ error: "not signed in as a teacher" });
+  const rawWallet = requireTeacherWallet(req);
+  if (!rawWallet) return void res.status(401).json({ error: "not signed in as a teacher" });
 
-  const { testPda, items, txSignature } = (req.body ?? {}) as { testPda?: string; items?: Item[]; txSignature?: string };
-  if (!testPda || !items || items.length === 0) return void res.status(400).json({ error: "testPda and at least one item are required" });
-  if (items.length > MAX_BATCH) return void res.status(400).json({ error: `at most ${MAX_BATCH} students can be registered per batch` });
-  if (!txSignature) return void res.status(400).json({ error: "the on-chain transaction signature is required" });
+  const {
+    testPda: rawTestPda,
+    items: rawItems,
+    txSignature: rawTxSignature,
+  } = (req.body ?? {}) as { testPda?: string; items?: Item[]; txSignature?: string };
+  if (!rawTestPda || !rawItems || rawItems.length === 0)
+    return void res.status(400).json({ error: "testPda and at least one item are required" });
+  if (rawItems.length > MAX_BATCH)
+    return void res.status(400).json({ error: `at most ${MAX_BATCH} students can be registered per batch` });
+  if (!rawTxSignature) return void res.status(400).json({ error: "the on-chain transaction signature is required" });
+
+  // Re-bound as non-optional consts for everything below. TypeScript does
+  // not carry the guards above into `processItem` or the worker closure --
+  // a hoisted function declaration could, as far as the checker knows, run
+  // before them -- so each use inside those was otherwise typed
+  // possibly-undefined, which `eq()`/`.length` reject.
+  const wallet: string = rawWallet;
+  const testPda: string = rawTestPda;
+  const items: Item[] = rawItems;
+  const txSignature: string = rawTxSignature;
 
   const database = db();
   const [listing] = await database.select().from(testListings).where(eq(testListings.testPda, testPda)).limit(1);

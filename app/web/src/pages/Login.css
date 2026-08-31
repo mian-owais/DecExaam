@@ -1074,6 +1074,11 @@
   border-radius: var(--l-radius-md);
   overflow: hidden;
   background: var(--l-border);
+  /* Queried by .landing-cost-row below. This card sits in a multi-column
+     layout, so how much room a row actually has depends on the column, not
+     the viewport -- a viewport media query would still break the rows on a
+     wide screen with a narrow column. */
+  container-type: inline-size;
 }
 
 /* Grid, not a wrapping flex row -- with flex-wrap, a label too long for
@@ -1135,6 +1140,29 @@
   font-weight: 500;
   font-size: 1.05rem;
   color: var(--l-ink-faint);
+}
+
+/* Below this, the two columns genuinely don't fit: the value is
+   `white-space: nowrap` and its `max-content` column wins the space
+   allocation, so the `minmax(0, 1fr)` label column collapses toward zero
+   and its text overflows *on top of* the value ("Tes1.6857 SOL"). Stacking
+   label above value is the honest answer at this width -- the label is
+   free to wrap over as many lines as it needs, and the number keeps its
+   own line. 420px is where "1.6857 SOL $156.77" plus a readable label
+   stops fitting side by side. */
+@container (max-width: 420px) {
+  .landing-cost-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+    padding: 14px 16px;
+    font-size: 1.05rem;
+  }
+
+  /* The value led with a right-edge alignment that only made sense while
+     it shared a row with the label. */
+  .landing-cost-value {
+    justify-content: flex-start;
+  }
 }
 
 @media (max-width: 480px) {

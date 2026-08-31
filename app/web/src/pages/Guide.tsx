@@ -8,8 +8,13 @@ type Role = "creator" | "taker";
 type Step = { icon: IconName; title: string; body: string };
 
 // Grounded in the app's actual current flow (field order in
-// CreateSession.tsx, RegisterStudents.tsx's funding behavior, TakeTest.tsx's
-// integrity rules, Layout.tsx's sidebar) -- not aspirational copy.
+// CreateSession.tsx, RegisterStudents.tsx's batching/funding behavior,
+// TeacherRegistrationRequests.tsx's MAX_BATCH, StudentRegister.tsx's actual
+// signup fields, TakeTest.tsx's integrity rules, Layout.tsx's sidebar) --
+// not aspirational copy. Re-check it against those files when they change:
+// this page went stale once already by describing teacher-entered rosters
+// as the only way a student can be registered, long after self-service
+// join requests shipped.
 const CREATOR_STEPS: Step[] = [
   {
     icon: "wallet",
@@ -43,32 +48,44 @@ const CREATOR_STEPS: Step[] = [
     icon: "users",
     title: "6. Register students",
     body:
-      "Paste names and CNICs directly or upload a CSV. This also funds each student's exam wallet from your own connected wallet -- students never need a wallet, password, or signup of their own.",
+      "Paste names and CNICs directly or upload a CSV -- hundreds at once. The page shows the total SOL needed before you commit, and the whole roster goes through in a single wallet approval no matter how many transactions it takes. Registering also funds each student's exam wallet from your own, so students taking the test never need a wallet of their own.",
+  },
+  {
+    icon: "shield",
+    title: "7. If a batch doesn't finish",
+    body:
+      "Clicking Register again is always safe: anyone already registered is skipped rather than added twice. Students who didn't make it stay in the list so you can retry just those, and if you close the tab mid-batch the page offers to resume the remainder. The very first large batch from a new wallet asks for one extra one-time approval to set up reusable accounts that keep every later batch to a single prompt. Note that registration closes for good once a test has ended.",
   },
   {
     icon: "layers",
-    title: "7. Collect approvals, then unlock",
+    title: "8. Approve students who asked to join",
+    body:
+      "Students can also find your test themselves and request a place. \"Registration requests\" in the sidebar lists them with the details they signed up with -- search, filter, and tick the ones you want, then approve up to 100 at a time. Approving registers them on-chain exactly as if you had entered them yourself.",
+  },
+  {
+    icon: "layers",
+    title: "9. Collect approvals, then unlock",
     body: "Once enough signers have approved and the scheduled start time arrives, unlock the test -- this is also when the question paper's decryption key is revealed on-chain.",
   },
   {
     icon: "clock",
-    title: "8. Let the exam run",
+    title: "10. Let the exam run",
     body: "Students take the test during the scheduled window. You can watch registration and approval progress from the test dashboard at any time.",
   },
   {
     icon: "shield",
-    title: "9. End the examination",
+    title: "11. End the examination",
     body: "Once the exam window closes, end the test -- this locks the test so no further answers can be submitted.",
   },
   {
     icon: "award",
-    title: "10. Finalize",
+    title: "12. Finalize",
     body:
       "One action reveals the answer key on-chain, scores every submission, and issues certificates. It's safe to re-run -- anything already done is skipped.",
   },
   {
     icon: "grid",
-    title: "11. Find your tests later",
+    title: "13. Find your tests later",
     body: "\"Your tests\" in the sidebar lists every test your connected wallet has created, with live registration and certificate counts.",
   },
 ];
@@ -76,29 +93,43 @@ const CREATOR_STEPS: Step[] = [
 const TAKER_STEPS: Step[] = [
   {
     icon: "users",
-    title: "1. Get registered",
-    body: "Your teacher registers you with your exact name and CNIC before the exam. There's nothing to install and no wallet or signup of your own -- just make sure they have your details right.",
+    title: "1. Get registered -- two ways",
+    body:
+      "Either your teacher registers you directly with your exact name and ID number, or you sign up yourself and ask to join. If your teacher is handling it, there is nothing for you to do but make sure they have your details right. Either way you never need a crypto wallet, and never pay anything.",
+  },
+  {
+    icon: "plus",
+    title: "2. Signing up yourself (optional)",
+    body:
+      "Choose \"Test Taker\", then \"Create a student account\". You'll give your name, guardian's name, country, institution, ID type and number, email, mobile, and a password -- the details a teacher needs to confirm you're the right person.",
+  },
+  {
+    icon: "route",
+    title: "3. Find your test and request a place",
+    body:
+      "From your student dashboard you can browse tests that are currently open and request to join one. Check the details you're sending, submit the request, then wait -- your dashboard shows each request's status, and you can cancel one while it's still pending. You're only registered once a teacher approves it; approved requests turn into a direct \"take test\" link right there in the list.",
   },
   {
     icon: "unlock",
-    title: "2. Log in",
-    body: "Choose \"Test Taker\" and enter the exact same name and CNIC you were registered with. You'll go straight to your test -- no test link or roll number to remember.",
+    title: "4. Log in on exam day",
+    body:
+      "Choose \"Test Taker\" and enter the exact same name and ID number you were registered with -- no test link or roll number to remember. If you signed up yourself, your student dashboard links straight to your next test instead.",
   },
   {
     icon: "edit",
-    title: "3. Take the exam",
+    title: "5. Take the exam",
     body:
       "The exam opens in fullscreen, which is required. Answer multiple-choice/true-false questions and use \"Save answer\" or \"Save all\" to save your progress. Leaving the tab, exiting fullscreen, copying content, or printing the page all count as integrity violations -- three of them auto-submits your test.",
   },
   {
     icon: "check",
-    title: "4. Submit",
+    title: "6. Submit",
     body: "Submit when you're done, or the exam auto-submits on its own once the scheduled duration runs out.",
   },
   {
     icon: "award",
-    title: "5. Check your results and certificate",
-    body: "Log in again later with the same name and CNIC to see your score and certificate, once your teacher has finalized the test.",
+    title: "7. Check your results and certificate",
+    body: "Log in again later with the same name and ID number to see your score and certificate, once your teacher has finalized the test.",
   },
 ];
 
@@ -114,7 +145,7 @@ const CREATOR_FLOW: FlowStep[] = [
   {
     title: "Register students",
     caption:
-      "Paste or upload a roster -- each registration also funds that student's exam wallet from yours. Registered students get \"take test\" and \"results\" links right away.",
+      "Paste or upload a roster of any size -- one wallet approval covers the whole batch, and each registration also funds that student's exam wallet from yours. Registered students get \"take test\" and \"results\" links right away.",
     img: "/guide/g-creator-2-register.png",
   },
   {
@@ -128,7 +159,7 @@ const CREATOR_FLOW: FlowStep[] = [
 const TAKER_FLOW: FlowStep[] = [
   {
     title: "Log in",
-    caption: "Enter the exact name and CNIC your teacher registered you with -- no test link or roll number to remember.",
+    caption: "Enter the exact name and ID number you were registered with -- no test link or roll number to remember. Students who signed up themselves can jump straight in from their own dashboard.",
     img: "/guide/g-taker-1-login.png",
   },
   {
