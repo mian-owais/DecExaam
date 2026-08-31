@@ -5,7 +5,7 @@ import AnswerInput from "../components/AnswerInput";
 import Badge from "../components/Badge";
 import Modal from "../components/Modal";
 import { KeyValueList, KeyValueRow } from "../components/KeyValue";
-import { useTestSessionState } from "../hooks";
+import { useLocalClock, useTestSessionState } from "../hooks";
 import { useLog } from "../log";
 import { bytesEqual, canonicalizeAnswer, decodeAnswer } from "../answerKey";
 import { decryptPaper } from "../paperCrypto";
@@ -123,18 +123,9 @@ export default function TakeTest() {
   const program = useMemo(() => (studentKeypair ? programForStudent(studentKeypair) : null), [studentKeypair]);
   const { session, submission, now } = useTestSessionState(sessionPda, studentKeypair?.publicKey ?? null);
 
-  // `now` only refreshes every 2s (one chain-clock poll per tick of
-  // useTestSessionState), which reads as a choppy, delayed countdown. This
-  // ticks a local clock every second in between, re-synced to the polled
-  // chain time whenever a fresh one lands, so the timer moves smoothly but
-  // never drifts far from the source of truth the program actually gates on.
-  const [localNow, setLocalNow] = useState<number | null>(null);
-  useEffect(() => {
-    if (now === null) return;
-    setLocalNow(now);
-    const interval = setInterval(() => setLocalNow((n) => (n === null ? null : n + 1)), 1000);
-    return () => clearInterval(interval);
-  }, [now]);
+  // Smooth 1s countdown between the (once-a-minute) chain-clock syncs --
+  // see useLocalClock.
+  const localNow = useLocalClock(now);
 
   const [funded, setFunded] = useState(false);
   const [questions, setQuestions] = useState<Question[] | null>(null);

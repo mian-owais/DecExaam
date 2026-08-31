@@ -4,11 +4,14 @@ import { useEffect, useRef } from "react";
  * Re-runs `fn` on an interval, and immediately whenever the tab becomes
  * visible again.
  *
- * Intended for the database-backed `/api/*` endpoints only. Those are
- * Postgres reads behind a Vercel Function and cost no Solana RPC credits,
- * so they can be polled often; anything that reaches the chain
- * (listTestSessions, the account fetches in hooks.ts) must not use this --
- * see the interval comments in hooks.ts for why.
+ * Built for the database-backed `/api/*` endpoints: Postgres reads behind a
+ * Vercel Function, which cost no Solana RPC credits and so can be polled
+ * often. Chain reads may use it too, but only at a deliberately long
+ * interval and with `enabled` wired to whatever would otherwise contend
+ * with them -- RegisterStudents polls its roster (a `getProgramAccounts`
+ * scan, the most credit-expensive call this app makes) at 15s and disables
+ * it entirely while a registration batch is running. See the interval
+ * comments in hooks.ts for the per-call reasoning.
  *
  * Skipping hidden tabs matters more than it looks: a student leaves the
  * dashboard open in a background tab for hours, and polling it there would

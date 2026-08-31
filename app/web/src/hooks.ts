@@ -114,6 +114,32 @@ const POLL_INTERVAL_MS = 6_000;
 const CLOCK_SYNC_EVERY = 10;
 
 /**
+ * A 1-second local clock, seeded from the polled chain time and re-seeded
+ * whenever a fresh one lands.
+ *
+ * `useTestSessionState` deliberately only re-reads the chain clock once a
+ * minute (`CLOCK_SYNC_EVERY` x `POLL_INTERVAL_MS`), because `getSlot` +
+ * `getBlockTime` were half of everything this hook spent on RPC. The
+ * catch is that any countdown driven straight off that value sits
+ * completely frozen for 60 seconds and then jumps by 60 -- which reads,
+ * correctly, as a broken timer.
+ *
+ * Ticking locally in between costs nothing and keeps the display smooth.
+ * Drift between syncs is a second or two, and this is display-only: the
+ * program gates on its own clock regardless of what a browser shows.
+ */
+export function useLocalClock(now: number | null): number | null {
+  const [localNow, setLocalNow] = useState<number | null>(null);
+  useEffect(() => {
+    if (now === null) return;
+    setLocalNow(now);
+    const interval = setInterval(() => setLocalNow((n) => (n === null ? null : n + 1)), 1000);
+    return () => clearInterval(interval);
+  }, [now]);
+  return localNow;
+}
+
+/**
  * Polls a TestSession (and, if `candidate` is given, its CandidateSubmission)
  * plus the chain clock every 2s. Uses the read-only program, so this works
  * for spectators with no wallet connected at all.

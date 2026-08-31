@@ -20,7 +20,11 @@ const MAX_BATCH = 100;
 // than a bounded 8 would.
 const CONCURRENCY = 8;
 
-type Item = { requestId: string; rollNumber: number };
+// `txSignature` is per-item: a batch spans many transactions, so each
+// student's audit trail should point at the transaction that actually
+// registered them. The top-level `txSignature` remains the fallback for
+// older clients that only send one.
+type Item = { requestId: string; rollNumber: number; txSignature?: string };
 type Result = { requestId: string; ok: boolean; error?: string };
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -75,7 +79,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     try {
       const [updated] = await database
         .update(joinRequests)
-        .set({ status: "approved", decidedAt: new Date(), decidedByWallet: wallet, rollNumber: item.rollNumber, registrationTxSig: txSignature })
+        .set({ status: "approved", decidedAt: new Date(), decidedByWallet: wallet, rollNumber: item.rollNumber, registrationTxSig: item.txSignature ?? txSignature })
         .where(and(eq(joinRequests.id, item.requestId), eq(joinRequests.testPda, testPda), eq(joinRequests.status, "pending")))
         .returning();
 
@@ -95,7 +99,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       await database.batch([
         database.insert(auditLog).values({
           actorType: "teacher", actorId: wallet, action: "registered", testPda, studentId: updated.studentId,
-          details: { rollNumber: item.rollNumber, txSignature },
+          details: { rollNumber: item.rollNumber, txSignature: item.txSignature ?? txSignature },
         }),
         database.insert(notifications).values({
           studentId: updated.studentId,

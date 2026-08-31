@@ -1,12 +1,18 @@
 import * as anchor from "@coral-xyz/anchor";
 import { Program } from "@coral-xyz/anchor";
 import {
+  ComputeBudgetProgram,
   Connection,
   LAMPORTS_PER_SOL,
+  NONCE_ACCOUNT_LENGTH,
+  NonceAccount,
   PublicKey,
+  SystemProgram,
   Transaction,
   TransactionExpiredBlockheightExceededError,
+  type AccountInfo,
   type Signer,
+  type SignatureStatus,
   type TransactionInstruction,
   type VersionedTransaction,
 } from "@solana/web3.js";
@@ -102,57 +108,117 @@ function isBlockhashExpiredError(err: unknown): boolean {
 }
 
 /**
- * Two independent reasons a fresh blockhash can still get rejected as
- * "not found" at send time, both worth guarding against:
+ * `getMultipleAccounts` caps at 100 keys per request and
+ * `getSignatureStatuses` at 256, and @solana/web3.js passes whatever array
+ * it's given straight through to the RPC (it does not slice for you). A
+ * batch big enough to exceed either limit therefore fails outright rather
+ * than degrading -- so every call site in this file goes through these
+ * instead of calling the raw methods.
  *
- * 1. AnchorProvider's default sendAndConfirm fetches the blockhash
- *    *immediately before* asking the wallet to sign (see sendAndConfirm in
- *    @coral-xyz/anchor's provider.ts) -- if a real wallet-extension popup
- *    sits open for longer than that blockhash's ~60-90s validity window
- *    (routine for a first-time user actually reading the approval screen),
- *    it's genuinely expired by send time.
- * 2. Third-party RPC providers (Helius included) load-balance requests
- *    across multiple backend nodes that aren't perfectly in sync with each
- *    other -- the node that answers a *simulate* (preflight) call an
- *    instant later can lag behind the node that issued the blockhash,
- *    rejecting it as unrecognized even though it's only seconds old and
- *    nothing about the user's timing was actually slow.
- *
- * skipPreflight sidesteps #2 entirely (no simulate call, so no lagging
- * node's opinion to disagree with) -- the transaction is submitted
- * directly and confirmTransaction's own polling/websocket confirmation
- * determines whether it actually landed. The retry loop remains as a
- * backstop for #1 (and for a blockhash that's expired for real, which
- * surfaces distinctly via TransactionExpiredBlockheightExceededError once
- * skipPreflight removes the false-positive simulate failures) -- each
- * retry re-invokes the whole fetch-blockhash -> sign -> send sequence from
- * scratch on the same Transaction object (the standard @solana/web3.js
- * retry idiom, since a signature is only ever valid for the exact
- * blockhash it signed, so each attempt necessarily asks the wallet to
- * sign again).
+ * Slices are awaited *serially*, not `Promise.all`'d: the whole point is to
+ * avoid the burst that a rate-limited RPC provider rejects.
  */
-class RetryingAnchorProvider extends anchor.AnchorProvider {
-  async sendAndConfirm(
-    tx: Transaction,
-    signers?: Signer[],
-    opts?: anchor.web3.ConfirmOptions
-  ): Promise<string> {
-    const resolvedOpts = { skipPreflight: true, ...opts };
-    const maxAttempts = 3;
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      try {
-        return await super.sendAndConfirm(tx, signers, resolvedOpts);
-      } catch (err) {
-        if (!isBlockhashExpiredError(err) || attempt === maxAttempts) throw err;
-      }
+const MAX_ACCOUNTS_PER_CALL = 100;
+const MAX_SIGNATURES_PER_CALL = 256;
+
+export async function getAccountsInfoChunked(keys: PublicKey[]): Promise<(AccountInfo<Buffer> | null)[]> {
+  const out: (AccountInfo<Buffer> | null)[] = [];
+  for (let i = 0; i < keys.length; i += MAX_ACCOUNTS_PER_CALL) {
+    out.push(...(await connection.getMultipleAccountsInfo(keys.slice(i, i + MAX_ACCOUNTS_PER_CALL))));
+  }
+  return out;
+}
+
+async function getStatusesChunked(
+  signatures: string[],
+  searchTransactionHistory: boolean
+): Promise<(SignatureStatus | null)[]> {
+  const out: (SignatureStatus | null)[] = [];
+  for (let i = 0; i < signatures.length; i += MAX_SIGNATURES_PER_CALL) {
+    const slice = signatures.slice(i, i + MAX_SIGNATURES_PER_CALL);
+    out.push(...(await connection.getSignatureStatuses(slice, { searchTransactionHistory })).value);
+  }
+  return out;
+}
+
+
+/**
+ * Routes Anchor's `.rpc()` through the same send/confirm driver the batch
+ * path uses, instead of `AnchorProvider`'s default.
+ *
+ * Anchor's own `sendAndConfirm` calls `connection.confirmTransaction`,
+ * which gives up after `confirmTransactionInitialTimeout` (60s here) and
+ * reports "Transaction was not confirmed in 60.00 seconds. It is unknown if
+ * it succeeded or failed" -- a message that is *literally true and totally
+ * useless*, because it conflates four different situations: the
+ * transaction was dropped, it's merely slow, our polling missed it, or it
+ * genuinely failed. It also sends exactly once and never rebroadcasts, and
+ * with no priority fee attached a congested cluster has every reason to
+ * drop it.
+ *
+ * `sendSignedBatch` fixes all of that in one place: a real priority bid, a
+ * rebroadcast loop, block-height-based expiry (the only correct signal for
+ * "this can no longer land"), and a final history-searching status sweep
+ * before it will admit defeat -- and it distinguishes `failed` from
+ * `unknown` rather than lumping them together.
+ *
+ * The wallet is asked to sign exactly once, ever. The previous version
+ * retried by re-running Anchor's whole fetch-blockhash -> sign -> send
+ * sequence, which meant a fresh wallet popup per attempt.
+ */
+class DriverAnchorProvider extends anchor.AnchorProvider {
+  constructor(
+    conn: Connection,
+    wallet: SigningWallet,
+    opts: anchor.web3.ConfirmOptions,
+    private readonly priorityFloor: number
+  ) {
+    super(conn, wallet, opts);
+  }
+
+  async sendAndConfirm(tx: Transaction, signers?: Signer[]): Promise<string> {
+    const price = await resolvePriorityPrice(this.priorityFloor);
+    // Price only, no explicit unit limit: these are one-off instructions of
+    // wildly different weight (initializing a 120-question session vs
+    // ending a test), and this path has no preflight measurement to size a
+    // limit from. Guessing too low is fatal, while omitting it only means
+    // the fee is billed against the default limit -- a few thousand extra
+    // lamports on a single transaction, which is the cheap side to err on.
+    tx.instructions.unshift(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: price }));
+
+    const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash();
+    tx.recentBlockhash = blockhash;
+    tx.feePayer = this.wallet.publicKey;
+
+    // Wallet first, extra signers after -- the same order AnchorProvider
+    // itself uses. Reversed, a wallet whose signTransaction calls
+    // `Transaction.sign()` (which *replaces* the signature list rather than
+    // adding to it) silently discards the extra signatures, and the
+    // transaction is then rejected for a missing signature at send time.
+    const signed = await this.wallet.signTransaction(tx);
+    if (signers?.length) signed.partialSign(...signers);
+    const [outcome] = await sendSignedBatch([signed], [1], { kind: "blockhash", lastValidBlockHeight });
+
+    if (outcome.status === "landed" && outcome.signature) return outcome.signature;
+    if (outcome.status === "unknown" && outcome.signature) {
+      throw new Error(
+        `this transaction has not confirmed yet and may still land -- do not simply retry it, as that could ` +
+          `duplicate the action. Check ${outcome.signature} in Solana Explorer first, then reload this page.`
+      );
     }
-    throw new Error("unreachable");
+    throw outcome.error ?? new Error("transaction failed");
   }
 }
 
-/** Builds a Program that signs via the connected wallet-adapter wallet. */
-export function programFor(wallet: SigningWallet): Program<Decexam> {
-  const provider = new RetryingAnchorProvider(connection, wallet, { commitment: "confirmed" });
+/**
+ * Builds a Program that signs via the connected wallet.
+ *
+ * `priorityFloor` defaults to the creator bid; student actions in TakeTest
+ * pay out of the small balance their exam wallet was funded with, so
+ * `programForStudent` passes the lower student floor instead.
+ */
+export function programFor(wallet: SigningWallet, priorityFloor = PRIORITY_FLOOR_CREATOR): Program<Decexam> {
+  const provider = new DriverAnchorProvider(connection, wallet, { commitment: "confirmed" }, priorityFloor);
   return new anchor.Program<Decexam>(idl as Decexam, provider);
 }
 
@@ -337,125 +403,911 @@ export function describeError(err: unknown): string {
 }
 
 /**
- * Sends a batch of instructions grouped into as few transactions as
- * possible. Solana caps a transaction at 1232 bytes, so arbitrarily many
- * instructions still can't always fit in one; `batchSize` chunks them into
- * one transaction per chunk (10 comfortably fits instructions this app
- * builds, with headroom).
- *
- * Deliberately signs via `wallet.signAllTransactions` and submits through
- * our own `connection` (the local validator), the same as everywhere else
- * in this app (Anchor's `.rpc()` does the same thing under the hood) --
- * NOT wallet-adapter's `sendTransaction`, which for a Wallet Standard
- * wallet like Phantom hands the transaction to the wallet to sign *and
- * submit* via whatever RPC the wallet extension itself is configured for.
- * That RPC is very likely not this app's local validator, so the wallet's
- * submission fails with an opaque "Unexpected error" even though signing
- * succeeded. Signing everything up front also means one approval prompt
- * covers every batch, not one prompt per transaction.
- *
- * Returns the number of transactions actually sent, so callers can report
- * "N signature(s)" accurately.
+ * Thrown by `sendInBatches` when one or more chunks didn't make it, instead
+ * of a bare Error -- callers that need to know exactly which of the
+ * original `instructions` landed (anything tracking per-item state, like
+ * RegisterStudents.tsx assigning roll numbers) can use `failedInstructionIndexes`
+ * to retry precisely the right subset instead of either re-sending
+ * everything (duplicating what already succeeded on-chain) or giving up.
+ * Callers that don't care still work unchanged: this `extends Error`, so
+ * `describeError`/a plain `.message` read still behaves the same as any
+ * other thrown error.
  */
-async function buildBatchTx(
-  wallet: SigningWallet,
-  chunk: TransactionInstruction[]
-): Promise<{ tx: Transaction; blockhash: string; lastValidBlockHeight: number }> {
-  const tx = new Transaction();
-  tx.add(...chunk);
-  tx.feePayer = wallet.publicKey;
-  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash();
-  tx.recentBlockhash = blockhash;
-  return { tx, blockhash, lastValidBlockHeight };
+export class PartialBatchFailureError extends Error {
+  readonly succeededCount: number;
+  readonly failedInstructionIndexes: number[];
+  readonly cause: unknown;
+  constructor(message: string, succeededCount: number, failedInstructionIndexes: number[], cause: unknown) {
+    super(message);
+    this.name = "PartialBatchFailureError";
+    this.succeededCount = succeededCount;
+    this.failedInstructionIndexes = failedInstructionIndexes;
+    this.cause = cause;
+  }
+}
+
+// Solana's hard ceiling on a legacy transaction's serialized size.
+const MAX_TX_BYTES = 1232;
+
+// A fixed 32-byte value, valid base58, needed only to occupy the
+// recentBlockhash field's slot while *measuring* candidate chunk sizes
+// below -- never sent anywhere. blockhash is a fixed-size field regardless
+// of its actual bytes, so a packing decision made against this placeholder
+// is identical to what the real blockhash (fetched separately, per chunk,
+// by buildBatchTx right before sending) will produce.
+const DUMMY_BLOCKHASH = PublicKey.default.toBase58();
+
+/**
+ * Stand-in account used only to *measure* a chunk's serialized size before
+ * the real account is known (currently the per-chunk durable nonce).
+ *
+ * Deliberately NOT `PublicKey.default`: that is the all-zeros key, which is
+ * byte-identical to `SystemProgram.programId`. Every one of these
+ * transactions already references the System Program, so a zeros
+ * placeholder silently *deduplicates* against it in the account-keys table
+ * and measures 32 bytes smaller than the real transaction -- which packed
+ * chunks that then failed at send time with "Transaction too large:
+ * 1240 > 1232". An arbitrary non-zero pattern can't collide with the
+ * System Program, the fee payer, or any PDA this app derives.
+ */
+const SIZING_PLACEHOLDER_PUBKEY = new PublicKey(new Uint8Array(32).fill(7));
+
+/**
+ * Splits `instructions` into chunks guaranteed to fit in one transaction,
+ * by measuring each candidate chunk's real serialized size instead of
+ * assuming a fixed instruction count is safe.
+ *
+ * A fixed count is not safe in general: transaction size depends on how
+ * many *unique* accounts a chunk's instructions touch, not how many
+ * instructions there are. `register_student` creates three brand-new
+ * accounts (registration, cnic_marker, candidate) on every call, so its
+ * account-keys table grows fast -- ten calls with realistic student names
+ * measured at ~1,950 bytes in production, well past the 1,232-byte
+ * ceiling ("Transaction too large: 1953 > 1232"), while ten calls to an
+ * instruction that mostly reuses the same handful of accounts (most of
+ * this app's other batched instructions) fits comfortably. There is no
+ * single instruction count that is safe across every instruction shape
+ * this app builds, so this measures instead of assuming -- `maxPerChunk`
+ * (the caller's `batchSize`) still applies as an upper bound, so callers
+ * whose instructions safely fit `batchSize` at a time see no change in
+ * chunking at all; only a chunk that would actually overflow gets split
+ * smaller.
+ */
+/**
+ * Packs `atoms` -- each an indivisible group of one or more instructions
+ * that must always land in the same transaction together (a lone
+ * instruction for the common case, or e.g. a nonce account's
+ * [createAccountWithSeed, nonceInitialize] pair, which would silently
+ * break if split across two transactions that can land in either order) --
+ * into chunks guaranteed to fit in one transaction, by measuring each
+ * candidate chunk's real serialized size instead of assuming a fixed count
+ * is safe.
+ *
+ * A fixed count is not safe in general: transaction size depends on how
+ * many *unique* accounts a chunk's instructions touch, not how many
+ * instructions there are. `register_student` creates three brand-new
+ * accounts (registration, cnic_marker, candidate) on every call, so its
+ * account-keys table grows fast -- ten calls with realistic student names
+ * measured at ~1,950 bytes in production, well past the 1,232-byte
+ * ceiling ("Transaction too large: 1953 > 1232"), while ten calls to an
+ * instruction that mostly reuses the same handful of accounts (most of
+ * this app's other batched instructions) fits comfortably. There is no
+ * single instruction count that is safe across every instruction shape
+ * this app builds, so this measures instead of assuming -- `maxPerChunk`
+ * (the caller's `batchSize`) still applies as an upper bound, so callers
+ * whose instructions safely fit `batchSize` at a time see no change in
+ * chunking at all; only a chunk that would actually overflow gets split
+ * smaller.
+ *
+ * `reserveInstructions` lets a caller reserve room for something that gets
+ * prepended to every real chunk later but isn't part of `atoms` itself --
+ * `sendInBatchesDurable` uses this for the per-chunk AdvanceNonceAccount
+ * instruction every durable-nonce transaction needs as its first
+ * instruction: its byte cost is identical no matter which real nonce
+ * account ends up there (a fixed-size pubkey slot either way), so a
+ * placeholder pubkey here measures it accurately without needing to know
+ * the real nonce accounts yet.
+ */
+function packAtomsIntoChunks(
+  atoms: TransactionInstruction[][],
+  feePayer: PublicKey,
+  maxAtomsPerChunk: number,
+  reserveInstructions: TransactionInstruction[] = []
+): TransactionInstruction[][] {
+  const fits = (ixs: TransactionInstruction[]): boolean => {
+    const tx = new Transaction();
+    tx.add(...reserveInstructions, ...ixs);
+    tx.feePayer = feePayer;
+    tx.recentBlockhash = DUMMY_BLOCKHASH;
+    try {
+      // requireAllSignatures/verifySignatures: false -- these are unsigned
+      // candidate transactions, being measured for size, not sent.
+      tx.serialize({ requireAllSignatures: false, verifySignatures: false });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const chunks: TransactionInstruction[][] = [];
+  let current: TransactionInstruction[] = [];
+  let currentAtomCount = 0;
+  for (const atom of atoms) {
+    const candidate = [...current, ...atom];
+    if (currentAtomCount + 1 <= maxAtomsPerChunk && fits(candidate)) {
+      current = candidate;
+      currentAtomCount++;
+      continue;
+    }
+    if (current.length > 0) chunks.push(current);
+    // A single atom that doesn't fit on its own is a real, unrecoverable
+    // problem -- e.g. a student name near MAX_STUDENT_NAME_LEN pushing
+    // even a lone registerStudent call over the ceiling. Surface it
+    // clearly here rather than silently starting a new chunk with it and
+    // having that same atom fail later, deep inside a batch, with a far
+    // less specific error.
+    if (!fits(atom)) {
+      const bytes = atom.reduce((n, ix) => n + ix.data.length, 0);
+      const accounts = atom.reduce((n, ix) => n + ix.keys.length, 0);
+      throw new Error(`a single unit (${bytes} bytes of data, ${accounts} accounts) is too large to fit in any transaction on its own`);
+    }
+    current = [...atom];
+    currentAtomCount = 1;
+  }
+  if (current.length > 0) chunks.push(current);
+  return chunks;
+}
+
+function packIntoChunks(
+  instructions: TransactionInstruction[],
+  feePayer: PublicKey,
+  maxPerChunk: number,
+  reserveInstructions: TransactionInstruction[] = []
+): TransactionInstruction[][] {
+  return packAtomsIntoChunks(
+    instructions.map((ix) => [ix]),
+    feePayer,
+    maxPerChunk,
+    reserveInstructions
+  );
 }
 
 /**
- * Runs `task` over every index in `[0, count)` with at most `limit` in
- * flight at once, rethrowing the *first* failure once every task has
- * settled (rather than either stopping at the first one, which would leave
- * already-in-flight transactions in a signed-but-unconfirmed limbo, or
- * swallowing failures the way `runWithConcurrency` above deliberately does
- * for its own best-effort use case). A batch send calling this needs the
- * opposite contract: every transaction gets its chance to land, and the
- * caller still finds out if any of them didn't.
+ * Priority fees. Every transaction this app sent used to go out at the bare
+ * 5000-lamport base fee with no priority bid at all, which on a busy cluster
+ * is indistinguishable from asking to be dropped -- and a dropped
+ * transaction surfaces identically to an expired one, which is what made
+ * the original bug so hard to see.
+ *
+ * The price is *signed into* every transaction, so it can never be raised
+ * mid-batch without asking the wallet to sign again (the one thing this
+ * whole design exists to avoid). There is exactly one bid per batch, so bid
+ * high: at 100,000 microLamports/CU and a ~250,000 CU chunk the priority
+ * fee is ~25,000 lamports (0.000025 SOL) per transaction -- about 0.00095
+ * SOL across a 150-student batch, against ~2.3 SOL of student funding and
+ * rent for those same students. It is 0.04% of the cost and buys the
+ * difference between landing and not.
  */
-async function runConcurrentlyOrThrow(count: number, limit: number, task: (index: number) => Promise<void>): Promise<void> {
-  let next = 0;
-  let firstError: unknown;
-  const worker = async () => {
-    while (next < count) {
-      const i = next++;
-      try {
-        await task(i);
-      } catch (err) {
-        firstError ??= err;
-      }
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, count) }, worker));
-  if (firstError !== undefined) throw firstError;
+export const PRIORITY_FLOOR_CREATOR = 100_000;
+/** Student actions are paid out of the 0.0125 SOL their exam wallet was funded with, so they bid lower. */
+export const PRIORITY_FLOOR_STUDENT = 10_000;
+const PRIORITY_CEILING = 1_000_000;
+
+/** Conservative fallbacks when no preflight measurement was supplied. */
+const DEFAULT_UNITS_PER_ITEM = 50_000;
+const DEFAULT_UNITS_OVERHEAD = 30_000;
+const MAX_COMPUTE_UNITS = 1_400_000;
+
+/**
+ * A floor, nudged *upward* by what the cluster is actually paying -- never
+ * downward. Deriving the price purely from `getRecentPrioritizationFees`
+ * would reproduce the original no-priority behaviour on a quiet devnet,
+ * where that call returns mostly zeros.
+ */
+async function resolvePriorityPrice(floor: number): Promise<number> {
+  try {
+    const recent = await connection.getRecentPrioritizationFees();
+    const nonZero = recent.map((f) => f.prioritizationFee).filter((f) => f > 0).sort((a, b) => a - b);
+    const p75 = nonZero.length > 0 ? nonZero[Math.floor(nonZero.length * 0.75)] : 0;
+    return Math.min(PRIORITY_CEILING, Math.max(floor, p75 * 2));
+  } catch {
+    // A pricing hint must never be able to fail the batch.
+    return floor;
+  }
 }
 
+function computeUnitLimitFor(itemCount: number, unitsPerItem: number, overhead: number): number {
+  return Math.min(MAX_COMPUTE_UNITS, Math.ceil((overhead + itemCount * unitsPerItem) * 1.25));
+}
+
+/**
+ * The two ComputeBudget instructions, at fixed byte width regardless of
+ * their values -- which is what lets `packIntoChunks` measure their cost
+ * with placeholder values before the real ones are known.
+ *
+ * ORDER MATTERS on the durable-nonce path: `AdvanceNonceAccount` must be
+ * instruction index 0, and ComputeBudget instructions must therefore come
+ * *after* it. Verified against a local validator (a ComputeBudget
+ * instruction placed before the nonce advance is rejected outright).
+ */
+function priorityInstructions(units: number, microLamports: number): TransactionInstruction[] {
+  return [
+    ComputeBudgetProgram.setComputeUnitLimit({ units }),
+    ComputeBudgetProgram.setComputeUnitPrice({ microLamports }),
+  ];
+}
+
+// ---------------------------------------------------------------------------
+// The send/confirm driver
+// ---------------------------------------------------------------------------
+
+export type ChunkStatus = "landed" | "failed" | "unknown";
+
+export type ChunkOutcome = {
+  status: ChunkStatus;
+  signature: string | null;
+  error?: Error;
+};
+
+export type BatchPhase = "preparing" | "signing" | "sending" | "confirming" | "done";
+
+export type BatchProgress = {
+  phase: BatchPhase;
+  totalChunks: number;
+  sent: number;
+  landed: number;
+  failed: number;
+  totalItems: number;
+  landedItems: number;
+};
+
+type Expiry =
+  | { kind: "blockhash"; lastValidBlockHeight: number }
+  | { kind: "durable"; noncePubkeys: PublicKey[]; signedNonceValues: string[] };
+
+/** One driver tick: at most one batched status call, regardless of batch size. */
+const TICK_MS = 2_000;
+/** Cap on sends per tick (~6/s), leaving headroom under a free-tier RPC budget. */
+const SENDS_PER_TICK = 12;
+/** RPC-side rebroadcast -- costs us no requests of our own. */
+const RPC_SIDE_MAX_RETRIES = 5;
+const EXPIRY_CHECK_MS = 10_000;
+
+/**
+ * How long to wait before re-broadcasting a transaction we've already sent.
+ * A transaction not in a block within a couple of slots was probably dropped
+ * by the leader; resending sooner than this just burns rate limit.
+ */
+function rebroadcastDelay(sendCount: number): number {
+  if (sendCount < 8) return 4_000;
+  if (sendCount < 16) return 8_000;
+  return 15_000;
+}
+
+/**
+ * Drives already-signed transactions to confirmation. It takes signed
+ * transactions rather than a wallet, so it *structurally cannot* ask for
+ * another signature -- which is the whole one-approval guarantee, enforced
+ * by the type signature instead of by a comment.
+ *
+ * Three things here replace the previous per-chunk `confirmTransaction` /
+ * `getSignatureStatus` loops:
+ *
+ *  1. **One batched status call per tick.** `getSignatureStatuses` takes up
+ *     to 256 signatures at once, so confirming 38 chunks costs 1 RPC call
+ *     every 2s, not 38. (The old code made ~2,700 calls for a 150-student
+ *     batch; this makes ~90.)
+ *  2. **Real rebroadcast.** The same signed bytes are re-sent on a backoff
+ *     until they land. Identical bytes produce an identical signature, so a
+ *     resend is idempotent -- and if the transaction had already landed, the
+ *     status poll resolves it on the next tick anyway.
+ *  3. **A real expiry oracle.** For a plain blockhash, `getBlockHeight` vs
+ *     `lastValidBlockHeight` is the *only* correct signal that a transaction
+ *     can no longer land; the old code substituted an arbitrary 75s wall
+ *     clock, which was wrong in both directions. For durable nonces, a
+ *     consumed nonce means the transaction was processed.
+ *
+ * A chunk that can't be resolved becomes `unknown`, never `failed` --
+ * "we stopped waiting" and "it definitively did not happen" are different
+ * facts, and conflating them is what previously drove already-registered
+ * students into a duplicate-registration retry.
+ */
+async function sendSignedBatch(
+  signed: Transaction[],
+  chunkItemCounts: number[],
+  expiry: Expiry,
+  opts: {
+    onSignature?: (signature: string, chunkIndex: number) => void;
+    onProgress?: (progress: BatchProgress) => void;
+  } = {}
+): Promise<ChunkOutcome[]> {
+  if (signed.length === 0) return [];
+
+  type Rec = {
+    bytes: Uint8Array;
+    signature: string | null;
+    status: "pending" | "inflight" | ChunkStatus;
+    error?: Error;
+    lastSentAt: number;
+    sendCount: number;
+  };
+  // Serialized once: identical bytes every resend, hence an identical
+  // signature, hence an idempotent rebroadcast.
+  const recs: Rec[] = signed.map((tx) => ({
+    bytes: tx.serialize(),
+    signature: null,
+    status: "pending",
+    lastSentAt: 0,
+    sendCount: 0,
+  }));
+
+  const totalItems = chunkItemCounts.reduce((n, c) => n + c, 0);
+  const emit = (phase: BatchPhase) => {
+    if (!opts.onProgress) return;
+    let landed = 0;
+    let failed = 0;
+    let sent = 0;
+    let landedItems = 0;
+    recs.forEach((r, i) => {
+      if (r.sendCount > 0) sent++;
+      if (r.status === "landed") {
+        landed++;
+        landedItems += chunkItemCounts[i];
+      } else if (r.status === "failed" || r.status === "unknown") {
+        failed++;
+      }
+    });
+    opts.onProgress({ phase, totalChunks: recs.length, sent, landed, failed, totalItems, landedItems });
+  };
+
+  const outstanding = () => recs.filter((r) => r.status === "pending" || r.status === "inflight");
+
+  // Scale the deadline with batch size, but keep hard floor/ceiling.
+  const deadline = Date.now() + Math.min(900_000, Math.max(120_000, 120_000 + recs.length * 2_000));
+  let lastExpiryCheck = Date.now();
+
+  emit("sending");
+
+  while (outstanding().length > 0 && Date.now() < deadline) {
+    // --- 1. send pass (token-bucketed) ---
+    let budget = SENDS_PER_TICK;
+    for (let i = 0; i < recs.length && budget > 0; i++) {
+      const r = recs[i];
+      if (r.status !== "pending" && r.status !== "inflight") continue;
+      const due = r.sendCount === 0 || Date.now() - r.lastSentAt >= rebroadcastDelay(r.sendCount);
+      if (!due) continue;
+      budget--;
+      r.lastSentAt = Date.now();
+      r.sendCount++;
+      try {
+        const signature = await connection.sendRawTransaction(r.bytes, {
+          // Preflight already ran once against a representative chunk before
+          // signing; per-chunk preflight here would add a simulate call per
+          // transaction into the same rate limit, and reintroduce the
+          // lagging-node false rejections documented above.
+          skipPreflight: true,
+          maxRetries: RPC_SIDE_MAX_RETRIES,
+        });
+        const isFirst = r.signature === null;
+        r.signature = signature;
+        r.status = "inflight";
+        if (isFirst) opts.onSignature?.(signature, i);
+      } catch (err) {
+        // Keep it outstanding and try again next tick -- a send that throws
+        // (429, transient network) says nothing about whether an earlier
+        // send of the same bytes already landed.
+        r.error = err instanceof Error ? err : new Error(String(err));
+      }
+    }
+
+    // --- 2. poll pass: ONE batched status call for the whole batch ---
+    const polled = recs.filter((r) => r.status === "inflight" && r.signature !== null);
+    if (polled.length > 0) {
+      try {
+        const statuses = await getStatusesChunked(polled.map((r) => r.signature as string), false);
+        statuses.forEach((status, k) => {
+          const r = polled[k];
+          if (!status) return;
+          if (status.err) {
+            r.status = "failed";
+            r.error = new Error(`transaction failed on-chain: ${JSON.stringify(status.err)}`);
+            return;
+          }
+          if (status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized") {
+            r.status = "landed";
+          }
+        });
+      } catch {
+        // A failed status poll is not evidence about any transaction; retry next tick.
+      }
+    }
+
+    // --- 3. expiry pass ---
+    if (Date.now() - lastExpiryCheck >= EXPIRY_CHECK_MS) {
+      lastExpiryCheck = Date.now();
+      try {
+        if (expiry.kind === "blockhash") {
+          const height = await connection.getBlockHeight("confirmed");
+          if (height > expiry.lastValidBlockHeight) {
+            for (const r of outstanding()) {
+              r.status = "failed";
+              r.error = new Error(
+                `blockhash expired (block height ${height} > ${expiry.lastValidBlockHeight}) before this transaction landed`
+              );
+            }
+          }
+        } else {
+          // A durable-nonce transaction never expires on a timer. But the
+          // nonce advances the moment the transaction is *processed* (that's
+          // what stops a replay), so a changed nonce value means ours was
+          // processed even if the status cache has since forgotten it --
+          // ask the chain directly for those, searching history.
+          const still = outstanding();
+          if (still.length > 0) {
+            const idx = still.map((r) => recs.indexOf(r));
+            const infos = await getAccountsInfoChunked(idx.map((i) => expiry.noncePubkeys[i]));
+            const consumed = idx.filter((i, k) => {
+              const info = infos[k];
+              if (!info) return false;
+              return NonceAccount.fromAccountData(info.data).nonce !== expiry.signedNonceValues[i];
+            });
+            const resolvable = consumed.filter((i) => recs[i].signature !== null);
+            if (resolvable.length > 0) {
+              const statuses = await getStatusesChunked(resolvable.map((i) => recs[i].signature as string), true);
+              statuses.forEach((status, k) => {
+                const r = recs[resolvable[k]];
+                if (!status) return;
+                if (status.err) {
+                  r.status = "failed";
+                  r.error = new Error(`transaction failed on-chain: ${JSON.stringify(status.err)}`);
+                } else {
+                  r.status = "landed";
+                }
+              });
+            }
+          }
+        }
+      } catch {
+        // Expiry is a backstop, not load-bearing -- try again next window.
+      }
+    }
+
+    emit("confirming");
+    if (outstanding().length === 0) break;
+    await new Promise((resolve) => setTimeout(resolve, TICK_MS));
+  }
+
+  // Final sweep, searching transaction history. `getSignatureStatuses`
+  // without this only sees roughly the last 150 slots (~60s), so a batch
+  // that ran for minutes literally cannot observe that its *early* chunks
+  // landed -- that false negative is what produced "registered 70 of 150"
+  // for transactions that had actually succeeded.
+  const stillOut = outstanding().filter((r) => r.signature !== null);
+  if (stillOut.length > 0) {
+    try {
+      const statuses = await getStatusesChunked(stillOut.map((r) => r.signature as string), true);
+      statuses.forEach((status, k) => {
+        const r = stillOut[k];
+        if (!status) return;
+        if (status.err) {
+          r.status = "failed";
+          r.error = new Error(`transaction failed on-chain: ${JSON.stringify(status.err)}`);
+        } else if (status.confirmationStatus) {
+          r.status = "landed";
+        }
+      });
+    } catch {
+      // Fall through to `unknown` below.
+    }
+  }
+
+  for (const r of recs) {
+    if (r.status === "pending" || r.status === "inflight") {
+      if (r.signature === null) {
+        r.status = "failed";
+        r.error ??= new Error("transaction could not be submitted to the network");
+      } else {
+        r.status = "unknown";
+        r.error = new Error("still unconfirmed after the batch deadline -- it may yet land");
+      }
+    }
+  }
+
+  emit("done");
+  return recs.map((r) => ({ status: r.status as ChunkStatus, signature: r.signature, error: r.error }));
+}
+
+function cumulativeChunkStarts(chunks: TransactionInstruction[][]): number[] {
+  const starts: number[] = [];
+  let n = 0;
+  for (const chunk of chunks) {
+    starts.push(n);
+    n += chunk.length;
+  }
+  return starts;
+}
+
+// Deterministic (seed-derived, no Keypair to generate or store) durable
+// nonce account addresses, owned by the System Program and authorized to
+// whichever wallet derives them -- any code that knows a wallet's pubkey
+// can re-derive the exact same pool of addresses without persisting
+// anything. "decexam-nonce-" avoids colliding with a seed some other app
+// might use against the same wallet.
+const NONCE_SEED_PREFIX = "decexam-nonce-";
+// Provisioned in blocks so a wallet doesn't need a fresh setup approval
+// every time a batch is slightly bigger than the last one.
+const NONCE_POOL_BLOCK = 32;
+
+/**
+ * Above this many chunks, sign against durable nonces instead of a plain
+ * blockhash. Below it, a plain blockhash is strictly better: no setup
+ * approval, no rent, and one *more* student per transaction (the nonce
+ * advance instruction costs 74 bytes of the 1232-byte budget, which at
+ * typical name lengths is exactly the difference between 5 and 4).
+ *
+ * 8 chunks is roughly 40 students -- small enough that even a wallet which
+ * renders `signAllTransactions` as N separate taps finishes well inside a
+ * blockhash's ~60-90s validity window.
+ */
+const DURABLE_NONCE_CHUNK_THRESHOLD = 8;
+
+function noncePubkeyForIndex(owner: PublicKey, index: number): Promise<PublicKey> {
+  return PublicKey.createWithSeed(owner, NONCE_SEED_PREFIX + index, SystemProgram.programId);
+}
+
+/**
+ * Wraps a wallet so a second signing request throws in development. The
+ * one-approval-per-click rule is the entire point of this module and was
+ * previously only a comment -- three separate regressions in this file
+ * re-introduced a hidden second `signTransaction`/`signAllTransactions`
+ * call, each surfacing to the user as a surprise extra wallet popup. This
+ * turns that class of bug into an immediate, loud failure in dev.
+ *
+ * Deliberately scoped per *signing phase*, not per click: a cold wallet
+ * legitimately signs twice on its very first large batch (once to create
+ * its nonce pool, once for the registration itself), and those are two
+ * separate, individually-explained approvals.
+ */
+function oneShotWallet(wallet: SigningWallet): SigningWallet {
+  let used = false;
+  const guard = () => {
+    if (used && import.meta.env.DEV) {
+      throw new Error(
+        "BUG: this batch asked the wallet to sign twice -- see the one-approval invariant in sendBatch/sendSignedBatch"
+      );
+    }
+    used = true;
+  };
+  return {
+    publicKey: wallet.publicKey,
+    async signTransaction<T extends Transaction | VersionedTransaction>(tx: T): Promise<T> {
+      guard();
+      return wallet.signTransaction(tx);
+    },
+    async signAllTransactions<T extends Transaction | VersionedTransaction>(txs: T[]): Promise<T[]> {
+      guard();
+      return wallet.signAllTransactions(txs);
+    },
+  };
+}
+
+function buildTx(instructions: TransactionInstruction[], feePayer: PublicKey, recentBlockhash: string): Transaction {
+  const tx = new Transaction();
+  tx.add(...instructions);
+  tx.feePayer = feePayer;
+  tx.recentBlockhash = recentBlockhash;
+  return tx;
+}
+
+/**
+ * Ensures at least `minCount` durable nonce accounts exist, funded and
+ * authorized by `wallet.publicKey`. Accounts that already exist are left
+ * untouched -- a durable nonce re-arms itself the moment a transaction
+ * using it lands, so the same pool is reused forever by every future batch
+ * this wallet sends.
+ *
+ * The rent locked here is fully refundable via a nonce withdraw: the SOL is
+ * parked, not spent, unlike a transaction fee.
+ *
+ * **This asks the wallet to sign exactly once, and never retries.** The
+ * previous version wrapped its send in a `maxSetupAttempts` loop that
+ * called `signAllTransactions` again on every round -- which is precisely
+ * where the repeated wallet popups came from. Now, if setup can't complete,
+ * it throws *before* the registration signature is ever requested: nothing
+ * was spent, and the user's next click is a fresh deliberate approval
+ * rather than a surprise second prompt.
+ */
+async function ensureNoncePool(
+  wallet: SigningWallet,
+  minCount: number,
+  onProgress?: (progress: BatchProgress) => void
+): Promise<PublicKey[]> {
+  const targetCount = Math.max(minCount, NONCE_POOL_BLOCK * Math.ceil(minCount / NONCE_POOL_BLOCK));
+  const pubkeys = await Promise.all(
+    Array.from({ length: targetCount }, (_, i) => noncePubkeyForIndex(wallet.publicKey, i))
+  );
+
+  const infos = await getAccountsInfoChunked(pubkeys);
+  const missing = infos.map((info, i) => (info === null ? i : -1)).filter((i) => i >= 0);
+  if (missing.length === 0) return pubkeys.slice(0, minCount);
+
+  const rentExempt = await connection.getMinimumBalanceForRentExemption(NONCE_ACCOUNT_LENGTH);
+  const needed = rentExempt * missing.length;
+  const balance = await connection.getBalance(wallet.publicKey);
+  if (balance < needed) {
+    throw new Error(
+      `wallet needs ~${(needed / LAMPORTS_PER_SOL).toFixed(4)} SOL to set up ${missing.length} reusable nonce account(s) ` +
+        `(one-time, refundable rent), but only has ~${(balance / LAMPORTS_PER_SOL).toFixed(4)} SOL. ` +
+        `Fund the wallet and try again -- nothing was registered.`
+    );
+  }
+
+  // create+init must land in the same transaction and in that order --
+  // initializing an account that doesn't exist yet fails, and two separate
+  // transactions can otherwise land in either order. packAtomsIntoChunks
+  // keeps each pair together no matter how chunking splits.
+  const pairs = missing.map((i) => [
+    SystemProgram.createAccountWithSeed({
+      fromPubkey: wallet.publicKey,
+      newAccountPubkey: pubkeys[i],
+      basePubkey: wallet.publicKey,
+      seed: NONCE_SEED_PREFIX + i,
+      lamports: rentExempt,
+      space: NONCE_ACCOUNT_LENGTH,
+      programId: SystemProgram.programId,
+    }),
+    SystemProgram.nonceInitialize({ noncePubkey: pubkeys[i], authorizedPubkey: wallet.publicKey }),
+  ]);
+
+  const price = await resolvePriorityPrice(PRIORITY_FLOOR_CREATOR);
+  const reserve = priorityInstructions(MAX_COMPUTE_UNITS, price);
+  const chunks = packAtomsIntoChunks(pairs, wallet.publicKey, 20, reserve);
+  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash();
+
+  const signer = oneShotWallet(wallet);
+  const built = chunks.map((chunk) =>
+    buildTx(
+      [...priorityInstructions(computeUnitLimitFor(chunk.length / 2, 15_000, 20_000), price), ...chunk],
+      wallet.publicKey,
+      blockhash
+    )
+  );
+  const signed = await signer.signAllTransactions(built);
+
+  const outcomes = await sendSignedBatch(
+    signed,
+    chunks.map((c) => c.length / 2),
+    { kind: "blockhash", lastValidBlockHeight },
+    { onProgress }
+  );
+
+  const bad = outcomes.filter((o) => o.status !== "landed");
+  if (bad.length > 0) {
+    const created = outcomes.filter((o) => o.status === "landed").reduce((n, _, i) => n + chunks[i].length / 2, 0);
+    throw new Error(
+      `could not finish setting up the reusable nonce accounts this batch size needs ` +
+        `(${created} of ${missing.length} created): ${describeError(bad[0].error)}. ` +
+        `Nothing was registered -- click Register again to retry.`
+    );
+  }
+  return pubkeys.slice(0, minCount);
+}
+
+export type BatchSendResult = {
+  chunkOutcomes: ChunkOutcome[];
+  /** Per original instruction, parallel to the `instructions` argument. */
+  itemStatus: ChunkStatus[];
+  signatureForItem: (string | null)[];
+  signatures: string[];
+  usedDurableNonces: boolean;
+  chunkCount: number;
+};
+
+/**
+ * The single entry point for sending many instructions under ONE wallet
+ * approval. Returns per-instruction outcomes rather than throwing on
+ * partial completion, so callers that track per-item state (which students
+ * actually registered) can reconcile precisely.
+ */
+export async function sendBatch(
+  wallet: SigningWallet,
+  instructions: TransactionInstruction[],
+  opts: {
+    batchSize?: number;
+    /** microLamports/CU floor; `null` disables priority fees entirely. */
+    priorityFloor?: number | null;
+    /** Measured by a preflight simulation where available (see simulateChunk). */
+    unitsPerItem?: number;
+    forceDurable?: boolean;
+    onSignature?: (signature: string) => void;
+    onProgress?: (progress: BatchProgress) => void;
+  } = {}
+): Promise<BatchSendResult> {
+  const batchSize = opts.batchSize ?? 10;
+  const unitsPerItem = opts.unitsPerItem ?? DEFAULT_UNITS_PER_ITEM;
+  const price = opts.priorityFloor === null ? 0 : await resolvePriorityPrice(opts.priorityFloor ?? PRIORITY_FLOOR_CREATOR);
+  const usePriority = price > 0;
+
+  // Sizing placeholders: ComputeBudget and nonce-advance instructions are
+  // fixed-width regardless of their values, so measuring with placeholders
+  // is exact (the same trick DUMMY_BLOCKHASH uses).
+  const priorityReserve = usePriority ? priorityInstructions(MAX_COMPUTE_UNITS, price) : [];
+  const nonceReserve = SystemProgram.nonceAdvance({
+    noncePubkey: SIZING_PLACEHOLDER_PUBKEY,
+    authorizedPubkey: wallet.publicKey,
+  });
+
+  // Pack once for the plain shape to decide which path to take, then re-pack
+  // once if durable (the reserve set differs, so chunk boundaries do too).
+  // Decide from the plain packing and never loop, so the decision can't oscillate.
+  const plainChunks = packIntoChunks(instructions, wallet.publicKey, batchSize, priorityReserve);
+  const usedDurableNonces = opts.forceDurable ?? plainChunks.length > DURABLE_NONCE_CHUNK_THRESHOLD;
+  const chunks = usedDurableNonces
+    ? packIntoChunks(instructions, wallet.publicKey, batchSize, [nonceReserve, ...priorityReserve])
+    : plainChunks;
+  const chunkStartIndex = cumulativeChunkStarts(chunks);
+
+  let expiry: Expiry;
+  let built: Transaction[];
+
+  if (usedDurableNonces) {
+    const noncePubkeys = await ensureNoncePool(wallet, chunks.length, opts.onProgress);
+    const infos = await getAccountsInfoChunked(noncePubkeys);
+    const nonceValues = infos.map((info, i) => {
+      if (!info) throw new Error(`nonce account ${noncePubkeys[i].toBase58()} unexpectedly missing after provisioning`);
+      return NonceAccount.fromAccountData(info.data).nonce;
+    });
+    built = chunks.map((chunk, i) =>
+      buildTx(
+        [
+          // AdvanceNonceAccount MUST be instruction index 0; ComputeBudget
+          // follows it (verified against a validator -- the reverse order is
+          // rejected outright).
+          SystemProgram.nonceAdvance({ noncePubkey: noncePubkeys[i], authorizedPubkey: wallet.publicKey }),
+          ...(usePriority ? priorityInstructions(computeUnitLimitFor(chunk.length, unitsPerItem, DEFAULT_UNITS_OVERHEAD), price) : []),
+          ...chunk,
+        ],
+        wallet.publicKey,
+        nonceValues[i]
+      )
+    );
+    expiry = { kind: "durable", noncePubkeys, signedNonceValues: nonceValues };
+  } else {
+    // One blockhash for the whole batch, not one per chunk: the old code
+    // fired N simultaneous getLatestBlockhash calls and then had no usable
+    // lastValidBlockHeight to judge expiry against.
+    const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash();
+    built = chunks.map((chunk) =>
+      buildTx(
+        [
+          ...(usePriority ? priorityInstructions(computeUnitLimitFor(chunk.length, unitsPerItem, DEFAULT_UNITS_OVERHEAD), price) : []),
+          ...chunk,
+        ],
+        wallet.publicKey,
+        blockhash
+      )
+    );
+    expiry = { kind: "blockhash", lastValidBlockHeight };
+  }
+
+  opts.onProgress?.({
+    phase: "signing",
+    totalChunks: chunks.length,
+    sent: 0,
+    landed: 0,
+    failed: 0,
+    totalItems: instructions.length,
+    landedItems: 0,
+  });
+
+  // THE one signing call. Everything after this point is send/confirm only.
+  const signer = oneShotWallet(wallet);
+  const signed = await signer.signAllTransactions(built);
+
+  const chunkOutcomes = await sendSignedBatch(
+    signed,
+    chunks.map((c) => c.length),
+    expiry,
+    { onSignature: opts.onSignature ? (sig) => opts.onSignature?.(sig) : undefined, onProgress: opts.onProgress }
+  );
+
+  const itemStatus: ChunkStatus[] = new Array(instructions.length).fill("failed");
+  const signatureForItem: (string | null)[] = new Array(instructions.length).fill(null);
+  chunkOutcomes.forEach((outcome, i) => {
+    for (let j = 0; j < chunks[i].length; j++) {
+      itemStatus[chunkStartIndex[i] + j] = outcome.status;
+      signatureForItem[chunkStartIndex[i] + j] = outcome.signature;
+    }
+  });
+
+  return {
+    chunkOutcomes,
+    itemStatus,
+    signatureForItem,
+    signatures: chunkOutcomes.map((o) => o.signature).filter((s): s is string => s !== null),
+    usedDurableNonces,
+    chunkCount: chunks.length,
+  };
+}
+
+/**
+ * Simulates one representative chunk *before* anything is signed, so a
+ * doomed batch (underfunded payer, closed registration, malformed
+ * instruction) fails in seconds with the real on-chain reason instead of
+ * after minutes of transactions that silently never confirm.
+ *
+ * Returns the measured compute units so the caller can size an accurate
+ * ComputeUnitLimit rather than paying priority fees against the ~1.2M
+ * default.
+ *
+ * Honest limitation: this proves the instruction *shape* is valid, not that
+ * the last chunk will succeed -- the fee payer's balance drains as the batch
+ * runs, so an affordability check has to be made separately and up front.
+ */
+export async function simulateChunk(
+  instructions: TransactionInstruction[],
+  feePayer: PublicKey
+): Promise<{ unitsConsumed: number }> {
+  const tx = new Transaction();
+  tx.add(...instructions);
+  tx.feePayer = feePayer;
+  // No signers argument: for a legacy Transaction, simulateTransaction
+  // refetches a fresh blockhash and skips signature verification itself.
+  const sim = await connection.simulateTransaction(tx);
+  if (sim.value.err) {
+    const logs = sim.value.logs?.slice(-3).join(" | ");
+    throw new Error(`${JSON.stringify(sim.value.err)}${logs ? ` -- ${logs}` : ""}`);
+  }
+  return { unitsConsumed: sim.value.unitsConsumed ?? 0 };
+}
+
+function throwIfIncomplete(result: BatchSendResult, totalInstructions: number): void {
+  const failedIndexes = result.itemStatus
+    .map((status, i) => (status === "landed" ? -1 : i))
+    .filter((i) => i >= 0);
+  if (failedIndexes.length === 0) return;
+  const succeededCount = totalInstructions - failedIndexes.length;
+  const firstError = result.chunkOutcomes.find((o) => o.status !== "landed" && o.error)?.error;
+  throw new PartialBatchFailureError(
+    `${succeededCount} of ${totalInstructions} sent successfully; ${describeError(firstError)}`,
+    succeededCount,
+    failedIndexes,
+    firstError
+  );
+}
+
+/**
+ * Legacy all-or-nothing wrapper around `sendBatch`, kept so existing callers
+ * (SessionDashboard, TakeTest) need no changes. Prefer `sendBatch` directly
+ * for anything that tracks per-item state: this collapses the `unknown`
+ * outcome into a failure, which those callers can't act on any better.
+ */
 export async function sendInBatches(
   wallet: SigningWallet,
   instructions: TransactionInstruction[],
   batchSize = 10,
-  // Fired once per transaction right after it's actually sent (before
-  // confirmation) -- lets a caller like a transaction-confirmation modal
-  // show a real signature/Explorer link as soon as one exists, rather than
-  // waiting for every chunk in the batch to fully confirm first. Chunks now
-  // confirm concurrently (see below), so calls to this can interleave
-  // across chunks rather than strictly following chunk order -- every
-  // chunk still fires it exactly once, which is all any caller relies on.
   onSignature?: (signature: string) => void,
-  // How many chunks may be in flight (sent-but-not-yet-confirmed) at once.
-  // The previous version of this function sent and fully confirmed one
-  // 10-instruction transaction at a time -- correct, but for a roster large
-  // enough to need thousands of chunks, that serial round-trip is the
-  // difference between minutes and hours of wall-clock time (each
-  // `confirmTransaction` call blocks the next chunk from even being sent).
-  // Bounded rather than unbounded: firing all chunks at once would burst
-  // an already rate-limited RPC provider exactly the way `runWithConcurrency`
-  // above exists to prevent. 8 is a conservative starting point, not a
-  // measured optimum -- tune it against whatever RPC provider is actually
-  // in use if this becomes the bottleneck at real scale.
-  concurrency = 8
+  priorityFloor: number | null = PRIORITY_FLOOR_CREATOR
 ): Promise<number> {
-  const chunks: TransactionInstruction[][] = [];
-  for (let i = 0; i < instructions.length; i += batchSize) {
-    chunks.push(instructions.slice(i, i + batchSize));
-  }
+  const result = await sendBatch(wallet, instructions, { batchSize, onSignature, priorityFloor });
+  throwIfIncomplete(result, instructions.length);
+  return result.chunkCount;
+}
 
-  const built = await Promise.all(chunks.map((chunk) => buildBatchTx(wallet, chunk)));
-  const signed = await wallet.signAllTransactions(built.map((b) => b.tx));
-
-  await runConcurrentlyOrThrow(signed.length, concurrency, async (i) => {
-    const maxAttempts = 3;
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      try {
-        // skipPreflight for the same reason as RetryingAnchorProvider above:
-        // avoids a lagging RPC-provider node's simulate call falsely
-        // rejecting a blockhash the node that issued it considers fine.
-        const signature = await connection.sendRawTransaction(signed[i].serialize(), { skipPreflight: true });
-        onSignature?.(signature);
-        await connection.confirmTransaction(
-          { signature, blockhash: built[i].blockhash, lastValidBlockHeight: built[i].lastValidBlockHeight },
-          "confirmed"
-        );
-        return;
-      } catch (err) {
-        if (!isBlockhashExpiredError(err) || attempt === maxAttempts) throw err;
-        // Same blockhash-expiry idiom as RetryingAnchorProvider above: the
-        // batch-signed signature for this transaction is only valid for
-        // the blockhash it was signed against, so a retry re-fetches a
-        // fresh one and asks the wallet to sign just this one transaction
-        // again (not the whole batch -- the others already sent fine).
-        built[i] = await buildBatchTx(wallet, chunks[i]);
-        signed[i] = await wallet.signTransaction(built[i].tx);
-      }
-    }
-  });
-  return signed.length;
+/**
+ * Kept as a distinct name for callers that want to force durable nonces
+ * regardless of batch size. `sendBatch` already chooses automatically, so
+ * new code should just call that.
+ */
+export async function sendInBatchesDurable(
+  wallet: SigningWallet,
+  instructions: TransactionInstruction[],
+  batchSize = 10,
+  onSignature?: (signature: string) => void
+): Promise<number> {
+  const result = await sendBatch(wallet, instructions, { batchSize, onSignature, forceDurable: true });
+  throwIfIncomplete(result, instructions.length);
+  return result.chunkCount;
 }
 
 /**

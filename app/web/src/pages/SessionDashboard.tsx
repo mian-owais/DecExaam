@@ -8,7 +8,7 @@ import ApprovalProgress from "../components/ApprovalProgress";
 import EmptyState from "../components/EmptyState";
 import Skeleton from "../components/Skeleton";
 import TransactionModal, { type TxPhase } from "../components/TransactionModal";
-import { useTestSessionState } from "../hooks";
+import { useLocalClock, useTestSessionState } from "../hooks";
 import { useLog } from "../log";
 import { loadAnswerKey } from "../answerKeyStore";
 import { loadPaperKey } from "../paperKeyStore";
@@ -75,6 +75,7 @@ export default function SessionDashboard() {
   const { publicKey, connected } = useWallet();
   const anchorWallet = useAnchorWallet();
   const { session, now, refresh } = useTestSessionState(sessionPda, null);
+  const localNow = useLocalClock(now);
   const { log } = useLog();
   const [busy, setBusy] = useState(false);
   const [roster, setRoster] = useState<StudentRegistrationAccount[]>([]);
@@ -374,9 +375,14 @@ export default function SessionDashboard() {
   const approvalsCount = session?.approvals.length ?? 0;
   const startTimeNum = session ? session.startTime.toNumber() : null;
   const durationNum = session ? session.durationSeconds.toNumber() : null;
-  const secondsUntilStart = startTimeNum !== null && now !== null ? startTimeNum - now : null;
+  // localNow, not the raw polled `now`: the chain clock is only re-read once
+  // a minute, so driving these off it directly leaves the countdown frozen
+  // for 60s at a time and then jumping. See useLocalClock.
+  const secondsUntilStart = startTimeNum !== null && localNow !== null ? startTimeNum - localNow : null;
   const secondsLeftInExam =
-    startTimeNum !== null && durationNum !== null && now !== null ? startTimeNum + durationNum - now : null;
+    startTimeNum !== null && durationNum !== null && localNow !== null
+      ? startTimeNum + durationNum - localNow
+      : null;
   // On-chain `TestStatus::Completed` only means "answer key revealed and
   // verified" (see state.rs) -- scoring submissions and issuing
   // certificates are separate instructions that can still be outstanding

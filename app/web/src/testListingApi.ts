@@ -112,8 +112,18 @@ export const rejectJoinRequest = (id: string, reason?: string) =>
   send<{ ok: true }>(`/api/requests/${id}/reject`, "POST", { reason });
 
 export type BatchRegisterResult = { requestId: string; ok: boolean; error?: string };
-export const batchRegister = (testPda: string, items: { requestId: string; rollNumber: number }[], txSignature: string) =>
-  send<{ results: BatchRegisterResult[] }>("/api/requests/batch-register", "POST", { testPda, items, txSignature });
+/**
+ * `txSignature` per item is the transaction that actually registered *that*
+ * student. A batch spans many transactions, so the top-level `txSignature`
+ * is only a fallback for items that don't carry their own -- attributing
+ * every row to the batch's first signature (as this used to) points ~90 of
+ * 100 students' audit trail at a transaction they aren't in.
+ */
+export const batchRegister = (
+  testPda: string,
+  items: { requestId: string; rollNumber: number; txSignature?: string }[],
+  txSignature: string
+) => send<{ results: BatchRegisterResult[] }>("/api/requests/batch-register", "POST", { testPda, items, txSignature });
 
 export type PreparedRegistration = { requestId: string; studentId: string; fullName: string; cnicHash: number[]; rollNumber: number };
 export const prepareRegister = (testPda: string, requestIds: string[]) =>

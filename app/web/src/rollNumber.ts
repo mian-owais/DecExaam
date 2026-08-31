@@ -1,5 +1,5 @@
 import { Keypair, PublicKey } from "@solana/web3.js";
-import { certificatePda, PROGRAM_ID, readOnlyProgram, submissionPda } from "./solana";
+import { certificatePda, getAccountsInfoChunked, PROGRAM_ID, readOnlyProgram, submissionPda } from "./solana";
 
 // Mirrors MAX_STUDENT_NAME_LEN in programs/decexam/src/state.rs.
 export const MAX_STUDENT_NAME_LEN = 64;
@@ -89,6 +89,56 @@ export async function fetchRollNumberByCnic(sessionPda: PublicKey, cnicHash: Uin
   } catch {
     return null;
   }
+}
+
+export type CnicRegistrationLookup = {
+  cnicHash: Uint8Array;
+  /**
+   * Whether this CNIC is already registered for this session. Driven by the
+   * `CnicMarker` account *existing*, not by decoding it -- an existing
+   * marker means `register_student`'s `init` will fail for this CNIC no
+   * matter what, so this is the authoritative "skip them" signal even in
+   * the (unexpected) case where the account can't be decoded.
+   */
+  registered: boolean;
+  /** Best-effort attribution: which roll number they hold. */
+  rollNumber: number | null;
+};
+
+/**
+ * Bulk version of `fetchRollNumberByCnic`: for each CNIC hash, whether it's
+ * already registered for this session and under which roll number.
+ *
+ * This is what makes registration idempotent. `CnicMarker`'s PDA is seeded
+ * on `(session, cnicHash)` and created with `init`, so a second attempt to
+ * register the same person fails the *whole transaction it's batched into*
+ * -- taking ~5 innocent students down with it. Previously a chunk that was
+ * wrongly reported as failed (see the confirmation false-negatives fixed in
+ * solana.ts) would be retried under fresh roll numbers and hit exactly that,
+ * cascading on every subsequent attempt. Checking first turns "click
+ * Register again" into a safe, cheap no-op for anyone already on-chain.
+ *
+ * One `getMultipleAccounts` per 100 students (chunked), so ~2 RPC calls for
+ * a 150-student roster.
+ */
+export async function lookupRegistrationsByCnic(
+  sessionPda: PublicKey,
+  cnicHashes: Uint8Array[]
+): Promise<CnicRegistrationLookup[]> {
+  if (cnicHashes.length === 0) return [];
+  const infos = await getAccountsInfoChunked(cnicHashes.map((hash) => cnicMarkerPda(sessionPda, hash)));
+  return cnicHashes.map((cnicHash, i) => {
+    const info = infos[i];
+    if (!info) return { cnicHash, registered: false, rollNumber: null };
+    try {
+      const decoded = readOnlyProgram.coder.accounts.decode("cnicMarker", info.data) as unknown as {
+        rollNumber: number;
+      };
+      return { cnicHash, registered: true, rollNumber: decoded.rollNumber };
+    } catch {
+      return { cnicHash, registered: true, rollNumber: null };
+    }
+  });
 }
 
 /**

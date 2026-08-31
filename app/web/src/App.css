@@ -4307,3 +4307,57 @@ a.next-test-link:hover .next-test-cta {
     transform: none;
   }
 }
+
+/* Bulk registration: live batch progress and the resume-a-batch prompt.
+   A 150-student roster is ~38 transactions over a minute or more, so the
+   page needs to show that it's working rather than just disabling a
+   button. */
+.batch-progress {
+  margin-top: var(--space-md);
+  padding: var(--space-compact);
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-tight);
+}
+
+.batch-progress-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.batch-progress-fill {
+  height: 100%;
+  background: var(--accent-gradient);
+  transition: width 240ms ease;
+}
+
+.batch-resume {
+  margin-bottom: var(--space-md);
+  padding: var(--space-compact);
+  border: 1px solid var(--warning-border);
+  border-radius: var(--radius-md);
+  background: var(--warning-soft);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-compact);
+}
+
+/* Shown when a test's status no longer permits registration (Ended /
+   Completed). The on-chain program rejects these with RegistrationClosed,
+   so the page says so up front rather than letting a creator load a whole
+   roster and only find out at signing time. */
+.registration-closed {
+  margin-bottom: var(--space-md);
+  padding: var(--space-compact);
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius-md);
+  background: var(--danger-soft);
+}

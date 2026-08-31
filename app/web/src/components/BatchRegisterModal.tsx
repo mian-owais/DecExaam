@@ -4,8 +4,8 @@ import { PublicKey } from "@solana/web3.js";
 import { useAnchorWallet } from "@solana/wallet-adapter-react";
 import Modal from "./Modal";
 import Badge from "./Badge";
-import { describeError, programFor, sendInBatches } from "../solana";
-import { deriveStudentKeypair } from "../rollNumber";
+import { describeError, programFor, sendBatch, type BatchProgress } from "../solana";
+import { deriveStudentKeypair, lookupRegistrationsByCnic } from "../rollNumber";
 import { STUDENT_FUND_LAMPORTS } from "../fundingConfig";
 import { batchRegister, prepareRegister, type BatchRegisterResult } from "../testListingApi";
 import type { TeacherRequestRow } from "../testListingApi";
@@ -26,12 +26,14 @@ export default function BatchRegisterModal({ open, onClose, testPda, items, onRe
   const [step, setStep] = useState<Step>("review");
   const [error, setError] = useState<string | null>(null);
   const [results, setResults] = useState<BatchRegisterResult[]>([]);
+  const [progress, setProgress] = useState<BatchProgress | null>(null);
 
   const handleClose = () => {
     if (step === "working") return;
     setStep("review");
     setError(null);
     setResults([]);
+    setProgress(null);
     onClose();
   };
 
@@ -57,22 +59,57 @@ export default function BatchRegisterModal({ open, onClose, testPda, items, onRe
         })
       );
 
-      let signature = "";
-      await sendInBatches(anchorWallet, instructions, 10, (sig) => {
-        if (!signature) signature = sig;
+      // sendBatch picks a plain blockhash or durable nonces based on how
+      // many transactions this actually needs, and never asks the wallet to
+      // sign more than once. It reports per-item outcomes instead of
+      // throwing on partial completion, which is what lets the reconcile
+      // step below record whoever did land.
+      const result = await sendBatch(anchorWallet, instructions, {
+        onProgress: (p) => setProgress(p),
       });
 
-      const { results: batchResults } = await batchRegister(
-        testPda,
-        prepared.map((p) => ({ requestId: p.requestId, rollNumber: p.rollNumber })),
-        signature
+      // The chain decides who landed, not the send layer: a chunk reported
+      // `unknown` (we stopped waiting) may still have made it. Previously any
+      // failure here skipped batchRegister entirely, leaving students
+      // registered on-chain but still `pending` in Postgres forever.
+      const onChain = await lookupRegistrationsByCnic(
+        sessionPda,
+        prepared.map((p) => Uint8Array.from(p.cnicHash))
       );
-      setResults(batchResults);
+      const landed = prepared
+        .map((p, i) => ({ p, i }))
+        .filter(({ i }) => onChain[i].registered)
+        .map(({ p, i }) => ({
+          requestId: p.requestId,
+          // The on-chain roll number is what the student will actually log in
+          // with; it can differ from the prepared one if another batch
+          // interleaved.
+          rollNumber: onChain[i].rollNumber ?? p.rollNumber,
+          txSignature: result.signatureForItem[i] ?? undefined,
+        }));
+
+      if (landed.length > 0) {
+        const { results: batchResults } = await batchRegister(testPda, landed, result.signatures[0] ?? "");
+        setResults(batchResults);
+      } else {
+        setResults([]);
+      }
+
+      const missed = prepared.length - landed.length;
+      if (missed > 0) {
+        setError(
+          `${landed.length} of ${prepared.length} registered. ${missed} did not land -- close this and try those again; ` +
+            `anyone already registered is skipped automatically. ` +
+            `(${describeError(result.chunkOutcomes.find((o) => o.status !== "landed")?.error)})`
+        );
+      }
       setStep("done");
       onDone();
     } catch (err) {
       setError(describeError(err));
       setStep("review");
+    } finally {
+      setProgress(null);
     }
   };
 
@@ -81,8 +118,9 @@ export default function BatchRegisterModal({ open, onClose, testPda, items, onRe
       {step !== "done" && (
         <>
           <p className="hint">
-            Review the students below before confirming -- this sends one on-chain transaction (your connected
-            wallet funds each student's exam wallet, same as direct registration) and marks each request Registered.
+            Review the students below before confirming. Your connected wallet funds each student's exam wallet
+            (same as direct registration) and each request is marked Registered. Large batches are split across
+            several on-chain transactions, but they all go through in a single wallet approval.
           </p>
           <div className="table-scroll">
             <table>
@@ -105,6 +143,25 @@ export default function BatchRegisterModal({ open, onClose, testPda, items, onRe
             </table>
           </div>
           {error && <p className="hint error">{error}</p>}
+          {progress && (
+            <div className="batch-progress" role="status" aria-live="polite">
+              <p style={{ margin: 0 }}>
+                {progress.phase === "signing"
+                  ? `Approve once in your wallet -- this one approval covers all ${progress.totalChunks} transaction${
+                      progress.totalChunks === 1 ? "" : "s"
+                    }.`
+                  : `Registered ${progress.landedItems} of ${progress.totalItems} students -- ${progress.landed} of ${progress.totalChunks} transactions confirmed.`}
+              </p>
+              {progress.totalChunks > 0 && progress.phase !== "signing" && (
+                <div className="batch-progress-track" aria-hidden="true">
+                  <div
+                    className="batch-progress-fill"
+                    style={{ width: `${Math.round(((progress.landed + progress.failed) / progress.totalChunks) * 100)}%` }}
+                  />
+                </div>
+              )}
+            </div>
+          )}
           <div className="row wrap" style={{ marginTop: 12 }}>
             <button onClick={handleConfirm} disabled={step === "working" || items.length === 0}>
               {step === "working" ? "Registering..." : `Confirm registration (${items.length})`}

@@ -8,7 +8,7 @@ import {
   sendAndConfirmTransaction,
 } from "@solana/web3.js";
 import type { Decexam } from "./idl/decexam";
-import { airdrop, connection, programFor, type SigningWallet } from "./solana";
+import { airdrop, connection, programFor, PRIORITY_FLOOR_STUDENT, type SigningWallet } from "./solana";
 import { STUDENT_ALREADY_FUNDED_THRESHOLD } from "./fundingConfig";
 
 /**
@@ -62,7 +62,11 @@ export async function ensureStudentFunded(
 }
 
 export function programForStudent(kp: Keypair): Program<Decexam> {
-  return programFor(new KeypairWallet(kp));
+  // The lower student priority floor: these fees come out of the small
+  // balance the creator funded this exam wallet with (STUDENT_FUND_LAMPORTS),
+  // not the creator's main wallet, so the bid has to stay proportionate to
+  // that budget.
+  return programFor(new KeypairWallet(kp), PRIORITY_FLOOR_STUDENT);
 }
 
 /** The signing wallet backing `programForStudent`, for callers that need to batch (see `sendInBatches` in solana.ts). */

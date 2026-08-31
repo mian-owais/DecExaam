@@ -21,6 +21,56 @@ function rentLamports(dataLen: number): number {
 
 const MAX_ACCEPTED_PER_QUESTION = 2; // mirrors state.rs
 
+export type RegistrationCostEstimate = {
+  fundingLamports: number;
+  rentLamports: number;
+  feeLamports: number;
+  /** funding + rent + fees; what the wallet must actually hold. */
+  totalLamports: number;
+  totalSol: number;
+};
+
+/**
+ * Exact up-front cost of registering a specific set of students, used to
+ * refuse an unaffordable batch *before* asking the wallet to sign anything.
+ *
+ * This matters more than it sounds: a transaction whose fee payer can't
+ * cover it is accepted by the RPC and then simply never processed, so it
+ * looks identical to the expiry/drop failures -- minutes of silence ending
+ * in "block height exceeded", with no hint that the real problem was a
+ * balance. Registering 150 students needs ~2.3 SOL, which is easy to be
+ * short of on devnet without realising.
+ *
+ * Mirrors `StudentRegistration::space_for(name_len)` and `CnicMarker` from
+ * programs/decexam/src/state.rs, per student, at their real name lengths.
+ */
+export function estimateRegistrationCost(
+  nameLengths: number[],
+  fundLamportsPerStudent: number,
+  transactionCount: number,
+  priorityLamportsPerTransaction = 0
+): RegistrationCostEstimate {
+  const fundingLamports = fundLamportsPerStudent * nameLengths.length;
+  const rent = nameLengths.reduce(
+    (sum, nameLen) =>
+      sum +
+      // StudentRegistration::space_for(name_len)
+      rentLamports(8 + 32 + 4 + (4 + nameLen) + 32 + 1) +
+      // CnicMarker (fixed)
+      rentLamports(8 + 32 + 4 + 1),
+    0
+  );
+  const feeLamports = transactionCount * (5000 + priorityLamportsPerTransaction);
+  const totalLamports = fundingLamports + rent + feeLamports;
+  return {
+    fundingLamports,
+    rentLamports: rent,
+    feeLamports,
+    totalLamports,
+    totalSol: totalLamports / LAMPORTS_PER_SOL,
+  };
+}
+
 function testSessionSize(numSigners: number, questionCount: number, answerByteCap: number, nameLen: number, uriLen: number): number {
   const answerKeyEntrySize = 4 + MAX_ACCEPTED_PER_QUESTION * (4 + answerByteCap);
   return (
