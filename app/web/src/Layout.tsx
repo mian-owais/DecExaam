@@ -225,7 +225,14 @@ export default function Layout() {
         {entries.length > 0 && <span className="log-fab-dot" />}
       </button>
       <div className={`log-drawer-backdrop ${logOpen ? "open" : ""}`} onClick={() => setLogOpen(false)} />
-      <aside className={`log-drawer ${logOpen ? "open" : ""}`}>
+      {/* Closed, this sits fully laid out just off-screen (translateX(100%)
+          -- the standard slide-in-drawer pattern, not a layout bug: it
+          never affects document.scrollWidth since it's position: fixed).
+          But without `inert` its "Close activity log" button was still in
+          the Tab order while invisible -- a real, separate WCAG 2.4.3 gap
+          this surfaced. `inert` (not just aria-hidden alone) removes it
+          from both the a11y tree and keyboard focus while closed. */}
+      <aside className={`log-drawer ${logOpen ? "open" : ""}`} aria-hidden={!logOpen} inert={!logOpen}>
         <div className="log-drawer-head">
           <h2 style={{ margin: 0 }}>Activity log</h2>
           <button type="button" className="log-drawer-close" aria-label="Close activity log" onClick={() => setLogOpen(false)}>

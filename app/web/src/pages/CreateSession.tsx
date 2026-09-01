@@ -369,21 +369,25 @@ export default function CreateSession() {
         />
       ))}
 
+      {/* One action bar, not two full `.card`s back to back -- "add a
+          question" and "submit the test" are the two closely-related next
+          steps here, and each getting its own 20px-padded card (meant for
+          content-bearing sections) read as two disconnected, mostly-empty
+          boxes. */}
       <section className="card">
-        <div className="row wrap">
-          <button type="button" onClick={() => addDraft("mcq")}>
-            + Multiple choice
-          </button>
-          <button type="button" onClick={() => addDraft("trueFalse")}>
-            + True/False
+        <div className="action-bar">
+          <div className="row wrap">
+            <button type="button" onClick={() => addDraft("mcq")}>
+              + Multiple choice
+            </button>
+            <button type="button" onClick={() => addDraft("trueFalse")}>
+              + True/False
+            </button>
+          </div>
+          <button disabled={busy || !publicKey || !startDateValid || !sessionName.trim()} onClick={handleInitialize}>
+            {status ?? "Initialize test"}
           </button>
         </div>
-      </section>
-
-      <section className="card">
-        <button disabled={busy || !publicKey || !startDateValid || !sessionName.trim()} onClick={handleInitialize}>
-          {status ?? "Initialize test"}
-        </button>
         {status && <p className="hint">This can take a few seconds on a slow connection.</p>}
       </section>
     </>

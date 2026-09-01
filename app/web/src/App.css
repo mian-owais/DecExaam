@@ -776,6 +776,20 @@ samp {
   border-color: var(--border-strong);
 }
 
+/* CreateSession's "add a question" + "Initialize test" row -- these used
+   to be two separate `.card`s (each carrying the full 20px content
+   padding meant for a form/table) around what's really one small,
+   closely-related action pair, reading as excess whitespace between them.
+   One card, laid out as a row so the two groups still separate cleanly on
+   a narrow screen instead of crowding together. */
+.action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 /* Deterrent, not a real barrier -- no CSS/JS can stop an OS-level
    screenshot or a second device's camera, same limit as the fullscreen
    gate elsewhere on this page. Makes drag-selecting a question/option
@@ -1974,6 +1988,19 @@ button.btn-secondary:disabled {
   color: var(--text-faint);
   border-color: var(--border);
   box-shadow: none;
+}
+
+/* wallet-adapter-react-ui ships its own inline styles on this button (a
+   4px radius, 0/24px padding, its own font) that don't come from anything
+   in this file -- the one real "extra button style" a usability audit
+   found on this page, next to the app's own consistently-applied
+   btn-primary/btn-secondary system above. Scoped to the library's own
+   class names so this only ever touches that one component. */
+.wallet-adapter-button.wallet-adapter-button-trigger {
+  border-radius: var(--radius-sm);
+  padding: 8px 14px;
+  font-family: var(--font-sans);
+  font-size: 0.84rem;
 }
 
 /* ---------------------------------------------------------------------- */
