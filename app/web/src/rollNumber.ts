@@ -270,7 +270,20 @@ export async function deriveCandidatePdas(
 
 export type SessionRosterStats = {
   registered: number;
+  /**
+   * Students who actually finished -- `CandidateSubmission.locked === true`,
+   * set only by `submit_test`. NOT the same as "has a CandidateSubmission
+   * account": that account is created lazily on a student's very FIRST
+   * saved answer (see submit_answer.rs's own doc comment), so a student who
+   * has only auto-saved a draft and never clicked the final Submit button
+   * already has one, long before they're actually done. Counting account
+   * existence here previously showed "4 submitted" for 4 students who had
+   * merely started -- this is the field that answers "how many are
+   * actually finished," which is what a teacher reads "submitted" as.
+   */
   submitted: number;
+  /** Has a CandidateSubmission account (has saved at least one answer) but hasn't locked it in yet -- mid-exam, still free to change answers. */
+  inProgress: number;
   certificatesIssued: number;
   /** Submissions with `scored === true`. */
   scored: number;
@@ -304,6 +317,7 @@ export function reduceRosterStats(
   questionCount: number | null
 ): SessionRosterStats {
   let submitted = 0;
+  let inProgress = 0;
   let certificatesIssued = 0;
   let scored = 0;
   let scoreSum = 0;
@@ -311,7 +325,8 @@ export function reduceRosterStats(
 
   for (const sub of submissions) {
     if (!sub) continue;
-    submitted++;
+    if (sub.locked) submitted++;
+    else inProgress++;
     if (sub.scored) {
       scored++;
       scoreSum += sub.score;
@@ -339,6 +354,7 @@ export function reduceRosterStats(
   return {
     registered: submissions.length,
     submitted,
+    inProgress,
     certificatesIssued,
     scored,
     scoreSum,

@@ -564,7 +564,15 @@ export default function SessionDashboard() {
             <span className="hero-stat-value">
               {stats ? stats.submitted : session ? <Skeleton width={48} height={30} /> : "-"}
             </span>
-            <span className="hero-stat-label">Submitted</span>
+            {/* "Submitted" means locked in for good (CandidateSubmission.locked,
+                set only by the student's final Submit) -- NOT the same as having
+                a submission account at all, which is created the moment a
+                student auto-saves their very first draft answer. Conflating the
+                two used to show e.g. "4 submitted" for 4 students who had only
+                started, well before any of them had actually finished. */}
+            <span className="hero-stat-label">
+              Submitted{stats && stats.inProgress > 0 ? ` (+${stats.inProgress} in progress)` : ""}
+            </span>
           </div>
           <div className="hero-stat">
             <span className="hero-stat-value">{session ? `${approvalsCount}/${session.threshold}` : "-"}</span>
