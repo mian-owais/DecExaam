@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { PublicKey } from "@solana/web3.js";
-import { useConnection } from "@solana/wallet-adapter-react";
+import { useAnchorWallet, useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { useTestSessionState } from "../hooks";
 import Badge from "../components/Badge";
 import { KeyValueList, KeyValueRow } from "../components/KeyValue";
@@ -13,19 +13,40 @@ import EmptyState from "../components/EmptyState";
 import { useLog } from "../log";
 import { answerKeyCommitment, bytesEqual, decodeAnswer } from "../answerKey";
 import { decryptPaper } from "../paperCrypto";
-import { describeError, readOnlyProgram, sha256, statusLabel, submissionPda } from "../solana";
+import { describeError, programFor, readOnlyProgram, sha256, statusLabel, submissionPda } from "../solana";
 import { storage } from "../storage";
 import { downloadBlob } from "../certificateImage";
-import { deriveStudentKeypair, fetchRegistration, listRegistrations, type StudentRegistrationAccount } from "../rollNumber";
+import {
+  cnicMarkerPda,
+  deriveStudentKeypair,
+  fetchRegistration,
+  listRegistrations,
+  rosterPda,
+  type StudentRegistrationAccount,
+} from "../rollNumber";
+import { reclaimNoShowFunds } from "../studentIdentity";
 import { buildCsv } from "../csv";
 import type { Question, RawAnswer } from "../questionTypes";
 
 type ClassResultRow = {
   rollNumber: number;
   name: string;
+  cnicHash: number[];
   score: number | null;
   questionCount: number;
   scored: boolean;
+  /**
+   * A submission account exists at all, distinct from `scored`. Once a
+   * session reaches "completed", every EXISTING submission has already
+   * been scored (`endTest` blocks any new `submit_answer` before finalize
+   * ever runs -- see the on-chain state machine in state.rs), so
+   * `!scored` at that point should already imply "never submitted." This
+   * field checks that directly rather than assuming it, since the
+   * distinction matters: reclaiming a no-show's funds is safe, but doing
+   * that to a real (if unscored, e.g. a partially-completed finalize)
+   * attempt would destroy it.
+   */
+  hasSubmission: boolean;
 };
 
 function toCsv(rows: ClassResultRow[]): string {
@@ -38,7 +59,7 @@ function toCsv(rows: ClassResultRow[]): string {
       r.scored ? String(r.score) : "",
       String(r.questionCount),
       pct,
-      r.scored ? "scored" : "not scored yet",
+      r.scored ? "scored" : r.hasSubmission ? "not scored yet" : "no submission",
     ];
   });
   return buildCsv([header, ...body]);
@@ -91,6 +112,8 @@ export default function ResultsPage() {
   const { pda } = useParams<{ pda: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const { log } = useLog();
+  const { publicKey } = useWallet();
+  const anchorWallet = useAnchorWallet();
 
   const sessionPda = useMemo(() => {
     try {
@@ -194,16 +217,24 @@ export default function ResultsPage() {
   const [classResults, setClassResults] = useState<ClassResultRow[] | null>(null);
   const [classResultsLoading, setClassResultsLoading] = useState(false);
 
-  useEffect(() => {
-    setClassResults(null);
+  // Extracted from the effect below (not just called from it) so
+  // `handleReclaim` can re-run it after successfully removing a student --
+  // otherwise a removed no-show would keep showing in the table until an
+  // unrelated re-render happened to fire this effect again.
+  const refreshClassResults = useCallback(() => {
     if (!sessionPda || !session || status !== "completed") return;
     setClassResultsLoading(true);
-    listRegistrations(sessionPda)
+    return listRegistrations(sessionPda)
       .then(async (roster) => {
         const candidates = await Promise.all(
           roster.map(async (entry) => {
             const kp = await deriveStudentKeypair(sessionPda, entry.rollNumber);
-            return { rollNumber: entry.rollNumber, name: entry.name, submission: submissionPda(sessionPda, kp.publicKey) };
+            return {
+              rollNumber: entry.rollNumber,
+              name: entry.name,
+              cnicHash: entry.cnicHash,
+              submission: submissionPda(sessionPda, kp.publicKey),
+            };
           })
         );
         const submissions = await readOnlyProgram.account.candidateSubmission.fetchMultiple(
@@ -215,9 +246,11 @@ export default function ResultsPage() {
             return {
               rollNumber: c.rollNumber,
               name: c.name,
+              cnicHash: c.cnicHash,
               score: sub?.scored ? sub.score : null,
               questionCount: session.questionCount,
               scored: !!sub?.scored,
+              hasSubmission: sub !== null,
             };
           })
           .sort((a, b) => a.rollNumber - b.rollNumber);
@@ -229,6 +262,80 @@ export default function ResultsPage() {
     // `status` string (changes rarely, stable once "completed"), not `session` -- see
     // the identical note above.
   }, [sessionPda, status, log]);
+
+  useEffect(() => {
+    setClassResults(null);
+    refreshClassResults();
+  }, [refreshClassResults]);
+
+  const isAuthority = !!session && !!publicKey && session.authority.equals(publicKey);
+  const [reclaimingRoll, setReclaimingRoll] = useState<number | null>(null);
+
+  /**
+   * Removes a no-show's registration and recovers the SOL spent on them:
+   * the funding transferred into their exam wallet at registration time
+   * (the bulk of it, `STUDENT_FUND_LAMPORTS`), plus the tiny rent locked in
+   * their `StudentRegistration`/`CnicMarker` accounts, which `removeStudent`
+   * already reclaims on its own.
+   *
+   * Two independent operations, run in an order that fails safe: the fund
+   * recovery first, since it needs nothing this row will lose access to; if
+   * it fails, nothing else has changed and it's safe to just try again.
+   * `removeStudent` runs second and needs the creator's actual signature
+   * (on-chain `has_one = authority`) -- if *that* half fails after funds
+   * were already recovered, the roll number stays on the roster (still
+   * correctly showing "not scored yet") rather than silently vanishing
+   * along with money that didn't actually come back.
+   */
+  const handleReclaim = async (row: ClassResultRow) => {
+    if (!sessionPda || !anchorWallet || !publicKey) {
+      log("error: connect the test's authority wallet first");
+      return;
+    }
+    if (
+      !window.confirm(
+        `Remove roll number ${row.rollNumber} (${row.name}) and recover their unused exam funds?\n\n` +
+          `This is for no-shows only -- students who registered but never took the exam. It unregisters them ` +
+          `permanently (their roll number and CNIC become free to register again) and cannot be undone.`
+      )
+    ) {
+      return;
+    }
+    setReclaimingRoll(row.rollNumber);
+    try {
+      const recoveredLamports = await reclaimNoShowFunds(sessionPda, row.rollNumber, publicKey);
+      try {
+        const program = programFor(anchorWallet);
+        await program.methods
+          .removeStudent(row.rollNumber)
+          .accountsPartial({
+            testSession: sessionPda,
+            registration: rosterPda(sessionPda, row.rollNumber),
+            cnicMarker: cnicMarkerPda(sessionPda, row.cnicHash),
+          })
+          .rpc();
+        const recoveredSol = (recoveredLamports / 1_000_000_000).toFixed(4);
+        log(
+          recoveredLamports > 0
+            ? `removed roll number ${row.rollNumber} (${row.name}) and recovered ${recoveredSol} SOL`
+            : `removed roll number ${row.rollNumber} (${row.name}) -- no unused funds were left to recover`
+        );
+      } catch (err) {
+        // Funds already moved even though this half failed -- say so
+        // explicitly rather than leaving the creator to wonder whether the
+        // SOL actually came back.
+        log(
+          `error: recovered ${(recoveredLamports / 1_000_000_000).toFixed(4)} SOL from roll number ${row.rollNumber}, ` +
+            `but could not remove the registration itself: ${describeError(err)}. Their roll number is still on the roster.`
+        );
+      }
+      refreshClassResults();
+    } catch (err) {
+      log(`error: could not recover roll number ${row.rollNumber}'s unused funds: ${describeError(err)}`);
+    } finally {
+      setReclaimingRoll(null);
+    }
+  };
 
   const handleDownloadClassResults = () => {
     if (!classResults || !sessionPda) return;
@@ -420,27 +527,47 @@ export default function ResultsPage() {
                             <Badge tone={scoreTone(pct)}>
                               {r.score}/{r.questionCount} · {Math.round(pct * 100)}%
                             </Badge>
-                          ) : (
+                          ) : r.hasSubmission ? (
                             <Badge tone="neutral">not scored yet</Badge>
+                          ) : (
+                            // Distinct from "not scored yet" -- this is a
+                            // student who was registered (and funded) but
+                            // never submitted anything at all, which is
+                            // exactly the population "Remove & recover" below
+                            // targets. Conflating the two in copy is what let
+                            // a real, if rare, in-flight submission look
+                            // identical to a genuine no-show.
+                            <Badge tone="warning">no submission</Badge>
                           )}
                         </td>
                         <td>
-                          <Link
-                            className="icon-button"
-                            to={`/session/${sessionPda.toBase58()}/results?roll=${r.rollNumber}`}
-                            onClick={() => {
-                              // Same route, just a new `roll` query param -- the section it
-                              // reveals ("Your score", with the full question-by-question
-                              // breakdown) sits at the top of this same page, above the class
-                              // results table. Without this the click looks like it does
-                              // nothing, since whatever loads is off-screen below the fold.
-                              setSearchMode("roll");
-                              window.scrollTo({ top: 0, behavior: "smooth" });
-                            }}
-                          >
-                            details
-                            <Icon name="arrowRight" size={14} />
-                          </Link>
+                          <div className="row wrap" style={{ gap: 8 }}>
+                            <Link
+                              className="icon-button"
+                              to={`/session/${sessionPda.toBase58()}/results?roll=${r.rollNumber}`}
+                              onClick={() => {
+                                // Same route, just a new `roll` query param -- the section it
+                                // reveals ("Your score", with the full question-by-question
+                                // breakdown) sits at the top of this same page, above the class
+                                // results table. Without this the click looks like it does
+                                // nothing, since whatever loads is off-screen below the fold.
+                                setSearchMode("roll");
+                                window.scrollTo({ top: 0, behavior: "smooth" });
+                              }}
+                            >
+                              details
+                              <Icon name="arrowRight" size={14} />
+                            </Link>
+                            {isAuthority && !r.hasSubmission && (
+                              <button
+                                type="button"
+                                disabled={reclaimingRoll !== null}
+                                onClick={() => handleReclaim(r)}
+                              >
+                                {reclaimingRoll === r.rollNumber ? "Removing..." : "Remove & recover"}
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
