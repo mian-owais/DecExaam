@@ -109,11 +109,15 @@ export default function SessionDashboard() {
 
   const refreshStats = useCallback(() => {
     if (!sessionPda) return;
-    fetchSessionRosterStats(sessionPda)
+    fetchSessionRosterStats(sessionPda, session?.questionCount)
       .then(setStats)
       .catch(() => {
         // Best-effort -- the hero/metric cards fall back to `roster.length` alone.
       });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- session is read
+    // for its questionCount only (a fixed value for a given test, never
+    // reassigned after creation); depending on the whole object would
+    // re-fire this on every 6s poll tick instead of just when sessionPda changes.
   }, [sessionPda]);
 
   // Waits for the roster before running. `roster` is in the dependency list

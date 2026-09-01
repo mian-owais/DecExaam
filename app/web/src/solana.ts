@@ -354,6 +354,51 @@ export async function listTestSessions(): Promise<{ pubkey: PublicKey; account: 
   return sessions.sort((a, b) => b.account.startTime.toNumber() - a.account.startTime.toNumber());
 }
 
+export type RegistrationRef = { sessionPda: PublicKey; rollNumber: number };
+
+/**
+ * Every (session, rollNumber) pair for every StudentRegistration on the
+ * program, in ONE getProgramAccounts -- the data source behind Home's
+ * cross-session creator stats, which would otherwise need a separate
+ * getProgramAccounts per test (see fetchSessionRosterStats's own doc
+ * comment: that's the most credit-expensive call this app makes, and
+ * paying it once per test instead of once ever doesn't scale with a
+ * creator's test count).
+ *
+ * `dataSlice: {offset: 8, length: 36}` returns exactly `test_session`
+ * (32 bytes) + `roll_number` (u32 LE, 4 bytes) and nothing else -- not the
+ * variable-length `name`, not `cnic_hash`. Both fields sit before the
+ * `String` in StudentRegistration's layout (see state.rs), so the offsets
+ * are fixed regardless of any individual student's name length; nothing
+ * after that boundary is safely sliceable the same way. Two side effects
+ * worth having on purpose: no student's name or CNIC hash ever crosses the
+ * wire for this call, and there is no length-prefixed field left in the
+ * slice at all -- unlike `listTestSessions`, whose whole
+ * `MIN_TEST_SESSION_SIZE` guard exists to dodge a garbage-length hang from
+ * a mis-decoded Vec/String, that hazard is structurally impossible here.
+ */
+export async function listAllRegistrationRefs(): Promise<RegistrationRef[]> {
+  const coder = readOnlyProgram.coder.accounts;
+  const filter = coder.memcmp("studentRegistration");
+  const resp = await connection.getProgramAccounts(PROGRAM_ID, {
+    filters: [...(filter?.offset !== undefined && filter?.bytes !== undefined ? [{ memcmp: filter }] : [])],
+    dataSlice: { offset: 8, length: 36 },
+  });
+
+  const refs: RegistrationRef[] = [];
+  for (const { account } of resp) {
+    // A short slice means the account itself is shorter than offset+length
+    // (i.e. not actually a full StudentRegistration despite matching the
+    // discriminator filter) -- skip rather than read out-of-bounds bytes.
+    if (account.data.length !== 36) continue;
+    refs.push({
+      sessionPda: new PublicKey(account.data.subarray(0, 32)),
+      rollNumber: account.data.readUInt32LE(32),
+    });
+  }
+  return refs;
+}
+
 export type DecodedSessionEvent = {
   name: string;
   data: Record<string, unknown>;

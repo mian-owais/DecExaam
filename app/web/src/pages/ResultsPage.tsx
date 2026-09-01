@@ -25,6 +25,7 @@ import {
   type StudentRegistrationAccount,
 } from "../rollNumber";
 import { reclaimNoShowFunds } from "../studentIdentity";
+import { scoreTone } from "../history";
 import { buildCsv } from "../csv";
 import type { Question, RawAnswer } from "../questionTypes";
 
@@ -99,13 +100,6 @@ function describeAcceptedAnswers(question: Question, accepted: Uint8Array[]): st
 function parseRoll(value: string): number | null {
   const n = parseInt(value, 10);
   return Number.isFinite(n) && n > 0 ? n : null;
-}
-
-/** Green for a strong score, amber for a middling one, red for a weak one -- same three-tier read as the Badge tones already used elsewhere for pass/fail-shaped data. */
-function scoreTone(pct: number): "success" | "warning" | "danger" {
-  if (pct >= 0.8) return "success";
-  if (pct >= 0.5) return "warning";
-  return "danger";
 }
 
 export default function ResultsPage() {

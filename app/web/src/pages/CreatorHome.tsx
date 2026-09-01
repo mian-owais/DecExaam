@@ -1,0 +1,269 @@
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+import { useWallet } from "@solana/wallet-adapter-react";
+import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
+import type { PublicKey } from "@solana/web3.js";
+import PageHeader from "../components/PageHeader";
+import StatCard from "../components/StatCard";
+import StatusBadge from "../components/StatusBadge";
+import EmptyState from "../components/EmptyState";
+import Skeleton from "../components/Skeleton";
+import { TileGrid, TileLink } from "../components/Tile";
+import Badge from "../components/Badge";
+import { cached, invalidate } from "../chainCache";
+import { buildCreatorRosterStats, scoreTone } from "../history";
+import { listTestSessions, statusLabel } from "../solana";
+import { fetchAllTestListings, type TestListing } from "../testListingApi";
+import type { SessionRosterStats } from "../rollNumber";
+import type { TestSessionAccount } from "../hooks";
+import type { ScorePoint } from "../components/ScoreHistoryChart";
+
+const ScoreHistoryChart = lazy(() => import("../components/ScoreHistoryChart"));
+
+function shorten(base58: string): string {
+  return `${base58.slice(0, 6)}...${base58.slice(-6)}`;
+}
+
+type Row = { pubkey: PublicKey; account: TestSessionAccount; stats: SessionRosterStats | null };
+
+export default function CreatorHome() {
+  const { publicKey, connecting, wallet } = useWallet();
+
+  const [listings, setListings] = useState<TestListing[] | null>(null);
+  const [rows, setRows] = useState<Row[] | null>(null);
+  const [refreshTick, setRefreshTick] = useState(0);
+
+  useEffect(() => {
+    // Free (Postgres, no Solana RPC) and independent of the wallet resolving --
+    // titles for published tests can paint before anything chain-related does.
+    fetchAllTestListings()
+      .then(setListings)
+      .catch(() => {
+        // Best-effort: rows still render, just with TestSession.name or a
+        // shortened pubkey instead of a listing title.
+      });
+  }, [refreshTick]);
+
+  useEffect(() => {
+    setRows(null);
+    if (!publicKey) return;
+    let cancelled = false;
+
+    cached("sessions", 60_000, listTestSessions)
+      .then(async (all) => {
+        if (cancelled) return;
+        const mine = all.filter((s) => s.account.authority.equals(publicKey));
+        // Paint immediately with what's already known (name, status, start
+        // time) -- stats fill in a moment later without blocking this.
+        setRows(mine.map((s) => ({ pubkey: s.pubkey, account: s.account, stats: null })));
+
+        const statsBySession = await buildCreatorRosterStats(mine);
+        if (cancelled) return;
+        setRows(
+          mine.map((s) => ({ pubkey: s.pubkey, account: s.account, stats: statsBySession.get(s.pubkey.toBase58()) ?? null }))
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setRows([]);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [publicKey, refreshTick]);
+
+  const handleRefresh = useCallback(() => {
+    invalidate("sessions");
+    setRefreshTick((t) => t + 1);
+  }, []);
+
+  const listingByPda = useMemo(() => {
+    const map = new Map<string, TestListing>();
+    for (const l of listings ?? []) map.set(l.testPda, l);
+    return map;
+  }, [listings]);
+
+  const titleFor = useCallback(
+    (row: Row) => listingByPda.get(row.pubkey.toBase58())?.title || row.account.name || shorten(row.pubkey.toBase58()),
+    [listingByPda]
+  );
+
+  const totals = useMemo(() => {
+    if (!rows) return null;
+    let registered = 0;
+    let certificatesIssued = 0;
+    const pcts: number[] = [];
+    let loaded = 0;
+    for (const r of rows) {
+      if (!r.stats) continue;
+      loaded++;
+      registered += r.stats.registered;
+      certificatesIssued += r.stats.certificatesIssued;
+      if (r.stats.averagePct !== null) pcts.push(r.stats.averagePct);
+    }
+    return {
+      testsCount: rows.length,
+      registered,
+      certificatesIssued,
+      averagePct: pcts.length > 0 ? pcts.reduce((a, b) => a + b, 0) / pcts.length : null,
+      loaded: loaded === rows.length,
+    };
+  }, [rows]);
+
+  const chartPoints: ScorePoint[] = useMemo(() => {
+    if (!rows) return [];
+    const withScores = rows
+      .filter((r) => r.stats && r.stats.averagePct !== null)
+      .sort((a, b) => a.account.startTime.toNumber() - b.account.startTime.toNumber());
+    return withScores.slice(-12).map((r) => {
+      const pct = r.stats!.averagePct as number;
+      return { label: titleFor(r), pct: pct * 100, detail: `avg of ${r.stats!.scored} scored`, tone: scoreTone(pct) };
+    });
+  }, [rows, titleFor]);
+
+  if (connecting || (wallet && !publicKey)) {
+    return (
+      <section className="card">
+        <PageHeader title="Your exam history" />
+        <Skeleton height={120} />
+      </section>
+    );
+  }
+
+  if (!publicKey) {
+    return (
+      <section className="card">
+        <PageHeader title="Your exam history" description="Connect your wallet to see every test you've created." />
+        <div className="row wrap" style={{ marginTop: 12 }}>
+          <WalletMultiButton />
+        </div>
+        <TileGrid>
+          <TileLink to="/create" icon="plus" title="Create a test" description="Set up a new exam." />
+          <TileLink to="/guide?role=creator" icon="route" title="Guide" description="How the creator flow works." />
+        </TileGrid>
+      </section>
+    );
+  }
+
+  return (
+    <>
+      <section className="card">
+        <PageHeader
+          title="Your exam history"
+          description={
+            <>
+              Everything <code className="mono">{shorten(publicKey.toBase58())}</code> has run on DecExam.
+            </>
+          }
+          actions={
+            <button type="button" onClick={handleRefresh}>
+              Refresh
+            </button>
+          }
+        />
+
+        <div className="stat-card-row">
+          <StatCard icon="grid" value={totals?.testsCount ?? "..."} label="Tests created" />
+          <StatCard
+            icon="users"
+            tone="success"
+            value={totals && totals.loaded ? totals.registered : "..."}
+            label="Students registered"
+          />
+          <StatCard
+            icon="award"
+            tone="accent"
+            value={totals && totals.loaded ? totals.certificatesIssued : "..."}
+            label="Certificates issued"
+          />
+          <StatCard
+            icon="bar"
+            tone={totals?.averagePct !== null && totals?.averagePct !== undefined ? scoreTone(totals.averagePct) : "neutral"}
+            value={
+              totals && totals.loaded ? (totals.averagePct !== null ? `${Math.round(totals.averagePct * 100)}%` : "--") : "..."
+            }
+            label="Average score"
+          />
+        </div>
+      </section>
+
+      <section className="card">
+        <PageHeader title="Average score by test" />
+        {chartPoints.length === 0 ? (
+          <EmptyState icon="bar" title="No scores yet" description="Scores appear here once a test is finalized." />
+        ) : (
+          <Suspense fallback={<Skeleton height={260} />}>
+            <ScoreHistoryChart points={chartPoints} />
+          </Suspense>
+        )}
+        {chartPoints.length === 1 && (
+          <p className="hint" style={{ marginTop: 8 }}>
+            One test so far -- this fills in as you finalize more.
+          </p>
+        )}
+      </section>
+
+      <section className="card">
+        <PageHeader title="Test history" />
+        {rows === null && <Skeleton height={160} />}
+        {rows && rows.length === 0 && (
+          <EmptyState icon="grid" title="No tests yet" description="Create your first test to see it here." />
+        )}
+        {rows && rows.length > 0 && (
+          <div className="table-scroll table-cards">
+            <table>
+              <thead>
+                <tr>
+                  <th>Test</th>
+                  <th>Status</th>
+                  <th>Registered</th>
+                  <th>Submitted</th>
+                  <th>Certified</th>
+                  <th>Avg score</th>
+                  <th>Open</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows
+                  .slice()
+                  .sort((a, b) => b.account.startTime.toNumber() - a.account.startTime.toNumber())
+                  .map((r) => {
+                    const status = statusLabel(r.account.status);
+                    const pct = r.stats?.averagePct ?? null;
+                    return (
+                      <tr key={r.pubkey.toBase58()}>
+                        <td data-label="Test">{titleFor(r)}</td>
+                        <td data-label="Status">
+                          <StatusBadge status={status} />
+                        </td>
+                        <td data-label="Registered">{r.stats ? r.stats.registered : "..."}</td>
+                        <td data-label="Submitted">{r.stats ? r.stats.submitted : "..."}</td>
+                        <td data-label="Certified">{r.stats ? r.stats.certificatesIssued : "..."}</td>
+                        <td data-label="Avg score">
+                          {r.stats === null ? "..." : pct !== null ? <Badge tone={scoreTone(pct)}>{Math.round(pct * 100)}%</Badge> : "--"}
+                        </td>
+                        <td data-label="Open">
+                          <Link className="icon-button" to={`/session/${r.pubkey.toBase58()}`}>
+                            open
+                          </Link>
+                        </td>
+                      </tr>
+                    );
+                  })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="card">
+        <PageHeader title="Quick actions" />
+        <TileGrid>
+          <TileLink to="/create" icon="plus" title="Create a test" description="Set up a new exam." />
+          <TileLink to="/dashboard/creator" icon="grid" title="Manage your tests" description="Register students, unlock, finalize." />
+          <TileLink to="/guide?role=creator" icon="route" title="Guide" description="How the creator flow works." />
+        </TileGrid>
+      </section>
+    </>
+  );
+}

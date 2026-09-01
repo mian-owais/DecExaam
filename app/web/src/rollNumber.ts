@@ -1,5 +1,6 @@
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { certificatePda, getAccountsInfoChunked, PROGRAM_ID, readOnlyProgram, submissionPda } from "./solana";
+import type { CandidateSubmissionAccount, CertificateAccount } from "./hooks";
 
 // Mirrors MAX_STUDENT_NAME_LEN in programs/decexam/src/state.rs.
 export const MAX_STUDENT_NAME_LEN = 64;
@@ -216,47 +217,162 @@ export async function findStudentSessions(name: string, cnic: string): Promise<S
 
 export type CandidatePdas = { rollNumber: number; submission: PublicKey; certificate: PublicKey };
 
+/** A (session, roll number) pair -- the minimal input needed to derive a student's identity anywhere in the app. */
+export type AttemptRef = { sessionPda: PublicKey; rollNumber: number };
+export type AttemptPdas = AttemptRef & { candidate: PublicKey; submission: PublicKey; certificate: PublicKey };
+
+/**
+ * Cross-session PDA derivation -- the one place `deriveStudentKeypair` gets
+ * turned into submission/certificate addresses, so every caller in the app
+ * (a single session's roster, or Home's cross-session history) shares the
+ * exact same derivation path.
+ *
+ * Yields to the event loop every 32 items. `deriveStudentKeypair` does a
+ * SHA-256 digest, an ed25519 keypair derivation, and two
+ * `findProgramAddressSync` calls per item -- cheap alone, but a few
+ * milliseconds each adds up: a single session's roster (the previous,
+ * `Promise.all`-based caller) tops out around a few hundred students, but
+ * Home's cross-session view can run this over every attempt a creator or
+ * student has ever had. Without yielding, that freezes the tab instead of
+ * just taking a moment.
+ */
+export async function derivePdasFor(refs: AttemptRef[]): Promise<AttemptPdas[]> {
+  const out: AttemptPdas[] = [];
+  for (let i = 0; i < refs.length; i++) {
+    const { sessionPda, rollNumber } = refs[i];
+    const kp = await deriveStudentKeypair(sessionPda, rollNumber);
+    out.push({
+      sessionPda,
+      rollNumber,
+      candidate: kp.publicKey,
+      submission: submissionPda(sessionPda, kp.publicKey),
+      certificate: certificatePda(sessionPda, kp.publicKey),
+    });
+    if (i % 32 === 31) await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  return out;
+}
+
 /**
  * Derives each registered student's submission/certificate PDA for a
  * session -- the keypair-derivation step shared by SessionDashboard's
  * finalize flow and the creator dashboard's aggregate stats, so neither
- * duplicates the other.
+ * duplicates the other. A thin wrapper over `derivePdasFor` so there is
+ * exactly one derivation path in the app, not two that could drift.
  */
 export async function deriveCandidatePdas(
   sessionPda: PublicKey,
   roster: StudentRegistrationAccount[]
 ): Promise<CandidatePdas[]> {
-  return Promise.all(
-    roster.map(async (entry) => {
-      const kp = await deriveStudentKeypair(sessionPda, entry.rollNumber);
-      return {
-        rollNumber: entry.rollNumber,
-        submission: submissionPda(sessionPda, kp.publicKey),
-        certificate: certificatePda(sessionPda, kp.publicKey),
-      };
-    })
-  );
+  const pdas = await derivePdasFor(roster.map((entry) => ({ sessionPda, rollNumber: entry.rollNumber })));
+  return pdas.map(({ rollNumber, submission, certificate }) => ({ rollNumber, submission, certificate }));
 }
 
-export type SessionRosterStats = { registered: number; submitted: number; certificatesIssued: number };
+export type SessionRosterStats = {
+  registered: number;
+  submitted: number;
+  certificatesIssued: number;
+  /** Submissions with `scored === true`. */
+  scored: number;
+  /** Sum of `score` over scored submissions -- raw, not a percentage. */
+  scoreSum: number;
+  /** Mean fraction correct (0..1) over everything with a known percentage; null when nothing is scored/certified yet. */
+  averagePct: number | null;
+  bestPct: number | null;
+  lowestPct: number | null;
+  /** Newest `Certificate.issued_at` (unix seconds) -- the only absolute wall-clock timestamp this program ever writes per student. */
+  lastIssuedAt: number | null;
+};
 
 /**
- * Registered/submitted/issued-certificate counts for one session -- the
- * read-only rollup the creator dashboard and session dashboard hero both
- * need. Only fetches `candidateSubmission` and `certificate` accounts (not
- * full submission contents), since counting is all that's needed here.
+ * Pure reduction over already-fetched submission/certificate accounts --
+ * no RPC of its own, so both the single-session path below and Home's
+ * cross-session batched path can share it without paying for the same
+ * accounts twice.
+ *
+ * `questionCount` is the percentage denominator (`TestSession.question_count`
+ * -- `CandidateSubmission` doesn't carry its own, by design). When it's
+ * unknown (e.g. the session account itself couldn't be fetched), each
+ * `Certificate` still carries its own `questionCount` -- self-contained
+ * specifically so a percentage survives even if the session that produced
+ * it is gone (see `close_session`'s own doc comment on what it does and
+ * doesn't clean up).
  */
-export async function fetchSessionRosterStats(sessionPda: PublicKey): Promise<SessionRosterStats> {
+export function reduceRosterStats(
+  submissions: (CandidateSubmissionAccount | null)[],
+  certificates: (CertificateAccount | null)[],
+  questionCount: number | null
+): SessionRosterStats {
+  let submitted = 0;
+  let certificatesIssued = 0;
+  let scored = 0;
+  let scoreSum = 0;
+  let lastIssuedAt: number | null = null;
+
+  for (const sub of submissions) {
+    if (!sub) continue;
+    submitted++;
+    if (sub.scored) {
+      scored++;
+      scoreSum += sub.score;
+    }
+  }
+
+  const pcts: number[] = [];
+  if (questionCount && questionCount > 0) {
+    for (const sub of submissions) {
+      if (sub?.scored) pcts.push(sub.score / questionCount);
+    }
+  } else {
+    for (const cert of certificates) {
+      if (cert && cert.questionCount > 0) pcts.push(cert.score / cert.questionCount);
+    }
+  }
+
+  for (const cert of certificates) {
+    if (!cert) continue;
+    certificatesIssued++;
+    const issuedAt = cert.issuedAt.toNumber();
+    if (lastIssuedAt === null || issuedAt > lastIssuedAt) lastIssuedAt = issuedAt;
+  }
+
+  return {
+    registered: submissions.length,
+    submitted,
+    certificatesIssued,
+    scored,
+    scoreSum,
+    averagePct: pcts.length > 0 ? pcts.reduce((a, b) => a + b, 0) / pcts.length : null,
+    bestPct: pcts.length > 0 ? Math.max(...pcts) : null,
+    lowestPct: pcts.length > 0 ? Math.min(...pcts) : null,
+    lastIssuedAt,
+  };
+}
+
+/**
+ * Registered/submitted/issued-certificate counts (plus score aggregates)
+ * for one session -- the read-only rollup the creator dashboard and
+ * session dashboard hero both need. Only fetches `candidateSubmission` and
+ * `certificate` accounts (not full submission contents).
+ *
+ * `questionCount` is optional so every existing call site keeps compiling
+ * unchanged; pass `session.questionCount` (already in hand at every call
+ * site) to light up `averagePct`/`bestPct`/`lowestPct` for free.
+ */
+export async function fetchSessionRosterStats(
+  sessionPda: PublicKey,
+  questionCount?: number
+): Promise<SessionRosterStats> {
   const roster = await listRegistrations(sessionPda);
-  if (roster.length === 0) return { registered: 0, submitted: 0, certificatesIssued: 0 };
+  if (roster.length === 0) return reduceRosterStats([], [], questionCount ?? null);
   const candidates = await deriveCandidatePdas(sessionPda, roster);
   const [submissions, certificates] = await Promise.all([
     readOnlyProgram.account.candidateSubmission.fetchMultiple(candidates.map((c) => c.submission)),
     readOnlyProgram.account.certificate.fetchMultiple(candidates.map((c) => c.certificate)),
   ]);
-  return {
-    registered: roster.length,
-    submitted: submissions.filter(Boolean).length,
-    certificatesIssued: certificates.filter(Boolean).length,
-  };
+  return reduceRosterStats(
+    submissions as unknown as (CandidateSubmissionAccount | null)[],
+    certificates as unknown as (CertificateAccount | null)[],
+    questionCount ?? null
+  );
 }

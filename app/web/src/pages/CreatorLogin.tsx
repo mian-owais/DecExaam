@@ -56,9 +56,12 @@ export default function CreatorLogin() {
         </p>
       )}
       {publicKey && (
-        <button onClick={() => navigate("/dashboard/creator")} style={{ marginBottom: 14 }}>
-          View your tests
-        </button>
+        <div className="row wrap" style={{ marginBottom: 14 }}>
+          <button onClick={() => navigate("/")}>Continue</button>
+          <button type="button" onClick={() => navigate("/dashboard/creator")}>
+            View your tests
+          </button>
+        </div>
       )}
 
       <h3 style={{ fontSize: "0.85rem", marginBottom: 6 }}>Open a test by pubkey</h3>

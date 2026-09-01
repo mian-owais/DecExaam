@@ -4370,3 +4370,36 @@ a.next-test-link:hover .next-test-cta {
   color: var(--success);
   font-weight: 600;
 }
+
+/* ScoreHistoryChart's tooltip -- recharts renders whatever we give
+   `content=`, so this is plain CSS against the app's own tokens, no
+   dependency on TrendGraphs.css (which only resolves inside .landing). */
+.score-chart-tooltip {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-card);
+  padding: var(--space-tight) var(--space-compact);
+  max-width: 220px;
+}
+
+.score-chart-tooltip-label {
+  margin: 0;
+  font-weight: 650;
+  font-size: 0.82rem;
+  color: var(--text);
+}
+
+.score-chart-tooltip-value {
+  margin: 2px 0 0;
+  font-size: 1.1rem;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.score-chart-tooltip-detail {
+  margin: 2px 0 0;
+  font-size: 0.76rem;
+  color: var(--text-faint);
+}

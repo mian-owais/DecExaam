@@ -42,7 +42,7 @@ export default function StudentLogin() {
       // Brief confirmation beat before navigating away, not an artificial
       // delay -- refresh() above has already resolved by the time this
       // fires, so nothing is blocked waiting on it.
-      setTimeout(() => navigate("/student/dashboard"), 500);
+      setTimeout(() => navigate("/"), 500);
     } catch (err) {
       setPhase("idle");
       setFormError(err instanceof Error ? err.message : "Incorrect email or password. Please try again.");

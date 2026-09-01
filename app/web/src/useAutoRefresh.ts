@@ -36,11 +36,20 @@ const REFRESH_INTERVAL_MS = 300_000;
 //              registration). None of them show data that changes
 //              underneath the user, so periodic refresh buys nothing and
 //              risks everything.
+//  - `/`       Home. Everything it shows is HISTORY (past tests, past
+//              scores), so a five-minute staleness window is meaningless --
+//              but for a teacher-registered taker with no account, the
+//              name+CNIC lookup result lives only in this render, nowhere
+//              persisted. A reload here doesn't just show stale data, it
+//              destroys the only copy and forces a re-lookup. Also spares
+//              an idle tab from re-paying Home's getProgramAccounts calls
+//              12x/hour for nothing.
 const NEVER_RELOAD = [
   /\/session\/[^/]+\/take(\/|$|\?)/,
   /\/session\/[^/]+\/register(\/|$|\?)/,
   /^\/create(\/|$|\?)/,
   /^\/student\/register(\/|$|\?)/,
+  /^\/$/,
 ];
 
 // Pages opt in to "I have unsaved work" via useUnsavedWork() below. A

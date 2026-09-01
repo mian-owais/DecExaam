@@ -11,6 +11,7 @@ import Skeleton from "../components/Skeleton";
 import { TileGrid, TileLink } from "../components/Tile";
 import { useLog } from "../log";
 import { fetchSessionRosterStats, type SessionRosterStats } from "../rollNumber";
+import { cached, invalidate } from "../chainCache";
 import { describeError, listTestSessions, programFor, runWithConcurrency, statusLabel } from "../solana";
 import type { TestSessionAccount } from "../hooks";
 import { PublicKey } from "@solana/web3.js";
@@ -52,7 +53,11 @@ export default function CreatorDashboard() {
     if (!publicKey) return;
 
     let cancelled = false;
-    listTestSessions()
+    // Cached: Home fetches this same list within the same minute whenever
+    // a creator lands there first and then clicks through to "Your tests"
+    // -- without this, that's the app's single most credit-expensive call
+    // paid twice in a row for data that hasn't changed.
+    cached("sessions", 60_000, listTestSessions)
       .then((all) => {
         if (cancelled) return;
         const mine = all.filter((s) => s.account.authority.equals(publicKey));
@@ -67,7 +72,7 @@ export default function CreatorDashboard() {
         runWithConcurrency(mine, 4, async (s) => {
           const key = s.pubkey.toBase58();
           try {
-            const stat = await fetchSessionRosterStats(s.pubkey);
+            const stat = await fetchSessionRosterStats(s.pubkey, s.account.questionCount);
             if (!cancelled) setStats((prev) => ({ ...prev, [key]: stat }));
           } catch {
             if (!cancelled) setStats((prev) => ({ ...prev, [key]: "error" }));
@@ -128,6 +133,9 @@ export default function CreatorDashboard() {
     try {
       const program = programFor(anchorWallet);
       await program.methods.closeSession().accounts({ testSession: pubkey }).rpc();
+      // Otherwise the closed test reappears the moment anything (this page's
+      // own refresh, or a Home visit within the TTL) re-reads the cached list.
+      invalidate("sessions");
       setSessions((prev) => (prev ? prev.filter((s) => !s.pubkey.equals(pubkey)) : prev));
       setStats((prev) => {
         const next = { ...prev };
