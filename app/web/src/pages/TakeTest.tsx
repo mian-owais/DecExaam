@@ -25,13 +25,20 @@ function parseRoll(value: string): number | null {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
-function formatClock(totalSeconds: number): string {
+/**
+ * `alwaysHours` forces the h:mm:ss form even under an hour. The live exam
+ * timer omits a leading "0:" because the student can see the clock ticking
+ * and knows roughly how long the paper is -- but "Starts in 10:05", for a
+ * test that could genuinely be hours away, reads just as easily as ten
+ * hours as it does ten minutes. That one gets the unambiguous form.
+ */
+function formatClock(totalSeconds: number, alwaysHours = false): string {
   const s = Math.max(0, Math.floor(totalSeconds));
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
   const sec = s % 60;
   const pad = (n: number) => String(n).padStart(2, "0");
-  return h > 0 ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
+  return h > 0 || alwaysHours ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
 }
 
 /**
@@ -510,7 +517,11 @@ export default function TakeTest() {
       )}
 
       <section className="card">
-        <h2>Take test</h2>
+        {/* The test's own name, once loaded -- "Take test" is what the
+            sidebar link already says, so repeating it here told a student
+            nothing about which exam they were looking at. Falls back while
+            the session is still loading. */}
+        <h2>{session?.name || "Take test"}</h2>
         <p className="mono">{sessionPda.toBase58()}</p>
         <p className="hint">
           {registration?.name} (Roll No. {activeRoll}) -- {funded ? "ready" : "setting up..."}, no wallet needed.
@@ -519,7 +530,7 @@ export default function TakeTest() {
         {session && !session.isUnlocked && (
           <p>
             This exam hasn't started yet.{" "}
-            {secondsUntilStart !== null && secondsUntilStart > 0 && `Starts in ${secondsUntilStart}s.`}
+            {secondsUntilStart !== null && secondsUntilStart > 0 && `Starts in ${formatClock(secondsUntilStart, true)}.`}
           </p>
         )}
         {session?.isUnlocked && !session.contentKeyRevealed && (

@@ -60,6 +60,21 @@ function describeRawAnswer(question: Question, answer: RawAnswer): string {
   return "";
 }
 
+/**
+ * The answer(s) that would have been marked correct, as readable text.
+ *
+ * `accepted` is the canonical byte form revealed on-chain, the same encoding
+ * a student's own answer is stored in -- so it decodes back through exactly
+ * the same path their answer does. A question can accept more than one
+ * variant (MAX_ACCEPTED_PER_QUESTION in state.rs), hence the join.
+ */
+function describeAcceptedAnswers(question: Question, accepted: Uint8Array[]): string {
+  const texts = accepted
+    .map((bytes) => describeRawAnswer(question, decodeAnswer(question, new Uint8Array(bytes))))
+    .filter((text) => text.length > 0);
+  return texts.length > 0 ? texts.join(" or ") : "--";
+}
+
 function parseRoll(value: string): number | null {
   const n = parseInt(value, 10);
   return Number.isFinite(n) && n > 0 ? n : null;
@@ -322,6 +337,7 @@ export default function ResultsPage() {
                       <th>#</th>
                       <th>Question</th>
                       <th>Your answer</th>
+                      <th>Correct answer</th>
                       <th>Result</th>
                     </tr>
                   </thead>
@@ -338,6 +354,16 @@ export default function ResultsPage() {
                           <td data-label="#">Q{i + 1}</td>
                           <td data-label="Question">{q.prompt}</td>
                           <td data-label="Your answer">{describeRawAnswer(q, raw)}</td>
+                          {/* Only shown where it teaches something: on a
+                              correct row it would just repeat the cell to
+                              its left. */}
+                          <td data-label="Correct answer">
+                            {correct ? (
+                              <span className="hint">--</span>
+                            ) : (
+                              <span className="results-correct-answer">{describeAcceptedAnswers(q, accepted)}</span>
+                            )}
+                          </td>
                           <td data-label="Result">
                             <Badge tone={correct ? "success" : "danger"}>{correct ? "correct" : "incorrect"}</Badge>
                           </td>

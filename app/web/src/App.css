@@ -4361,3 +4361,12 @@ a.next-test-link:hover .next-test-cta {
   border-radius: var(--radius-md);
   background: var(--danger-soft);
 }
+
+/* The revealed correct answer, shown on results rows the student got wrong
+   so they can see what it should have been. Tinted to read as the answer
+   rather than as more of their own input, but not as loud as the
+   Incorrect badge sitting beside it. */
+.results-correct-answer {
+  color: var(--success);
+  font-weight: 600;
+}
