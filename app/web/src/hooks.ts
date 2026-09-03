@@ -55,23 +55,62 @@ export type CertificateAccount = {
   bump: number;
 };
 
+/**
+ * `setInterval` that skips ticks while the tab is hidden, and fires once
+ * immediately when it becomes visible again.
+ *
+ * Every RPC-backed poller in this file goes through it. A plain interval
+ * keeps billing for a tab nobody is looking at -- a student who leaves
+ * the dashboard open overnight was, before this, worth ~14,000 session
+ * polls by morning for a page not on screen. Firing on the way back in
+ * is what keeps that saving invisible: the data is refreshed before the
+ * tab has finished painting, rather than showing a stale value until the
+ * next tick would have landed.
+ *
+ * `usePoll` does the same thing for the `/api/*` endpoints; this exists
+ * separately because these callers need the interval id and an immediate
+ * first run under their own control.
+ */
+function useVisiblePoll(run: () => void, intervalMs: number, deps: unknown[]): void {
+  const saved = useRef(run);
+  saved.current = run;
+
+  useEffect(() => {
+    const tick = () => {
+      if (document.visibilityState === "visible") saved.current();
+    };
+    const interval = setInterval(tick, intervalMs);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", tick);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `deps` is the caller's own dependency list
+  }, [intervalMs, ...deps]);
+}
+
 export function useValidatorHealth(): boolean | null {
   const { connection } = useConnection();
   const [healthy, setHealthy] = useState<boolean | null>(null);
 
-  useEffect(() => {
-    const check = () =>
+  const check = useCallback(
+    () =>
       connection
         .getVersion()
         .then(() => setHealthy(true))
-        .catch(() => setHealthy(false));
+        .catch(() => setHealthy(false)),
+    [connection]
+  );
+
+  useEffect(() => {
     check();
-    // 30s, not 5s. This drives a status pill that says "connected" or
-    // "unreachable" -- nobody is watching it change. At 5s it was 720 RPC
-    // calls an hour on every page in the app, for a two-word label.
-    const interval = setInterval(check, 30_000);
-    return () => clearInterval(interval);
-  }, [connection]);
+  }, [check]);
+
+  // 60s, and only while the tab is on screen. This drives a status pill
+  // that says "connected" or "unreachable" -- nobody is watching it
+  // change, and it is mounted on every page in the app, so it was the
+  // single most-repeated call in the whole client for a two-word label.
+  useVisiblePoll(check, 60_000, [check]);
 
   return healthy;
 }
@@ -80,23 +119,26 @@ export function useBalance(publicKey: PublicKey | null): number | null {
   const { connection } = useConnection();
   const [balance, setBalance] = useState<number | null>(null);
 
+  const refresh = useCallback(() => {
+    if (!publicKey) return;
+    connection
+      .getBalance(publicKey)
+      .then(setBalance)
+      .catch(() => {});
+  }, [connection, publicKey]);
+
   useEffect(() => {
     if (!publicKey) {
       setBalance(null);
       return;
     }
-    const refresh = () =>
-      connection
-        .getBalance(publicKey)
-        .then(setBalance)
-        .catch(() => {});
     refresh();
-    // A wallet balance changes when its owner signs something, which they
-    // did deliberately and already know about; it does not need re-reading
-    // every four seconds.
-    const interval = setInterval(refresh, 30_000);
-    return () => clearInterval(interval);
-  }, [connection, publicKey]);
+  }, [publicKey, refresh]);
+
+  // A wallet balance changes when its owner signs something, which they
+  // did deliberately and already know about; it does not need re-reading
+  // every four seconds -- nor at all while the tab is in the background.
+  useVisiblePoll(refresh, 60_000, [refresh]);
 
   return balance;
 }
@@ -249,10 +291,24 @@ export function useTestSessionState(sessionPda: PublicKey | null, candidate: Pub
       poll(true);
     };
     poll(true);
-    const interval = setInterval(poll, POLL_INTERVAL_MS);
+
+    // Hidden tabs don't poll. This hook is mounted on the three busiest
+    // pages, so a backgrounded tab was quietly spending 600 RPC calls an
+    // hour on a session nobody could see. Coming back to the tab forces a
+    // full poll (clock included) rather than waiting out the interval, so
+    // the returning view is never stale.
+    const scheduledPoll = () => {
+      if (document.visibilityState === "visible") poll();
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") poll(true);
+    };
+    const interval = setInterval(scheduledPoll, POLL_INTERVAL_MS);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
       clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisible);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional, see comment above
   }, [sessionKey, candidateKey]);

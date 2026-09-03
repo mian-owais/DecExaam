@@ -19,6 +19,15 @@ import {
 import type { Decexam } from "./idl/decexam";
 import idl from "./idl/decexam.json";
 import type { TestSessionAccount } from "./hooks";
+import {
+  CLUSTER,
+  IS_LOCALNET,
+  PUBLIC_DEVNET_RPC_URL,
+  RPC_URL,
+  SUPPORTS_AIRDROP,
+  WS_URL,
+  explorerClusterQuery,
+} from "./rpcConfig";
 
 /**
  * Read from the IDL rather than hardcoded separately -- a hardcoded literal
@@ -38,32 +47,33 @@ import type { TestSessionAccount } from "./hooks";
  */
 export const PROGRAM_ID = new PublicKey(idl.address);
 
-// Defaults to the local surfpool instance -- no cloudflared tunnel in the
-// loop, so nothing to keep alive or go stale, for local dev with zero
-// config. Set VITE_RPC_ENDPOINT/VITE_WS_ENDPOINT (e.g. as Vercel project
-// environment variables, never committed) to point a deployed build at a
-// remote cluster instead. "127.0.0.1" also happens to satisfy
-// wallet-standard's getChainForEndpoint() regex, correctly declaring
-// "localnet" to a connecting wallet instead of silently defaulting to
-// "mainnet" -- a remote RPC hostname containing "devnet" gets the same
-// benefit for that cluster.
-export const RPC_ENDPOINT = import.meta.env.VITE_RPC_ENDPOINT ?? "http://127.0.0.1:8899";
-
-// surfpool (and most remote providers) serve their pub/sub WebSocket (used
-// by connection.confirmTransaction to learn when a signature lands) on a
-// *separate* endpoint from the JSON-RPC HTTP one -- Connection can't infer
-// that on its own, so without this it silently never learns of
-// confirmation and always times out at 30s even when the transaction
-// actually landed.
-const WS_ENDPOINT = import.meta.env.VITE_WS_ENDPOINT ?? "ws://127.0.0.1:8900";
-
-// web3.js's default confirmTransactionInitialTimeout is 30s -- too tight for
-// a devnet RPC under load, where a transaction can land well after that but
-// this Connection gives up and reports "not confirmed" anyway even though
-// it actually succeeded (the confusing case this bumps the ceiling for).
-export const connection = new Connection(RPC_ENDPOINT, {
+/**
+ * The single Connection every read, write and Anchor provider in the app
+ * shares -- including `useConnection()`, which SolanaProviders wires to
+ * this exact object rather than letting ConnectionProvider construct a
+ * second one. Two Connections would mean two WebSocket subscriptions to
+ * the same cluster and two different sets of options, which is how the
+ * `wsEndpoint` and timeout below came to apply to only half the app.
+ *
+ * The endpoint itself comes from rpcConfig.ts and nowhere else; see that
+ * file for the environment variables and their precedence.
+ *
+ * `wsEndpoint` is passed only when explicitly configured. web3.js
+ * otherwise derives it correctly for both shapes that matter -- a local
+ * validator (8899 -> 8900, its own port+1 convention) and a hosted
+ * provider on 443 (scheme swap only) -- whereas the previous hardcoded
+ * `ws://127.0.0.1:8900` default silently pointed a deployed build's
+ * subscriptions at the viewer's own machine unless a second variable was
+ * remembered.
+ *
+ * web3.js's default confirmTransactionInitialTimeout is 30s -- too tight
+ * for a public RPC under load, where a transaction can land well after
+ * that but this Connection gives up and reports "not confirmed" anyway
+ * even though it actually succeeded.
+ */
+export const connection = new Connection(RPC_URL, {
   commitment: "confirmed",
-  wsEndpoint: WS_ENDPOINT,
+  ...(WS_URL ? { wsEndpoint: WS_URL } : {}),
   confirmTransactionInitialTimeout: 60_000,
 });
 
@@ -234,18 +244,26 @@ export async function sha256(...parts: Uint8Array[]): Promise<Uint8Array> {
   return new Uint8Array(digest);
 }
 
-// Airdrops go through a plain public devnet Connection, not `connection`
-// itself -- most third-party RPC providers (including Helius) disable
-// requestAirdrop as an abuse-prone method even on devnet, so a deployed
-// build pointed at one of those would otherwise fail here specifically,
-// even though every other call through `connection` works fine. Locally
-// (the default, unconfigured RPC_ENDPOINT), this is the very same
-// surfpool instance everything else already talks to.
-const airdropConnection = import.meta.env.VITE_RPC_ENDPOINT
-  ? new Connection("https://api.devnet.solana.com", { commitment: "confirmed" })
-  : connection;
+/**
+ * Airdrops go through Solana's own public devnet endpoint rather than
+ * `connection`: commercial RPC providers disable `requestAirdrop` as an
+ * abuse-prone method even on devnet, so a build pointed at one would fail
+ * here specifically while every other call worked fine. Against a local
+ * validator this is the same instance everything else talks to, since
+ * that has its own always-succeeds faucet.
+ *
+ * Keyed off the cluster, not off "is an endpoint configured" as it was
+ * before -- that older test read a configured mainnet URL as devnet and
+ * would have sent airdrop requests to a faucet that cannot serve them.
+ */
+const airdropConnection = IS_LOCALNET
+  ? connection
+  : new Connection(PUBLIC_DEVNET_RPC_URL, { commitment: "confirmed" });
 
 export async function airdrop(pubkey: PublicKey, sol = 5): Promise<void> {
+  if (!SUPPORTS_AIRDROP) {
+    throw new Error("Airdrops don't exist on mainnet -- fund this wallet from an exchange or another wallet.");
+  }
   const sig = await airdropConnection.requestAirdrop(pubkey, sol * LAMPORTS_PER_SOL);
   const latest = await airdropConnection.getLatestBlockhash();
   await airdropConnection.confirmTransaction({ signature: sig, ...latest });
@@ -1356,17 +1374,20 @@ export async function sendInBatchesDurable(
 }
 
 /**
- * Solana Explorer link for a transaction signature -- branches the same way
- * `airdropConnection` does: a deployed build (VITE_RPC_ENDPOINT set) is
- * assumed to be pointed at devnet, while local dev (unset, surfpool on
- * 127.0.0.1) needs Explorer's "custom" cluster pointed at that RPC URL
- * directly, since Explorer has no built-in notion of a local validator.
+ * Solana Explorer link for a transaction signature.
+ *
+ * The cluster query comes from rpcConfig, so this follows whatever
+ * `VITE_SOLANA_RPC_URL` points at instead of assuming devnet for every
+ * deployed build the way it used to -- a mainnet deployment would
+ * otherwise have linked every transaction to a devnet explorer page that
+ * shows "not found".
  */
 export function explorerUrl(signature: string): string {
-  return import.meta.env.VITE_RPC_ENDPOINT
-    ? `https://explorer.solana.com/tx/${signature}?cluster=devnet`
-    : `https://explorer.solana.com/tx/${signature}?cluster=custom&customUrl=${encodeURIComponent(RPC_ENDPOINT)}`;
+  return `https://explorer.solana.com/tx/${signature}${explorerClusterQuery()}`;
 }
+
+/** The cluster this build is talking to, for anything that needs to say so out loud. */
+export const SOLANA_CLUSTER = CLUSTER;
 
 export function statusLabel(status: unknown): string {
   if (status && typeof status === "object") {

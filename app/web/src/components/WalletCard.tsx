@@ -3,6 +3,7 @@ import { useWallet } from "@solana/wallet-adapter-react";
 import { useBalance } from "../hooks";
 import { useLog } from "../log";
 import { airdrop, describeError } from "../solana";
+import { IS_LOCALNET, SUPPORTS_AIRDROP } from "../rpcConfig";
 
 function shorten(base58: string): string {
   return `${base58.slice(0, 4)}...${base58.slice(-4)}`;
@@ -37,21 +38,26 @@ export default function WalletCard() {
         </span>
         <span className="sidebar-wallet-balance">{balance === null ? "..." : (balance / 1e9).toFixed(3)} SOL</span>
       </div>
-      {import.meta.env.DEV ? (
-        // Direct airdrop only works against the local surfpool validator's
-        // own always-succeeds faucet. Pointed at devnet (every deployed
-        // build), this hits the same public faucet that rate-limits fast
-        // and was surfacing a raw 429 to creators with no real recourse.
-        // The public faucet's own error message already names the right
-        // fallback, so that's what production links to instead.
+      {/* Direct airdrop only works against a local validator's own
+          always-succeeds faucet. Pointed at devnet this hits the shared
+          public faucet, which rate-limits fast and was surfacing a raw
+          429 to creators with no real recourse -- that faucet's own site
+          handles the fallback better, so that is what a devnet build
+          links to. Mainnet has no faucet at all, so it gets neither.
+
+          Keyed off the cluster, not `import.meta.env.DEV`: those agreed
+          only while an unconfigured build meant surfpool, and a dev
+          server pointed at devnet would otherwise show the button that
+          cannot work. */}
+      {IS_LOCALNET ? (
         <button type="button" disabled={busy} onClick={handleAirdrop}>
           Airdrop 5 SOL
         </button>
-      ) : (
+      ) : SUPPORTS_AIRDROP ? (
         <a href="https://faucet.solana.com" target="_blank" rel="noreferrer">
           Get devnet SOL
         </a>
-      )}
+      ) : null}
     </div>
   );
 }

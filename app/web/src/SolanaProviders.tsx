@@ -1,9 +1,9 @@
 import { useMemo } from "react";
 import { Outlet } from "react-router-dom";
-import { ConnectionProvider, WalletProvider } from "@solana/wallet-adapter-react";
+import { ConnectionContext, WalletProvider } from "@solana/wallet-adapter-react";
 import { WalletModalProvider } from "@solana/wallet-adapter-react-ui";
 import { PhantomWalletAdapter, SolflareWalletAdapter } from "@solana/wallet-adapter-wallets";
-import { RPC_ENDPOINT } from "./solana";
+import { connection } from "./solana";
 import "@solana/wallet-adapter-react-ui/styles.css";
 
 /**
@@ -23,6 +23,17 @@ import "@solana/wallet-adapter-react-ui/styles.css";
  * including the eagerly-imported Layout: React Router resolves this
  * element before rendering the child route, so the provider is always in
  * place by the time a descendant's hook runs.
+ *
+ * `ConnectionContext.Provider` directly instead of `ConnectionProvider`,
+ * which is that same provider plus a `new Connection(endpoint, config)`
+ * of its own. Letting it build one gave the app two Connections to the
+ * same cluster -- two WebSocket subscriptions, and only one of them
+ * carrying the configured `wsEndpoint` and the 60s confirmation timeout
+ * from solana.ts, so `useConnection()` consumers silently ran on
+ * different options from every Anchor call. Sharing the one object keeps
+ * a single socket and a single set of options, and still hands
+ * wallet-standard the same `rpcEndpoint` string it reads to decide which
+ * chain to declare to a connecting wallet.
  */
 export default function SolanaProviders() {
   // Wallet-Standard-compatible extensions (most current Phantom/Solflare/
@@ -36,13 +47,17 @@ export default function SolanaProviders() {
   // so a wallet that supports both never appears twice.
   const wallets = useMemo(() => [new PhantomWalletAdapter(), new SolflareWalletAdapter()], []);
 
+  // The context value, not the Connection, is what needs to be stable --
+  // a new object each render would re-render every useConnection() consumer.
+  const connectionContext = useMemo(() => ({ connection }), []);
+
   return (
-    <ConnectionProvider endpoint={RPC_ENDPOINT}>
+    <ConnectionContext.Provider value={connectionContext}>
       <WalletProvider wallets={wallets} autoConnect>
         <WalletModalProvider>
           <Outlet />
         </WalletModalProvider>
       </WalletProvider>
-    </ConnectionProvider>
+    </ConnectionContext.Provider>
   );
 }

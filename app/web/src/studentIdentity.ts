@@ -9,6 +9,7 @@ import {
 } from "@solana/web3.js";
 import type { Decexam } from "./idl/decexam";
 import { airdrop, connection, describeError, programFor, sendBatch, PRIORITY_FLOOR_STUDENT, type SigningWallet } from "./solana";
+import { IS_LOCALNET } from "./rpcConfig";
 import { STUDENT_ALREADY_FUNDED_THRESHOLD } from "./fundingConfig";
 import { deriveStudentKeypair } from "./rollNumber";
 
@@ -55,7 +56,12 @@ export async function ensureStudentFunded(
   kp: Keypair,
   minLamports = STUDENT_ALREADY_FUNDED_THRESHOLD
 ): Promise<void> {
-  if (!import.meta.env.DEV) return;
+  // Localnet only, where the validator's faucet is free and instant.
+  // This used to test `import.meta.env.DEV`, which was a stand-in for the
+  // same thing back when an unconfigured build always meant surfpool --
+  // now that a dev build points at devnet by default, that test would top
+  // students up from the shared public faucet, which rate-limits.
+  if (!IS_LOCALNET) return;
   const balance = await connection.getBalance(kp.publicKey);
   if (balance < minLamports) {
     await airdrop(kp.publicKey, 1);
@@ -90,13 +96,18 @@ const SWEEP_TX_FEE_LAMPORTS = 5000;
  * actually paid for this student at registration time (see
  * RegisterStudents.tsx), the only funding path that exists now.
  *
- * Best-effort by design: local dev has no real funder to sweep back to
- * (direct airdrop instead, worthless devnet SOL anyway), and any failure
+ * Best-effort by design: a local validator has no real funder to sweep
+ * back to (direct airdrop instead, free SOL anyway), and any failure
  * here must never surface as a failure of the student's actual test
  * submission, which has already succeeded by the time this runs.
  */
 export async function sweepUnusedFunds(kp: Keypair, fundedBy: PublicKey): Promise<void> {
-  if (import.meta.env.DEV) return;
+  // Nothing worth sweeping on a local validator, where SOL is free.
+  // Keyed off the cluster rather than `import.meta.env.DEV` for the same
+  // reason as `ensureStudentFunded` above -- as a DEV check this skipped
+  // the sweep for anyone running the dev server against devnet, stranding
+  // the creator's funds in the student's exam wallet.
+  if (IS_LOCALNET) return;
   try {
     const balance = await connection.getBalance(kp.publicKey);
     const sweepLamports = balance - SWEEP_TX_FEE_LAMPORTS;

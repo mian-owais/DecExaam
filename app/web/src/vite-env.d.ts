@@ -1,7 +1,19 @@
 /// <reference types="vite/client" />
 
 interface ImportMetaEnv {
+  /**
+   * The Solana JSON-RPC endpoint the whole app talks to. Devnet's free
+   * public endpoint when unset. See src/rpcConfig.ts.
+   */
+  readonly VITE_SOLANA_RPC_URL?: string;
+  /** Optional pub/sub WebSocket endpoint; derived from the RPC URL when unset. */
+  readonly VITE_SOLANA_WS_URL?: string;
+  /** Optional explicit cluster, for a provider URL whose hostname doesn't name one. */
+  readonly VITE_SOLANA_CLUSTER?: "mainnet-beta" | "mainnet" | "devnet" | "testnet" | "localnet";
+
+  /** @deprecated Previous name for VITE_SOLANA_RPC_URL; still read so existing deployments keep working. */
   readonly VITE_RPC_ENDPOINT?: string;
+  /** @deprecated Previous name for VITE_SOLANA_WS_URL. */
   readonly VITE_WS_ENDPOINT?: string;
 }
 

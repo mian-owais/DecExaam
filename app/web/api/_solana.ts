@@ -28,7 +28,15 @@ const unsignableWallet = {
 };
 
 function readOnlyProgram(): anchor.Program<Decexam> {
-  const endpoint = process.env.RPC_ENDPOINT || "https://api.devnet.solana.com";
+  // Server-side counterpart to VITE_SOLANA_RPC_URL. Deliberately its own
+  // variable, and deliberately left unset in every environment so far:
+  // this path makes only a handful of teacher-initiated reads per exam,
+  // so pointing it at a paid provider would spend credits for no gain
+  // while the free public endpoint is nowhere near its rate limit at that
+  // volume. Set SOLANA_RPC_URL to override -- required if the frontend is
+  // ever moved to a cluster other than devnet, since the two must agree.
+  // `RPC_ENDPOINT` is the previous name, still honoured.
+  const endpoint = process.env.SOLANA_RPC_URL || process.env.RPC_ENDPOINT || "https://api.devnet.solana.com";
   const connection = new Connection(endpoint, { commitment: "confirmed" });
   const provider = new anchor.AnchorProvider(connection, unsignableWallet, { commitment: "confirmed" });
   return new anchor.Program<Decexam>(idl as Decexam, provider);
