@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { PublicKey } from "@solana/web3.js";
 import { useAnchorWallet, useConnection, useWallet } from "@solana/wallet-adapter-react";
@@ -8,8 +8,8 @@ import { KeyValueList, KeyValueRow } from "../components/KeyValue";
 import CopyableMono from "../components/CopyableMono";
 import Icon from "../components/Icon";
 import Tabs from "../components/Tabs";
-import Skeleton from "../components/Skeleton";
-import EmptyState from "../components/EmptyState";
+import ClassResultSheet from "../components/ClassResultSheet";
+import ShareResultsModal from "../components/ShareResultsModal";
 import { useLog } from "../log";
 import { answerKeyCommitment, bytesEqual, decodeAnswer } from "../answerKey";
 import { decryptPaper } from "../paperCrypto";
@@ -25,46 +25,21 @@ import {
   type StudentRegistrationAccount,
 } from "../rollNumber";
 import { reclaimNoShowFunds } from "../studentIdentity";
-import { scoreTone } from "../history";
-import { buildCsv } from "../csv";
+import {
+  DEFAULT_PASS_PERCENT,
+  formatDuration,
+  formatExamDate,
+  formatExamDateTime,
+  loadPassPercent,
+  rankRows,
+  savePassPercent,
+  summarizeClass,
+  type ClassResultRow,
+  type RankedRow,
+} from "../grading";
+import { buildResultCsv, printResultSheet, resultSheetFilename, type ShareContext } from "../shareResults";
+import { fetchTestListing, type TestListing } from "../testListingApi";
 import type { Question, RawAnswer } from "../questionTypes";
-
-type ClassResultRow = {
-  rollNumber: number;
-  name: string;
-  cnicHash: number[];
-  score: number | null;
-  questionCount: number;
-  scored: boolean;
-  /**
-   * A submission account exists at all, distinct from `scored`. Once a
-   * session reaches "completed", every EXISTING submission has already
-   * been scored (`endTest` blocks any new `submit_answer` before finalize
-   * ever runs -- see the on-chain state machine in state.rs), so
-   * `!scored` at that point should already imply "never submitted." This
-   * field checks that directly rather than assuming it, since the
-   * distinction matters: reclaiming a no-show's funds is safe, but doing
-   * that to a real (if unscored, e.g. a partially-completed finalize)
-   * attempt would destroy it.
-   */
-  hasSubmission: boolean;
-};
-
-function toCsv(rows: ClassResultRow[]): string {
-  const header = ["Roll Number", "Name", "Score", "Total", "Percentage", "Status"];
-  const body = rows.map((r) => {
-    const pct = r.scored && r.questionCount > 0 ? `${Math.round(((r.score ?? 0) / r.questionCount) * 100)}%` : "";
-    return [
-      String(r.rollNumber),
-      r.name,
-      r.scored ? String(r.score) : "",
-      String(r.questionCount),
-      pct,
-      r.scored ? "scored" : r.hasSubmission ? "not scored yet" : "no submission",
-    ];
-  });
-  return buildCsv([header, ...body]);
-}
 
 function toHex(bytes: number[] | Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
@@ -100,6 +75,38 @@ function describeAcceptedAnswers(question: Question, accepted: Uint8Array[]): st
 function parseRoll(value: string): number | null {
   const n = parseInt(value, 10);
   return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/** A `?pass=` value, if it is a sane whole percentage. */
+function parsePassParam(value: string | null): number | null {
+  if (value === null) return null;
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 0 && n <= 100 ? n : null;
+}
+
+function resolvePassPercent(passParam: string | null, sessionKey: string | null): number {
+  return parsePassParam(passParam) ?? (sessionKey ? loadPassPercent(sessionKey) : DEFAULT_PASS_PERCENT);
+}
+
+/**
+ * "Time taken", as far as the chain can tell.
+ *
+ * `CandidateSubmission.timestamps` holds, per question, the seconds since
+ * `start_time` at which that answer was last written (see
+ * submit_answer.rs). There is no separate "finished at" field, so the
+ * largest entry -- the moment they last touched the paper -- is the
+ * closest honest answer. All-zero means a submission that was locked
+ * without a single answer ever being recorded, which is not a duration
+ * and is reported as "--" rather than "0s".
+ */
+function timeTakenFrom(timestamps: unknown): number | null {
+  if (!Array.isArray(timestamps) || timestamps.length === 0) return null;
+  // u32 decodes to a plain number, but the account type declares BN and a
+  // future IDL change could widen it -- Number() handles both.
+  const seconds = timestamps.map((t) => Number(t)).filter((n) => Number.isFinite(n));
+  if (seconds.length === 0) return null;
+  const max = Math.max(...seconds);
+  return max > 0 ? max : null;
 }
 
 export default function ResultsPage() {
@@ -173,6 +180,32 @@ export default function ResultsPage() {
     // reset+refetch (visibly blinking this section) every 2 seconds forever.
   }, [session?.contentKeyRevealed, log]);
 
+  /**
+   * The off-chain listing (institution, class/eligibility, description).
+   *
+   * Best-effort and non-blocking: a test created before the listings API
+   * existed, or one whose creator never filled the form in, simply has no
+   * row and 404s. The sheet then falls back to the on-chain session name
+   * and omits the fields it has nothing to say about, rather than
+   * printing "undefined" on an official document.
+   */
+  const [listing, setListing] = useState<TestListing | null>(null);
+  useEffect(() => {
+    setListing(null);
+    if (!sessionPda) return;
+    let cancelled = false;
+    fetchTestListing(sessionPda.toBase58())
+      .then((row) => {
+        if (!cancelled) setListing(row);
+      })
+      .catch(() => {
+        // No listing for this test -- expected, not an error worth logging.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionPda]);
+
   const { connection } = useConnection();
   const [provenance, setProvenance] = useState<Provenance>(null);
   const [verified, setVerified] = useState<boolean | null>(null);
@@ -236,7 +269,7 @@ export default function ResultsPage() {
         );
         const rows: ClassResultRow[] = candidates
           .map((c, i) => {
-            const sub = submissions[i] as { score: number; scored: boolean } | null;
+            const sub = submissions[i] as { score: number; scored: boolean; timestamps?: unknown } | null;
             return {
               rollNumber: c.rollNumber,
               name: c.name,
@@ -245,6 +278,9 @@ export default function ResultsPage() {
               questionCount: session.questionCount,
               scored: !!sub?.scored,
               hasSubmission: sub !== null,
+              // Already in hand -- the submission accounts are fetched
+              // whole, so the per-question timestamps cost no extra RPC.
+              timeTakenSeconds: sub ? timeTakenFrom(sub.timestamps) : null,
             };
           })
           .sort((a, b) => a.rollNumber - b.rollNumber);
@@ -331,12 +367,92 @@ export default function ResultsPage() {
     }
   };
 
+  /* -------------------------------------------------------------------- */
+  /* The result sheet: derived figures, exports and sharing               */
+  /* -------------------------------------------------------------------- */
+
+  const sessionKey = sessionPda?.toBase58() ?? null;
+
+  /**
+   * The pass mark in force for this sheet, in precedence order: the
+   * `?pass=` parameter on the link that was opened, then whatever this
+   * browser last chose for this session, then the default.
+   *
+   * The URL comes first so a shared sheet is the *same* sheet for
+   * everyone: a teacher whose school passes at 50% shares a link, and the
+   * head of department opening it sees 50% too, not this app's 40%
+   * default with a different set of students marked failed. It is read
+   * but never written -- the parameter is produced by `shareUrl` below
+   * rather than pushed into the address bar on every change, which would
+   * collide with the `roll`/`candidate` params the lookup form owns.
+   */
+  const passParam = searchParams.get("pass");
+
+  const [passPercent, setPassPercent] = useState(() => resolvePassPercent(passParam, sessionKey));
+  // Re-resolved when the session changes; `passParam` is deliberately not
+  // a dependency, so switching the pass mark by hand isn't undone by a
+  // stale value still sitting in the URL.
+  useEffect(() => {
+    setPassPercent(resolvePassPercent(passParam, sessionKey));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- see above
+  }, [sessionKey]);
+
+  const handlePassPercentChange = (percent: number) => {
+    setPassPercent(percent);
+    if (sessionKey) savePassPercent(sessionKey, percent);
+  };
+
+  const rankedRows = useMemo(() => rankRows(classResults ?? []), [classResults]);
+  const questionCount = session?.questionCount ?? 0;
+  const classStats = useMemo(
+    () => summarizeClass(rankedRows, passPercent, questionCount),
+    [rankedRows, passPercent, questionCount]
+  );
+
+  const startTimeSeconds = session ? session.startTime.toNumber() : null;
+  const examName = session?.name?.trim() || listing?.title?.trim() || "Untitled examination";
+
+  const sheetMeta = {
+    examName,
+    institution: listing?.creatorOrgName?.trim() || null,
+    className: listing?.eligibility?.trim() || null,
+    examDateLabel: formatExamDate(startTimeSeconds),
+    examDateTimeLabel: formatExamDateTime(startTimeSeconds),
+    durationLabel: session ? formatDuration(session.durationSeconds.toNumber()) : "--",
+    questionCount,
+  };
+
+  // The pass mark rides along only when it differs from the default, so
+  // the common case stays a clean, memorable link.
+  const shareUrl = sessionPda
+    ? `${window.location.origin}/session/${sessionPda.toBase58()}/results` +
+      (passPercent === DEFAULT_PASS_PERCENT ? "" : `?pass=${passPercent}`)
+    : window.location.href;
+
+  const shareContext: ShareContext = {
+    examName,
+    institution: sheetMeta.institution,
+    className: sheetMeta.className,
+    examDate: sheetMeta.examDateLabel,
+    url: shareUrl,
+    stats: classStats,
+    passPercent,
+  };
+
+  const [shareOpen, setShareOpen] = useState(false);
+
+  const pdfFilename = useMemo(() => {
+    const iso = startTimeSeconds
+      ? new Date(startTimeSeconds * 1000).toISOString().slice(0, 10)
+      : new Date().toISOString().slice(0, 10);
+    return resultSheetFilename(examName, iso);
+  }, [examName, startTimeSeconds]);
+
   const handleDownloadClassResults = () => {
     if (!classResults || !sessionPda) return;
-    const csv = toCsv(classResults);
     downloadBlob(
-      new Blob([csv], { type: "text/csv;charset=utf-8;" }),
-      `decexam-results-${sessionPda.toBase58().slice(0, 8)}.csv`
+      new Blob([buildResultCsv(rankedRows, passPercent, questionCount)], { type: "text/csv;charset=utf-8;" }),
+      `${pdfFilename}.csv`
     );
   };
 
@@ -351,15 +467,32 @@ export default function ResultsPage() {
 
   const rollNumber = parseRoll(rollInput);
 
-  return (
-    <>
-      <section className="card">
-        <h2>Results</h2>
-        <div className="results-toolbar">
+  /**
+   * A visitor who arrived with a roll number (from their dashboard, from
+   * "View results" at the end of an exam, from a shared deep link) asked
+   * for one student's marks, so that is what leads the page; everyone
+   * else came for the class sheet. Both blocks are keyed so React
+   * reorders them rather than rebuilding them -- without the keys,
+   * clicking "details" on a row would tear down the sheet and lose its
+   * search/filter/sort state.
+   */
+  const showIndividualFirst = rollInput !== "" || candidateInput !== "";
+
+  const individualBlock = (
+    <Fragment key="individual">
+      <section className="card print-hide">
+        <div className="card-header-row">
+          <h2>Individual result</h2>
           <div className="results-test-id">
             <span className="kv-key">Test</span>
             <CopyableMono value={sessionPda.toBase58()} />
           </div>
+        </div>
+        <p className="hint">
+          Look up one candidate's marked paper -- by the roll number printed on their admit slip, or by their exam
+          wallet address.
+        </p>
+        <div className="results-toolbar">
           <Tabs
             tabs={[
               { key: "roll", label: "By roll number" },
@@ -396,15 +529,9 @@ export default function ResultsPage() {
         )}
       </section>
 
-      {status !== "completed" && (
-        <section className="card">
-          <p>Results aren't available yet -- waiting for the answer key to be revealed (status: {status ?? "..."}).</p>
-        </section>
-      )}
-
       {status === "completed" && candidatePda && (
-        <section className="card">
-          <h2>Your score</h2>
+        <section className="card print-hide">
+          <h2>Marked paper</h2>
           {!sessionStateLoaded ? (
             <p className="hint">looking up your submission...</p>
           ) : !submission ? (
@@ -478,103 +605,56 @@ export default function ResultsPage() {
           )}
         </section>
       )}
+    </Fragment>
+  );
 
-      {status === "completed" && (
-        <section className="card">
-          <div className="card-header-row">
-            <h2>Class results</h2>
-            {!classResultsLoading && classResults && classResults.length > 0 && (
-              <button type="button" className="icon-button" onClick={handleDownloadClassResults}>
-                <Icon name="download" size={15} />
-                Export CSV
-              </button>
-            )}
-          </div>
-          <p className="hint">
-            Every registered student's score in one place -- no roll number needed, visible to anyone with this
-            link. Download it as a single file to publish or archive.
-          </p>
-          {classResultsLoading && <Skeleton height={140} />}
-          {!classResultsLoading && classResults && classResults.length === 0 && (
-            <EmptyState icon="users" title="No students registered" description="No one was registered for this test." />
-          )}
-          {!classResultsLoading && classResults && classResults.length > 0 && (
-            <div className="table-scroll table-cards">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Roll No.</th>
-                    <th>Student name</th>
-                    <th>Score</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {classResults.map((r) => {
-                    const pct = r.scored && r.questionCount > 0 ? (r.score ?? 0) / r.questionCount : null;
-                    return (
-                      <tr key={r.rollNumber}>
-                        <td data-label="Roll No.">{r.rollNumber}</td>
-                        <td data-label="Student name">{r.name}</td>
-                        <td data-label="Score">
-                          {r.scored && pct !== null ? (
-                            <Badge tone={scoreTone(pct)}>
-                              {r.score}/{r.questionCount} · {Math.round(pct * 100)}%
-                            </Badge>
-                          ) : r.hasSubmission ? (
-                            <Badge tone="neutral">not scored yet</Badge>
-                          ) : (
-                            // Distinct from "not scored yet" -- this is a
-                            // student who was registered (and funded) but
-                            // never submitted anything at all, which is
-                            // exactly the population "Remove & recover" below
-                            // targets. Conflating the two in copy is what let
-                            // a real, if rare, in-flight submission look
-                            // identical to a genuine no-show.
-                            <Badge tone="warning">no submission</Badge>
-                          )}
-                        </td>
-                        <td>
-                          <div className="row wrap" style={{ gap: 8 }}>
-                            <Link
-                              className="icon-button"
-                              to={`/session/${sessionPda.toBase58()}/results?roll=${r.rollNumber}`}
-                              onClick={() => {
-                                // Same route, just a new `roll` query param -- the section it
-                                // reveals ("Your score", with the full question-by-question
-                                // breakdown) sits at the top of this same page, above the class
-                                // results table. Without this the click looks like it does
-                                // nothing, since whatever loads is off-screen below the fold.
-                                setSearchMode("roll");
-                                window.scrollTo({ top: 0, behavior: "smooth" });
-                              }}
-                            >
-                              details
-                              <Icon name="arrowRight" size={14} />
-                            </Link>
-                            {isAuthority && !r.hasSubmission && (
-                              <button
-                                type="button"
-                                disabled={reclaimingRoll !== null}
-                                onClick={() => handleReclaim(r)}
-                              >
-                                {reclaimingRoll === r.rollNumber ? "Removing..." : "Remove & recover"}
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
-      )}
+  const classBlock =
+    status === "completed" ? (
+      <ClassResultSheet
+        key="class"
+        sessionPda={sessionPda}
+        rows={rankedRows}
+        stats={classStats}
+        loading={classResultsLoading && classResults === null}
+        meta={sheetMeta}
+        passPercent={passPercent}
+        onPassPercentChange={handlePassPercentChange}
+        verified={session?.keyRevealed ? verified : null}
+        onShare={() => setShareOpen(true)}
+        onPrint={() => printResultSheet()}
+        onDownloadCsv={handleDownloadClassResults}
+        isAuthority={isAuthority}
+        reclaimingRoll={reclaimingRoll}
+        onReclaim={(row: RankedRow) => handleReclaim(row)}
+        onOpenDetails={() => {
+          // Same route, just a new `roll` query param. The block it
+          // reveals (the candidate's marked paper) moves above the sheet
+          // once that param is set, so scrolling to the top is what puts
+          // it in view; without this the click looks like it did nothing.
+          setSearchMode("roll");
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }}
+      />
+    ) : (
+      <section className="card print-hide" key="class">
+        <h2>Class results</h2>
+        <p>
+          Results aren't available yet -- the class result sheet is published once the answer key has been revealed
+          (status: {status ?? "..."}).
+        </p>
+      </section>
+    );
+
+  const ordered: ReactNode[] = showIndividualFirst
+    ? [individualBlock, classBlock]
+    : [classBlock, individualBlock];
+
+  return (
+    <>
+      {ordered}
 
       {session && (
-        <section className="card">
+        <section className="card print-hide">
           <h2>Verify answer key</h2>
           <div className="info-box">
             <span className="info-box-icon">
@@ -668,7 +748,7 @@ export default function ResultsPage() {
       )}
 
       {session?.contentKeyRevealed && paperVerified !== null && (
-        <section className="card">
+        <section className="card print-hide">
           <h2>Verify question paper</h2>
           <div className="info-box">
             <span className="info-box-icon">
@@ -694,6 +774,14 @@ export default function ResultsPage() {
         </section>
       )}
 
+      <ShareResultsModal
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        context={shareContext}
+        onPrint={() => printResultSheet()}
+        onDownloadPdf={() => printResultSheet(pdfFilename)}
+        onDownloadCsv={handleDownloadClassResults}
+      />
     </>
   );
 }

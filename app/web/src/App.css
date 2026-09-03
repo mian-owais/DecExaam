@@ -1603,8 +1603,15 @@ td a:hover {
  * gets from ::before content is not exposed reliably to assistive tech --
  * the real <th> elements are what a screen reader should still associate
  * with each cell.
+ *
+ * Scoped to `screen` on purpose. A4 at 96dpi is roughly 700 CSS px wide,
+ * so an unqualified `max-width: 900px` also matches the print context --
+ * which would print every table in the app as a column of stacked cards,
+ * exactly the wrong shape for the class result sheet on paper. Paper has
+ * no horizontal-scroll problem to solve, so the card fallback simply
+ * doesn't apply there.
  */
-@media (max-width: 900px) {
+@media screen and (max-width: 900px) {
   .table-cards,
   .table-cards table {
     min-width: 0;
@@ -4429,4 +4436,846 @@ a.next-test-link:hover .next-test-cta {
   margin: 2px 0 0;
   font-size: 0.76rem;
   color: var(--text-faint);
+}
+
+/* ---------------------------------------------------------------------- */
+/* Official class result sheet (Results page)                             */
+/* ---------------------------------------------------------------------- */
+
+/*
+ * The result sheet is the one screen in this app that is also a document:
+ * schools file it, pin it to a notice board and hand it to parents. So it
+ * carries letterhead conventions the rest of the UI has no use for -- a
+ * ruled header, a particulars block, an attestation footer and signature
+ * lines -- while still drawing every colour, radius and space from the
+ * same tokens as every other card, so it reads as part of DecExam rather
+ * than as a foreign template.
+ */
+
+.result-sheet {
+  padding: clamp(18px, 3vw, 32px);
+}
+
+.sheet-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-md);
+  flex-wrap: wrap;
+  padding-bottom: var(--space-md);
+  /* The double rule is the letterhead cue: a heavy line under the
+     masthead with a hairline beneath it, the way a printed statement of
+     results is set. */
+  border-bottom: 3px double var(--border-strong);
+}
+
+.sheet-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-compact);
+  min-width: 0;
+}
+
+.sheet-brand-logo {
+  width: 46px;
+  height: 46px;
+  flex-shrink: 0;
+  object-fit: contain;
+}
+
+.sheet-brand-text {
+  min-width: 0;
+}
+
+.sheet-org {
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent-2);
+}
+
+.sheet-title {
+  margin: 2px 0 0;
+  font-size: var(--text-lg);
+  font-weight: 750;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.sheet-subtitle {
+  margin: 2px 0 0;
+  font-size: var(--text-xs);
+  color: var(--text-faint);
+}
+
+.sheet-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-tight);
+}
+
+/* Particulars block. Fixed column counts for the same reason as the stat
+   band: six entries against `auto-fit` land on four-plus-two, and a
+   letterhead with a ragged second row stops looking like a letterhead.
+   Two and three both divide six. */
+.sheet-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-compact) var(--space-lg);
+  padding: var(--space-md) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+@media (min-width: 641px) {
+  .sheet-meta {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.sheet-meta-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sheet-meta-label {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.sheet-meta-value {
+  font-size: var(--text-base);
+  font-weight: 650;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.sheet-meta-note {
+  display: block;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--text-faint);
+}
+
+.sheet-meta-empty {
+  font-weight: 500;
+  color: var(--text-faint);
+}
+
+.sheet-seal {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-compact);
+  margin-top: var(--space-md);
+  padding: var(--space-compact) var(--space-md);
+  border: 1px solid var(--success-border);
+  border-left-width: 4px;
+  border-radius: var(--radius-md);
+  background: var(--success-soft);
+}
+
+.sheet-seal p {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.sheet-seal-icon {
+  flex-shrink: 0;
+  color: var(--success);
+  line-height: 0;
+  margin-top: 2px;
+}
+
+.sheet-seal-bad {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+}
+
+.sheet-seal-bad .sheet-seal-icon {
+  color: var(--danger);
+}
+
+/* Summary band. Eight figures is a lot of tiles, so they are deliberately
+   denser than `.stat-card` (which is built for four-across dashboards)
+   and drop to a two-up grid on phones rather than one-up -- a single
+   column would put the merit table three screens down. */
+.sheet-stats {
+  display: grid;
+  /* Fixed column counts, not `auto-fit`. Eight tiles against a fluid
+     track count lands on six-plus-two at desktop width -- a full row and
+     a stub, which reads as an accident. Four and two both divide eight
+     evenly, so the band is always a complete rectangle. */
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-compact);
+  margin: var(--space-md) 0;
+}
+
+@media (min-width: 641px) {
+  .sheet-stats {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.sheet-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-compact);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.sheet-stat-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin-bottom: var(--space-micro);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-faint);
+}
+
+.sheet-stat-accent .sheet-stat-icon {
+  background: var(--accent-soft);
+  color: var(--accent-2);
+}
+
+.sheet-stat-success .sheet-stat-icon {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.sheet-stat-warning .sheet-stat-icon {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.sheet-stat-danger .sheet-stat-icon {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.sheet-stat-value {
+  font-size: 1.5rem;
+  font-weight: 750;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.sheet-stat-label {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.sheet-stat-sub {
+  font-size: var(--text-xs);
+  color: var(--text-faint);
+  overflow-wrap: anywhere;
+}
+
+/* Search / filter / sort. Same shape as `.data-table-toolbar` elsewhere in
+   the app, with the search field allowed to grow since it is the control
+   people actually reach for. */
+.sheet-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-tight) var(--space-compact);
+  padding: var(--space-compact);
+  margin-bottom: var(--space-compact);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+
+.sheet-search {
+  position: relative;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.sheet-search-icon {
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-faint);
+  pointer-events: none;
+}
+
+.sheet-search input {
+  width: 100%;
+  padding-left: 34px;
+}
+
+.sheet-control {
+  display: flex;
+  align-items: center;
+  /* `label` is globally `justify-content: space-between` (built for a
+     full-width form row); in a compact toolbar that pushes the caption
+     and its select to opposite ends of the strip. */
+  justify-content: flex-start;
+  gap: var(--space-tight);
+  margin-bottom: 0;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-faint);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.sheet-control select {
+  width: auto;
+  min-width: 0;
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.sheet-count {
+  margin: 0;
+  margin-left: auto;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 640px) {
+  .sheet-controls {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+  }
+
+  .sheet-search,
+  .sheet-count {
+    grid-column: 1 / -1;
+  }
+
+  .sheet-control {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-micro);
+  }
+
+  .sheet-control select {
+    width: 100%;
+  }
+
+  .sheet-count {
+    margin-left: 0;
+  }
+}
+
+@media (max-width: 400px) {
+  .sheet-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The merit table itself. Zebra striping and a sticky header are worth it
+   here specifically: this is the one table in the app someone reads down
+   thirty rows of, looking for a single name. */
+.sheet-table-wrap {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+/* Nine columns need considerably more room than the 480px `.table-scroll`
+   allows by default; below 900px the rows become cards anyway, so this
+   only governs the narrow band where it is still a real table.
+   `.table-scroll table` is the selector being overridden, so this has to
+   be two levels deep to outrank it. */
+.sheet-table-wrap table {
+  min-width: 720px;
+}
+
+/* The capped, internally-scrolling body with a pinned header only makes
+   sense while this is a table. Below 900px each row is a card (see the
+   `.table-cards` block above) and an inner scroller would nest one
+   scrollable region inside another for no gain. */
+@media (min-width: 901px) {
+  .sheet-table-wrap {
+    overflow: auto;
+    max-height: min(70vh, 760px);
+  }
+
+  .sheet-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--surface-2);
+    border-bottom: 2px solid var(--border-strong);
+    white-space: nowrap;
+  }
+}
+
+/* Zebra striping and the row hover tint belong to the table shape only:
+   below 900px each row is its own bordered card, where an alternating
+   fill reads as "these two rows are selected" and the hover tint fights
+   the card background. */
+@media (min-width: 901px) {
+  .sheet-table tbody tr:nth-child(even) td {
+    background: rgba(240, 237, 228, 0.45);
+  }
+
+  .sheet-table tbody tr:hover td {
+    background: var(--accent-soft);
+  }
+}
+
+.sheet-table td {
+  vertical-align: middle;
+}
+
+.sheet-rank {
+  width: 62px;
+}
+
+.sheet-roll,
+.sheet-marks {
+  font-variant-numeric: tabular-nums;
+}
+
+.sheet-name {
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* The two halves of "91/100" have to be one element: in the card layout
+   below 900px each <td> becomes a two-column grid, so a second child
+   would wrap onto its own row under the label. */
+.sheet-marks-value {
+  white-space: nowrap;
+}
+
+.sheet-marks-total {
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+}
+
+.sheet-dash {
+  color: var(--text-faint);
+}
+
+/* An absentee's row is de-emphasised rather than removed: an official
+   sheet must still list everyone who was registered. */
+.sheet-row-absent .sheet-name,
+.sheet-row-absent .sheet-roll {
+  color: var(--text-faint);
+  font-weight: 500;
+}
+
+.rank-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 0.78rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+/* Top three get the podium treatment -- the merit order is the first
+   thing anyone looks for on a class sheet. */
+.rank-pill-1 {
+  background: var(--accent-gradient);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+.rank-pill-2 {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.rank-pill-3 {
+  background: rgba(196, 153, 66, 0.16);
+  border-color: var(--accent-border);
+  color: var(--accent-2);
+}
+
+/* A header cell whose column has no printable heading (the actions
+   column): hidden from sight, kept for screen readers. */
+.sr-only-th {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.sheet-foot {
+  margin-top: var(--space-md);
+  padding-top: var(--space-md);
+  border-top: 1px solid var(--border);
+}
+
+.sheet-legend-title {
+  margin: 0 0 var(--space-micro);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.sheet-legend-bands {
+  margin: 0 0 var(--space-tight);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.sheet-legend-note {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  color: var(--text-faint);
+}
+
+.sheet-signatures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: var(--space-xl);
+  margin-top: var(--space-2xl);
+}
+
+.sheet-signature {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.sheet-signature-line {
+  display: block;
+  margin: 0 auto var(--space-micro);
+  max-width: 220px;
+  border-top: 1px solid var(--text-muted);
+}
+
+.sheet-generated {
+  margin: var(--space-md) 0 0;
+  font-size: 0.68rem;
+  color: var(--text-faint);
+  overflow-wrap: anywhere;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Share results modal                                                    */
+/* ---------------------------------------------------------------------- */
+
+/* The share dialog is the one place in the app with eight equally-weighted
+   choices side by side; at the default 440px they collapse to two cramped
+   columns above a preview that scrolls. */
+.modal-wide {
+  max-width: 600px;
+}
+
+.share-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
+  gap: var(--space-tight);
+  margin: var(--space-compact) 0;
+}
+
+/* Channels are a mix of <a> (WhatsApp, mailto) and <button> (clipboard,
+   print) -- they must be indistinguishable, so everything the button
+   element brings with it by default is reset here rather than relying on
+   one of the two element types happening to match.
+
+   Scoped through `.share-grid` on purpose: the global `button[type="button"]`
+   rule is an attribute selector and so outranks a bare class, which left
+   the five button channels sitting on `--surface-2` while the two link
+   channels stayed white. */
+.share-grid .share-option {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-tight);
+  padding: var(--space-compact);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: none;
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color 0.15s var(--ease), background 0.15s var(--ease), transform 0.15s var(--ease);
+}
+
+.share-grid .share-option:hover {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  transform: translateY(-1px);
+  filter: none;
+  box-shadow: none;
+}
+
+.share-option-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-muted);
+}
+
+.share-option-accent .share-option-icon {
+  background: var(--accent-soft);
+  color: var(--accent-2);
+}
+
+.share-option-whatsapp .share-option-icon {
+  background: rgba(37, 211, 102, 0.14);
+  color: #128c40;
+}
+
+.share-option-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.share-option-label {
+  font-weight: 650;
+  color: var(--text);
+}
+
+.share-option-desc {
+  font-size: var(--text-xs);
+  color: var(--text-faint);
+  line-height: 1.4;
+}
+
+.share-preview {
+  width: 100%;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  line-height: 1.6;
+  resize: vertical;
+  /* Wraps rather than scrolling sideways: the dialog is narrow and a
+     horizontal scrollbar inside a preview nobody edits is worse than a
+     wrapped line. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Print / PDF                                                            */
+/* ---------------------------------------------------------------------- */
+
+/*
+ * "Download PDF" and "Print" are the same pipeline (see
+ * shareResults.ts): every browser's print dialog offers Save as PDF and
+ * renders real vector text from these rules, which produces a far better
+ * document than a bundled PDF library could, at zero bytes of JS.
+ *
+ * The strategy is subtractive -- app chrome, controls and the supporting
+ * cards are removed, and what is left is the sheet alone, reset to flat
+ * black-on-white so it survives a mono laser printer and doesn't burn a
+ * cartridge on background fills.
+ */
+.print-only {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 14mm 12mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #000000;
+  }
+
+  /* App chrome: the nav rail, topbar, log drawer and public header are
+     navigation, not content. */
+  .sidebar,
+  .sidebar-backdrop,
+  .topbar,
+  .log-fab,
+  .log-drawer,
+  .log-drawer-backdrop,
+  .public-shell-header,
+  .modal-backdrop,
+  .no-print,
+  .print-hide {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block;
+  }
+
+  /* `.print-only` above would otherwise flatten this back to a block --
+     same specificity, later in the cascade -- and stack the two
+     signature blocks on top of each other instead of side by side. */
+  .print-sheet .sheet-signatures {
+    display: grid;
+  }
+
+  .shell,
+  .shell-main,
+  .public-shell {
+    display: block;
+  }
+
+  .app {
+    max-width: none;
+    padding: 0;
+    margin: 0;
+  }
+
+  .print-sheet {
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    padding: 0;
+    margin: 0;
+    /* The fade-up entrance animation can be mid-flight when the print
+       dialog snapshots the page, which prints the sheet translucent and
+       offset. */
+    animation: none;
+    background: #ffffff;
+  }
+
+  /* Colour is decoration here; the sheet has to be legible in mono. Badges
+     keep their outline so Pass/Fail is still a distinct visual token. */
+  .print-sheet .badge {
+    background: #ffffff !important;
+    color: #000000 !important;
+    border-color: #666666 !important;
+  }
+
+  .print-sheet .sheet-stat,
+  .print-sheet .sheet-stat-icon,
+  .print-sheet .rank-pill {
+    background: #ffffff !important;
+    color: #000000 !important;
+    border-color: #999999 !important;
+  }
+
+  .print-sheet .rank-pill-1 {
+    background: #000000 !important;
+    color: #ffffff !important;
+    border-color: #000000 !important;
+  }
+
+  .print-sheet .sheet-seal {
+    background: #ffffff !important;
+    border: 1px solid #999999 !important;
+  }
+
+  .print-sheet .sheet-org,
+  .print-sheet .sheet-title,
+  .print-sheet .sheet-meta-value,
+  .print-sheet .sheet-name,
+  .print-sheet .sheet-stat-value {
+    color: #000000 !important;
+  }
+
+  .print-sheet .sheet-stats {
+    /* Four across on A4 -- `auto-fit` against a print viewport otherwise
+       produces a single very wide row of eight. */
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  /* The on-screen table is a scroll container with a sticky header and a
+     capped height; on paper it must be a plain table that breaks across
+     pages, repeating its header on each one. */
+  .print-sheet .sheet-table-wrap {
+    overflow: visible;
+    max-height: none;
+    border: none;
+    background: none;
+  }
+
+  .print-sheet .sheet-table {
+    min-width: 0;
+    font-size: 10pt;
+  }
+
+  .print-sheet .sheet-table thead {
+    display: table-header-group;
+    position: static;
+  }
+
+  .print-sheet .sheet-table thead th {
+    position: static;
+    background: #ffffff !important;
+    border-bottom: 1.5pt solid #000000;
+    color: #000000;
+  }
+
+  .print-sheet .sheet-table tbody tr {
+    /* Never split a student across two sheets of paper. */
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .print-sheet .sheet-table tbody tr:nth-child(even) td,
+  .print-sheet .sheet-table tbody tr:hover td {
+    background: #ffffff !important;
+  }
+
+  .print-sheet .sheet-table td {
+    border-bottom: 0.5pt solid #cccccc;
+  }
+
+  .print-sheet .sheet-head,
+  .print-sheet .sheet-meta,
+  .print-sheet .sheet-stats,
+  .print-sheet .sheet-seal {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .print-sheet .sheet-foot {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  /* The copy affordance next to the result reference is meaningless on
+     paper, and the truncated pubkey beside it is not: the footer prints
+     the full reference. */
+  .print-sheet .copy-button {
+    display: none;
+  }
+
+  a[href]::after {
+    content: none !important;
+  }
 }

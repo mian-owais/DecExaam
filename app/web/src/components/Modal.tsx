@@ -18,12 +18,15 @@ export default function Modal({
   title,
   children,
   dismissible = true,
+  className,
 }: {
   open: boolean;
   onClose: () => void;
   title: string;
   children: ReactNode;
   dismissible?: boolean;
+  /** Extra class on the dialog card, for the rare dialog that needs a different width (see `.modal-wide`). */
+  className?: string;
 }) {
   const cardRef = useRef<HTMLDivElement>(null);
   // Generated rather than hardcoded: `aria-labelledby` pointed at a
@@ -105,7 +108,7 @@ export default function Modal({
     <div className="modal-backdrop" onClick={() => dismissible && onClose()}>
       <div
         ref={cardRef}
-        className="modal"
+        className={className ? `modal ${className}` : "modal"}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
