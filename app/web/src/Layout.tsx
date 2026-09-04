@@ -168,6 +168,10 @@ export default function Layout() {
             button on mobile and the notification bell on any size; a
             creator gets the validator/wallet status row instead. */}
         <div className="topbar">
+          {/* Inner wrapper so the bar spans full width (its bottom border
+              is a page-wide rule) while its controls line up with the
+              content column below -- see .topbar-inner in App.css. */}
+          <div className="topbar-inner">
           <button type="button" className="topbar-burger" aria-label="Open menu" onClick={() => setNavOpen(true)}>
             <Icon name="menu" size={18} />
           </button>
@@ -194,6 +198,7 @@ export default function Layout() {
               <NotificationBell />
             </div>
           )}
+          </div>
         </div>
 
         {/* Scoped to the content area rather than the whole shell: the

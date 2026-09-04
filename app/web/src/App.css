@@ -431,16 +431,49 @@ h1 a {
 /* Always visible (not just mobile) -- validator/wallet/role status lives
    here now, at the top of the screen, instead of stacked at the bottom of
    the sidebar. */
+/*
+ * The bar itself stays full-bleed so its bottom border still runs edge to
+ * edge, which is what makes it read as a bar; only its *contents* are
+ * constrained. See `.topbar-inner`.
+ */
 .topbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 16px;
   border-bottom: 1px solid var(--border);
   background: var(--surface);
   position: sticky;
   top: 0;
   z-index: 25;
+}
+
+/*
+ * Shares `.app`'s column exactly -- same max-width, same centring, same
+ * fluid side padding -- so the wallet button and faucet chip start on the
+ * identical vertical axis as the cards below them. Previously the topbar
+ * had a flat 16px inset while `.app` centres a capped column inside
+ * `.shell-main`, so on any viewport wide enough for that cap to bite, the
+ * header controls floated left of everything else on the page.
+ *
+ * The width steps below must stay in lockstep with `.app`'s.
+ */
+.topbar-inner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 12px clamp(16px, 4vw, 40px);
+}
+
+@media (min-width: 1440px) {
+  .topbar-inner {
+    max-width: 1200px;
+  }
+}
+
+@media (min-width: 1920px) {
+  .topbar-inner {
+    max-width: 1360px;
+  }
 }
 
 /* Only meaningful when the sidebar is off-canvas (see the mobile media
@@ -494,7 +527,11 @@ h1 a {
   width: 100%;
   max-width: 1080px;
   margin: 0 auto;
-  padding: var(--space-xl) clamp(16px, 4vw, 40px) var(--space-3xl);
+  /* The extra bottom room is the FAB's landing space (48px tall, pinned
+     22px from the bottom): without it the button comes to rest on top of
+     the last card once the page is scrolled to the end, which is exactly
+     where it looks like a layout mistake rather than a floating control. */
+  padding: var(--space-xl) clamp(16px, 4vw, 40px) calc(var(--space-3xl) + 70px);
 }
 
 /* Large screens. The 1080px cap is a readability measure, not an
@@ -1029,7 +1066,15 @@ samp {
 /* Activity log drawer                                                    */
 /* ---------------------------------------------------------------------- */
 
-.log-fab {
+/*
+ * Selector carries the attribute deliberately. The global
+ * `button[type="button"]` reset (0,1,1) sits *later* in this file than
+ * this block and flattens `box-shadow` to none, so a plain `.log-fab`
+ * (0,1,0) -- or even `button.log-fab`, which only ties -- silently loses
+ * the elevation below. `.log-fab[type="button"]` is (0,2,0) and wins on
+ * class count regardless of order.
+ */
+.log-fab[type="button"] {
   position: fixed;
   /* Plain viewport-corner pin. An earlier attempt tried to track .app's
      1080px content column instead, on the theory that .app centers itself
@@ -1048,6 +1093,32 @@ samp {
   justify-content: center;
   z-index: 40;
   padding: 0;
+  /* A fixed FAB necessarily passes over page content, so what separates
+     "floating above" from "collided with" is elevation. The inherited
+     button shadow is a flat 6px drop tuned for a chip sitting *in* the
+     layout; at 48px round, over a card border, it read as a misplaced
+     element. A real cast shadow plus a ring in the page background colour
+     detaches it from whatever it happens to overlap. */
+  /* The same reset also demotes this to a grey utility chip. A FAB is
+     the one persistently-floating action on the page and has to look
+     deliberate, so it keeps the accent treatment. */
+  background: var(--accent-gradient);
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow:
+    0 0 0 4px var(--bg),
+    0 4px 6px -2px rgba(15, 23, 42, 0.12),
+    0 12px 28px -6px rgba(15, 23, 42, 0.35);
+}
+
+.log-fab[type="button"]:hover:not(:disabled) {
+  background: var(--accent-gradient);
+  border-color: transparent;
+  filter: brightness(1.06);
+  box-shadow:
+    0 0 0 4px var(--bg),
+    0 6px 10px -2px rgba(15, 23, 42, 0.16),
+    0 18px 36px -8px rgba(15, 23, 42, 0.42);
 }
 
 .log-fab-dot {
@@ -3347,6 +3418,57 @@ ul.log li:first-child {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+/*
+ * A row's primary action when it is an <a>, not a <button>.
+ *
+ * `.icon-button` alone is layout only (inline-flex + gap); on a real
+ * <button> the element's own styling supplies the chip, but an anchor
+ * inherits none of it and renders as bare link text -- which is how the
+ * test-history "open" link ended up visually outweighed by the status
+ * badge sitting next to it. Same tokens as `button[type="button"]` so the
+ * two are indistinguishable.
+ */
+.table-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.5;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background 0.15s var(--ease), border-color 0.15s var(--ease);
+}
+
+.table-action:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+  text-decoration: none;
+}
+
+/* The chevron leads the eye to the destination on hover without moving
+   the label, which would reflow the cell. */
+.table-action svg {
+  transition: transform 0.15s var(--ease);
+}
+
+.table-action:hover svg {
+  transform: translateX(2px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .table-action svg,
+  .table-action:hover svg {
+    transition: none;
+    transform: none;
+  }
 }
 
 th {

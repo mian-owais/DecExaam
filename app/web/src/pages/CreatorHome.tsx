@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
 import type { PublicKey } from "@solana/web3.js";
+import Icon from "../components/Icon";
 import PageHeader from "../components/PageHeader";
 import StatCard from "../components/StatCard";
 import StatusBadge from "../components/StatusBadge";
@@ -156,7 +157,13 @@ export default function CreatorHome() {
             </>
           }
           actions={
-            <button type="button" onClick={handleRefresh}>
+            // Icon + label, matching every other action in the app (Share
+            // results, Print, CSV, Export). As a bare word in the corner
+            // this was the only unlabelled-by-icon control on the page,
+            // which is what made it disappear. Kept as text rather than
+            // icon-only so its purpose survives without a hover.
+            <button type="button" className="icon-button" onClick={handleRefresh}>
+              <Icon name="refresh" size={15} />
               Refresh
             </button>
           }
@@ -243,8 +250,13 @@ export default function CreatorHome() {
                           {r.stats === null ? "..." : pct !== null ? <Badge tone={scoreTone(pct)}>{Math.round(pct * 100)}%</Badge> : "--"}
                         </td>
                         <td data-label="Open">
-                          <Link className="icon-button" to={`/session/${r.pubkey.toBase58()}`}>
-                            open
+                          {/* `.table-action`, not `.icon-button`: the
+                              latter is layout only and left this rendering
+                              as bare lowercase link text, outweighed by
+                              the status badge two cells away. */}
+                          <Link className="table-action" to={`/session/${r.pubkey.toBase58()}`}>
+                            Open
+                            <Icon name="arrowRight" size={14} />
                           </Link>
                         </td>
                       </tr>

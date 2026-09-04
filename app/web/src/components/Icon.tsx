@@ -47,6 +47,7 @@ const paths: Record<string, string> = {
   filter: "M3 5h18l-7 8.2V20l-4 1.5v-8.3L3 5Z",
   sort: "M8 4v16m0 0-3.5-3.5M8 20l3.5-3.5M16 20V4m0 0-3.5 3.5M16 4l3.5 3.5",
   arrowDown: "M12 4v15m0 0-5.5-5.5M12 19l5.5-5.5",
+  refresh: "M20.5 12a8.5 8.5 0 1 1-2.6-6.1M20.5 4.5V10H15",
 };
 
 export default function Icon({ name, size = 18, className }: IconProps & { name: keyof typeof paths }) {
