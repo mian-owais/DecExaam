@@ -4943,17 +4943,10 @@ a.next-test-link:hover .next-test-cta {
 }
 
 .sheet-legend-bands {
-  margin: 0 0 var(--space-tight);
+  margin: 0;
   font-size: var(--text-sm);
   font-weight: 600;
   color: var(--text-muted);
-}
-
-.sheet-legend-note {
-  margin: 0;
-  font-size: var(--text-xs);
-  line-height: 1.6;
-  color: var(--text-faint);
 }
 
 .sheet-signatures {
@@ -4976,12 +4969,6 @@ a.next-test-link:hover .next-test-cta {
   border-top: 1px solid var(--text-muted);
 }
 
-.sheet-generated {
-  margin: var(--space-md) 0 0;
-  font-size: 0.68rem;
-  color: var(--text-faint);
-  overflow-wrap: anywhere;
-}
 
 /* ---------------------------------------------------------------------- */
 /* Share results modal                                                    */

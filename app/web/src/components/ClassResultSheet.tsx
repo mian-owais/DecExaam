@@ -517,10 +517,6 @@ export default function ClassResultSheet({
                 A+ 90-100 &middot; A 80-89 &middot; B 70-79 &middot; C 60-69 &middot; D 50-59 &middot; E 40-49
                 &middot; F below the {passPercent}% pass mark
               </p>
-              <p className="sheet-legend-note">
-                "Time taken" is the elapsed time from the start of the examination to the candidate's last recorded
-                answer, as timestamped on-chain. "Absent" means the candidate was registered but never submitted.
-              </p>
             </div>
             <div className="sheet-signatures print-only">
               <div className="sheet-signature">
@@ -532,10 +528,6 @@ export default function ClassResultSheet({
                 Controller of Examinations
               </div>
             </div>
-            <p className="sheet-generated">
-              Generated from on-chain records on {new Date().toLocaleString()} &middot; DecExam &middot; Result
-              reference {sessionPda.toBase58()}
-            </p>
           </footer>
         </>
       )}
