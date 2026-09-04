@@ -1820,6 +1820,25 @@ label {
   font-weight: 500;
 }
 
+/*
+ * A label whose control belongs *beside* its caption, not at the far end
+ * of the container.
+ *
+ * The base `label` rule is `display: flex; justify-content: space-between`,
+ * which is right for a full-width form row where caption and control are
+ * meant to occupy opposite columns. Dropped into a wide card with a single
+ * short field it separates the two by however wide the card happens to be
+ * -- 645px on the certificate page -- and the law of proximity stops doing
+ * any work at all. Shrinking the label to its content keeps the pair read
+ * as one unit at any container width.
+ */
+label.field-inline {
+  justify-content: flex-start;
+  gap: var(--space-tight);
+  width: max-content;
+  max-width: 100%;
+}
+
 label:has(textarea) {
   flex-direction: column;
   align-items: stretch;
@@ -2405,6 +2424,26 @@ ul.log li:first-child {
 
 .certificate .kv-list {
   text-align: left;
+}
+
+/* "has successfully completed" -- the connective line between the
+   candidate and the exam they passed. Deliberately quiet: it is grammar,
+   not information. */
+.certificate-context {
+  margin: 14px 0 2px;
+  font-size: var(--text-xs);
+  color: var(--text-faint);
+}
+
+/* The exam's name. Second only to the candidate's name in the document's
+   hierarchy -- these are the two things a certificate exists to state. */
+.certificate-test-name {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--text);
+  overflow-wrap: anywhere;
 }
 
 .certificate-brand {
@@ -5428,4 +5467,55 @@ a.next-test-link:hover .next-test-cta {
   a[href]::after {
     content: none !important;
   }
+}
+
+/* ---------------------------------------------------------------------- */
+/* Certificate page                                                       */
+/* ---------------------------------------------------------------------- */
+
+/* `.row` is flex and defaults to flex-start, so these sat hard left inside
+   a card that centres everything else. */
+.certificate-actions {
+  justify-content: center;
+  margin-top: var(--space-compact);
+}
+
+/*
+ * File input, dressed to match the app's other buttons.
+ *
+ * Deliberately still a real `<input type="file">` -- the usual "hide the
+ * input behind a styled label" trick costs the native keyboard behaviour
+ * and the filename readout for no gain here, when `::file-selector-button`
+ * can style the only part that actually looked foreign.
+ *
+ * `width: auto` matters as much as the cosmetics: the global `input` rule
+ * sets `width: 190px`, which this inherited, and that is what truncated
+ * the filename readout to "No fi...sen".
+ */
+.file-input {
+  width: auto;
+  max-width: 100%;
+  padding: 6px;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.file-input::file-selector-button {
+  margin-right: var(--space-compact);
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s var(--ease), border-color 0.15s var(--ease);
+}
+
+.file-input:hover::file-selector-button {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
 }

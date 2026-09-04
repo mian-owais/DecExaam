@@ -252,16 +252,29 @@ export function formatExamDate(unixSeconds: number | null): string {
   });
 }
 
-/** Exam date with clock time, for the sheet's fine print. */
-export function formatExamDateTime(unixSeconds: number | null): string {
-  if (unixSeconds === null || !Number.isFinite(unixSeconds) || unixSeconds <= 0) return "--";
-  return new Date(unixSeconds * 1000).toLocaleString(undefined, {
+/**
+ * "4 Sep 2026, 12:19 PM". Month by name so the date is unambiguous
+ * wherever it is read, and no seconds -- nobody needs them on a result
+ * sheet or a certificate.
+ *
+ * Exported so the canvas-rendered certificate (certificateImage.ts) can
+ * print exactly the same string as the on-screen one; when the two used
+ * separate formatters the downloaded file and its preview disagreed.
+ */
+export function formatDateTime(date: Date): string {
+  return date.toLocaleString(undefined, {
     day: "numeric",
     month: "short",
     year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+/** Exam date with clock time, for the sheet's fine print. */
+export function formatExamDateTime(unixSeconds: number | null): string {
+  if (unixSeconds === null || !Number.isFinite(unixSeconds) || unixSeconds <= 0) return "--";
+  return formatDateTime(new Date(unixSeconds * 1000));
 }
 
 /** The result a row should be reported as: the four states a sheet has to distinguish. */

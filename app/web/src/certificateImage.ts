@@ -5,8 +5,18 @@
  * App.css (canvas can't read CSS custom properties).
  */
 
+import { formatDateTime } from "./grading";
+
 export type CertificateImageData = {
   studentName: string;
+  /**
+   * The exam's on-chain `TestSession.name`. Optional because a
+   * `Certificate` outlives its session -- `close_session` can remove the
+   * TestSession account while the certificate remains valid and
+   * verifiable -- so a certificate issued for a since-closed exam simply
+   * omits the line rather than printing a placeholder.
+   */
+  testName?: string;
   rollNumber: number;
   score: number;
   questionCount: number;
@@ -38,6 +48,39 @@ async function ensureFontsLoaded(): Promise<void> {
     document.fonts.load("600 20px 'JetBrains Mono'"),
   ]);
   await document.fonts.ready;
+}
+
+/**
+ * Draws `text` centred at `cx`, shrinking the font until it fits within
+ * `maxWidth` and ellipsising only if it still doesn't at `minPx`.
+ *
+ * Canvas has no equivalent of CSS overflow, so an over-long exam title
+ * would otherwise run straight through the certificate's border and off
+ * the edge of the image.
+ */
+function fillFittedText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  cx: number,
+  y: number,
+  maxWidth: number,
+  weight: number,
+  startPx: number,
+  minPx: number
+): void {
+  let size = startPx;
+  const setFont = () => (ctx.font = `${weight} ${size}px Inter, sans-serif`);
+  setFont();
+  while (size > minPx && ctx.measureText(text).width > maxWidth) {
+    size -= 2;
+    setFont();
+  }
+  let out = text;
+  if (ctx.measureText(out).width > maxWidth) {
+    while (out.length > 1 && ctx.measureText(`${out}…`).width > maxWidth) out = out.slice(0, -1);
+    out = `${out}…`;
+  }
+  ctx.fillText(out, cx, y);
 }
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
@@ -105,6 +148,26 @@ async function renderCertificateCanvas(data: CertificateImageData): Promise<HTML
   ctx.font = "500 24px Inter, sans-serif";
   ctx.fillText(`Roll No. ${data.rollNumber}`, W / 2, 365);
 
+  /*
+   * The exam this certifies. Without it the document named a person, a
+   * score and two pubkeys but never the thing they had actually passed --
+   * unreadable as a credential without looking the session up on-chain.
+   *
+   * Everything below shifts down by `titleBlock` to make room, so a
+   * certificate with no recoverable exam name (see `testName`) still
+   * renders in exactly the original layout rather than leaving a hole.
+   */
+  const testName = data.testName?.trim();
+  const titleBlock = testName ? 80 : 0;
+  if (testName) {
+    ctx.fillStyle = COLORS.textFaint;
+    ctx.font = "500 20px Inter, sans-serif";
+    ctx.fillText("has successfully completed", W / 2, 415);
+
+    ctx.fillStyle = COLORS.text;
+    fillFittedText(ctx, testName, W / 2, 462, W - 320, 750, 40, 24);
+  }
+
   const scoreText = `${data.score}`;
   const totalText = `/${data.questionCount}`;
   ctx.font = "750 96px Inter, sans-serif";
@@ -120,23 +183,25 @@ async function renderCertificateCanvas(data: CertificateImageData): Promise<HTML
   ctx.textAlign = "left";
   ctx.fillStyle = scoreGrad;
   ctx.font = "750 96px Inter, sans-serif";
-  ctx.fillText(scoreText, startX, 500);
+  ctx.fillText(scoreText, startX, 500 + titleBlock);
   ctx.fillStyle = COLORS.textFaint;
   ctx.font = "600 48px Inter, sans-serif";
-  ctx.fillText(totalText, startX + scoreW, 500);
+  ctx.fillText(totalText, startX + scoreW, 500 + titleBlock);
 
   const pct = data.questionCount > 0 ? Math.round((data.score / data.questionCount) * 100) : 0;
   ctx.textAlign = "center";
   ctx.fillStyle = COLORS.success;
   ctx.font = "650 26px Inter, sans-serif";
-  ctx.fillText(`${pct}%`, W / 2, 560);
+  ctx.fillText(`${pct}%`, W / 2, 560 + titleBlock);
 
   const rows: [string, string][] = [
     ["Test session", data.sessionPda],
     ["Candidate", data.candidatePda],
-    ["Issued", data.issuedAt.toLocaleString()],
+    // Same formatter as the on-screen certificate, so the file and its
+    // preview never print the date differently.
+    ["Issued", formatDateTime(data.issuedAt)],
   ];
-  let rowY = 660;
+  let rowY = 660 + titleBlock;
   const rowLabelX = W / 2 - 460;
   const rowValueX = W / 2 - 190;
   for (const [k, v] of rows) {

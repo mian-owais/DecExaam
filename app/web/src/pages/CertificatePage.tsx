@@ -3,6 +3,8 @@ import { useParams, useSearchParams } from "react-router-dom";
 import { PublicKey } from "@solana/web3.js";
 import Badge from "../components/Badge";
 import { KeyValueList, KeyValueRow } from "../components/KeyValue";
+import CopyableMono from "../components/CopyableMono";
+import { formatExamDateTime } from "../grading";
 import { useLog } from "../log";
 import { describeError, certificatePda, readOnlyProgram } from "../solana";
 import { deriveStudentKeypair, fetchRegistration, listRegistrations, type StudentRegistrationAccount } from "../rollNumber";
@@ -26,6 +28,7 @@ type VerifyState =
       certificate: CertificateAccount;
       resolvedName: string | null;
       resolvedRoll: number | null;
+      resolvedTestName: string | null;
     };
 
 function parseRoll(value: string): number | null {
@@ -52,6 +55,7 @@ export default function CertificatePage() {
   const [registration, setRegistration] = useState<StudentRegistrationAccount | null>(null);
   const [candidatePubkey, setCandidatePubkey] = useState<PublicKey | null>(null);
   const [certificate, setCertificate] = useState<CertificateAccount | null>(null);
+  const [testName, setTestName] = useState<string | null>(null);
   const [checked, setChecked] = useState(false);
   const [downloading, setDownloading] = useState<"png" | "jpeg" | null>(null);
   const [verify, setVerify] = useState<VerifyState>({ status: "idle" });
@@ -81,12 +85,42 @@ export default function CertificatePage() {
       .finally(() => setResolving(false));
   }, [sessionPda, rollNumber, log]);
 
+  /**
+   * The exam's name, for the certificate to say what it certifies.
+   *
+   * `Certificate` deliberately carries no name of its own -- it stores
+   * only the session pubkey -- so this is a separate read of the
+   * `TestSession`. Keyed on the session alone, not the roll number, so
+   * switching candidates doesn't re-fetch it, and failure is silent: a
+   * session closed with `close_session` no longer has an account, while
+   * its certificates stay valid and verifiable, and one of those must
+   * still render.
+   */
+  useEffect(() => {
+    setTestName(null);
+    if (!sessionPda) return;
+    let cancelled = false;
+    readOnlyProgram.account.testSession
+      .fetch(sessionPda)
+      .then((acc) => {
+        const name = (acc as unknown as { name?: string }).name?.trim();
+        if (!cancelled && name) setTestName(name);
+      })
+      .catch(() => {
+        // Closed or unreadable session -- the certificate renders without it.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionPda]);
+
   const handleDownload = async (format: "png" | "jpeg") => {
     if (!certificate || !registration || !candidatePubkey || !sessionPda) return;
     setDownloading(format);
     try {
       const data = {
         studentName: registration.name,
+        testName: testName ?? undefined,
         rollNumber: registration.rollNumber,
         score: certificate.score,
         questionCount: certificate.questionCount,
@@ -138,6 +172,17 @@ export default function CertificatePage() {
       // roll-number flow itself.
       let resolvedName: string | null = null;
       let resolvedRoll: number | null = null;
+      // The exam's name, so a verified certificate says what it is for
+      // rather than only which pubkey it belongs to. Same best-effort
+      // treatment as the roster lookup below: a closed session has no
+      // account left, and verification does not depend on it.
+      let resolvedTestName: string | null = null;
+      try {
+        const session = await readOnlyProgram.account.testSession.fetch(cert.testSession);
+        resolvedTestName = (session as unknown as { name?: string }).name?.trim() || null;
+      } catch {
+        // Session closed or unreadable -- verification still stands.
+      }
       try {
         const roster = await listRegistrations(cert.testSession);
         for (const entry of roster) {
@@ -152,7 +197,7 @@ export default function CertificatePage() {
         // Roster resolution is a bonus, not required for verification itself.
       }
 
-      setVerify({ status: "verified", certificate: cert, resolvedName, resolvedRoll });
+      setVerify({ status: "verified", certificate: cert, resolvedName, resolvedRoll, resolvedTestName });
     } catch (err) {
       log(`error: ${describeError(err)}`);
       setVerify({ status: "idle" });
@@ -172,8 +217,18 @@ export default function CertificatePage() {
     <>
       <section className="card">
         <h2>Certificate</h2>
-        <p className="mono">{sessionPda.toBase58()}</p>
-        <label>
+        {/* Truncated + copyable, like every other pubkey in the app --
+            a bare 44-character base58 run was the least readable thing
+            in this card. */}
+        <p className="hint">
+          Test <CopyableMono value={sessionPda.toBase58()} />
+        </p>
+        {/* `field-inline`: the global `label` rule is
+            `justify-content: space-between`, built for a full-width form
+            row. In a 950px-wide card it threw the caption to the far left
+            and the input to the far right -- 645px apart, measured -- so
+            nothing visually tied the two together. */}
+        <label className="field-inline">
           Roll number
           <input
             value={rollInput}
@@ -204,6 +259,15 @@ export default function CertificatePage() {
           <p className="certificate-eyebrow">Certificate of Completion</p>
           <h2 className="certificate-name">{registration.name}</h2>
           <p className="hint">Roll No. {registration.rollNumber}</p>
+          {/* What the certificate actually certifies. Rendered only when
+              the session account is still readable -- see the effect
+              above -- since a certificate outlives its session. */}
+          {testName && (
+            <>
+              <p className="certificate-context">has successfully completed</p>
+              <p className="certificate-test-name">{testName}</p>
+            </>
+          )}
           <div className="score-hero">
             <span className="score-hero-value">
               {certificate.score}
@@ -214,19 +278,35 @@ export default function CertificatePage() {
             </Badge>
           </div>
           <KeyValueList>
-            <KeyValueRow label="Test">
-              <span className="mono">{sessionPda.toBase58()}</span>
+            {/* Truncated with a copy button. These are identifiers to
+                compare and paste, never to read: at 43 and 44 characters
+                they were the widest thing on the certificate and pushed
+                the whole row to the edge of the card.
+
+                The *downloaded* certificate is unaffected -- it is drawn
+                on a canvas in certificateImage.ts, not captured from this
+                DOM, so the PNG/JPEG still carries both IDs in full, which
+                is what makes the file independently verifiable. */}
+            <KeyValueRow label="Test ID">
+              <CopyableMono value={sessionPda.toBase58()} />
             </KeyValueRow>
             <KeyValueRow label="Candidate">
-              <span className="mono">{candidatePubkey.toBase58()}</span>
+              <CopyableMono value={candidatePubkey.toBase58()} />
             </KeyValueRow>
-            <KeyValueRow label="Issued">{new Date(certificate.issuedAt.toNumber() * 1000).toLocaleString()}</KeyValueRow>
+            {/* toLocaleString() gave "9/4/2026, 12:19:15 PM": ambiguous
+                day/month outside the US, and second-precision nobody
+                needs on a certificate. */}
+            <KeyValueRow label="Issued">{formatExamDateTime(certificate.issuedAt.toNumber())}</KeyValueRow>
           </KeyValueList>
           <div className="certificate-brand">
             <p className="certificate-brand-name">DecExam</p>
             <p className="certificate-brand-tagline">Decentralized exams, verified on-chain.</p>
           </div>
-          <div className="row wrap" style={{ marginTop: 12 }}>
+          {/* Centred: everything else inside `.certificate` is centred
+              (the card sets `text-align: center`), but `.row` is a flex
+              container and defaults to flex-start, so the buttons alone
+              hung off the left edge. */}
+          <div className="row wrap certificate-actions">
             <button type="button" disabled={!!downloading} onClick={() => handleDownload("png")}>
               {downloading === "png" ? "Rendering..." : "Download certificate (PNG)"}
             </button>
@@ -245,6 +325,7 @@ export default function CertificatePage() {
           above -- and verification re-fetches the account directly from the chain rather than trusting the image.
         </p>
         <input
+          className="file-input"
           type="file"
           accept="image/png,image/jpeg"
           onChange={(e) => {
@@ -299,18 +380,19 @@ export default function CertificatePage() {
                   {verify.resolvedRoll !== null ? ` (Roll No. ${verify.resolvedRoll})` : ""}
                 </KeyValueRow>
               )}
+              {verify.resolvedTestName && <KeyValueRow label="Test">{verify.resolvedTestName}</KeyValueRow>}
               <KeyValueRow label="Score">
                 {verify.certificate.score}/{verify.certificate.questionCount} (
                 {Math.round((verify.certificate.score / verify.certificate.questionCount) * 100)}%)
               </KeyValueRow>
-              <KeyValueRow label="Test">
-                <span className="mono">{verify.certificate.testSession.toBase58()}</span>
+              <KeyValueRow label="Test ID">
+                <CopyableMono value={verify.certificate.testSession.toBase58()} />
               </KeyValueRow>
               <KeyValueRow label="Candidate">
-                <span className="mono">{verify.certificate.candidate.toBase58()}</span>
+                <CopyableMono value={verify.certificate.candidate.toBase58()} />
               </KeyValueRow>
               <KeyValueRow label="Issued">
-                {new Date(verify.certificate.issuedAt.toNumber() * 1000).toLocaleString()}
+                {formatExamDateTime(verify.certificate.issuedAt.toNumber())}
               </KeyValueRow>
             </KeyValueList>
           </div>
