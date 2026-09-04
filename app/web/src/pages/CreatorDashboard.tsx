@@ -6,6 +6,8 @@ import { KeyValueList, KeyValueRow } from "../components/KeyValue";
 import StatusBadge from "../components/StatusBadge";
 import StatCard from "../components/StatCard";
 import PageHeader from "../components/PageHeader";
+import CopyableMono from "../components/CopyableMono";
+import Icon from "../components/Icon";
 import EmptyState from "../components/EmptyState";
 import Skeleton from "../components/Skeleton";
 import { TileGrid, TileLink } from "../components/Tile";
@@ -167,9 +169,21 @@ export default function CreatorDashboard() {
       <section className="card">
         <PageHeader
           title="Your tests"
-          description={<>Every test created by <code>{publicKey.toBase58()}</code>.</>}
+          // CopyableMono, not a raw <code>: it truncates the middle,
+          // exposes the full value as a title, and adds the copy button --
+          // which is the only thing anyone actually does with a 44-character
+          // base58 string. Same treatment as every other pubkey in the app.
+          description={
+            <>
+              Every test created by <CopyableMono value={publicKey.toBase58()} />.
+            </>
+          }
           actions={
-            <button type="button" onClick={() => setRefreshTick((n) => n + 1)}>
+            // Icon + label, matching the creator home's Refresh. Same
+            // action, same treatment -- the consistency point issue 1
+            // raises about "Open" applies here too.
+            <button type="button" className="icon-button" onClick={() => setRefreshTick((n) => n + 1)}>
+              <Icon name="refresh" size={15} />
               Refresh
             </button>
           }
@@ -254,12 +268,27 @@ export default function CreatorDashboard() {
                       <td data-label="Certified">{stat === undefined ? "…" : stat === "error" ? "-" : `${stat.certificatesIssued} certified`}</td>
                       <td>
                         <div className="row wrap">
-                          <Link to={`/session/${key}`}>Open</Link>
+                          {/* Open is the row's primary action and has to
+                              look like it. As a bare <Link> it rendered as
+                              plain text beside a bordered red Delete chip,
+                              which inverted the hierarchy: the destructive
+                              secondary action was the most prominent thing
+                              in the cell. `.table-action` is the same
+                              treatment the test-history table uses, so
+                              "Open" now reads identically everywhere. */}
+                          <Link className="table-action" to={`/session/${key}`}>
+                            Open
+                            <Icon name="arrowRight" size={14} />
+                          </Link>
+                          {/* Ghost, not a filled chip: destructive and
+                              secondary, so it stays legible and clearly
+                              dangerous without outweighing Open. The
+                              border only appears on hover/focus. */}
                           <button
                             type="button"
+                            className="btn-danger-ghost"
                             disabled={deletingKey === key}
                             onClick={() => handleDelete(s.pubkey, s.account.name, stat)}
-                            style={{ borderColor: "var(--danger-border)", color: "var(--danger)", marginLeft: 16 }}
                           >
                             {deletingKey === key ? "Closing…" : "Delete"}
                           </button>
@@ -289,7 +318,15 @@ export default function CreatorDashboard() {
             onKeyDown={(e) => e.key === "Enter" && openByPubkey()}
             placeholder="test pubkey"
           />
-          <button onClick={openByPubkey}>Open</button>
+          {/* `type="button"` matters twice over: it is not a submit
+              control, and without it this inherits the base `button`
+              gradient -- making the page's *most* secondary action (the
+              comment above says so) its loudest, and a third distinct
+              style for the word "Open" on one screen. */}
+          <button type="button" className="icon-button" onClick={openByPubkey}>
+            Open
+            <Icon name="arrowRight" size={14} />
+          </button>
         </div>
         {pdaError && <p className="hint error">{pdaError}</p>}
       </section>

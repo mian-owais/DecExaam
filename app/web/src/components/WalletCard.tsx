@@ -5,10 +5,6 @@ import { useLog } from "../log";
 import { airdrop, describeError } from "../solana";
 import { IS_LOCALNET, SUPPORTS_AIRDROP } from "../rpcConfig";
 
-function shorten(base58: string): string {
-  return `${base58.slice(0, 4)}...${base58.slice(-4)}`;
-}
-
 /** Compact wallet status + airdrop, docked in the sidebar so it isn't repeated on every page. */
 export default function WalletCard() {
   const { publicKey, connected } = useWallet();
@@ -32,10 +28,12 @@ export default function WalletCard() {
 
   return (
     <div className="sidebar-wallet">
+      {/* No address here. The wallet-adapter button immediately to the
+          left of this card already shows the same shortened key (and
+          offers "Copy address" on click), so printing it again put the
+          identical string twice in one 300px-wide strip. Balance and
+          faucet are what this card uniquely contributes. */}
       <div className="sidebar-wallet-row">
-        <span className="mono" title={publicKey.toBase58()}>
-          {shorten(publicKey.toBase58())}
-        </span>
         <span className="sidebar-wallet-balance">{balance === null ? "..." : (balance / 1e9).toFixed(3)} SOL</span>
       </div>
       {/* Direct airdrop only works against a local validator's own

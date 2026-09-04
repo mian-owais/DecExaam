@@ -2026,6 +2026,47 @@ button[type="button"]:disabled {
   opacity: 0.5;
 }
 
+/*
+ * A destructive action that is *not* the primary one in its container.
+ *
+ * `button[type="button"]` renders a filled grey chip, which -- once tinted
+ * red inline, as the test-list Delete was -- outweighed the plain text
+ * link sitting next to it and inverted the row's hierarchy. Ghost keeps
+ * the danger colour (so it is never mistaken for a safe action) while
+ * giving the row's real primary, Open, the only filled treatment. The
+ * border and tint arrive on hover/focus, confirming it is interactive at
+ * the moment someone reaches for it.
+ *
+ * Attribute in the selector so it outranks the `button[type="button"]`
+ * (0,1,1) reset that would otherwise win on specificity.
+ */
+.btn-danger-ghost[type="button"] {
+  background: transparent;
+  border-color: transparent;
+  color: var(--danger);
+  box-shadow: none;
+  font-weight: 600;
+}
+
+.btn-danger-ghost[type="button"]:hover:not(:disabled) {
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+  color: var(--danger);
+  filter: none;
+  box-shadow: none;
+}
+
+.btn-danger-ghost[type="button"]:focus-visible {
+  border-color: var(--danger-border);
+}
+
+.btn-danger-ghost[type="button"]:disabled {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-faint);
+  opacity: 1;
+}
+
 /* Explicit emphasis, for the cases the `type` attribute gets wrong.
    Tying appearance to `type="button"` above is convenient -- it makes the
    common case (a low-emphasis utility action) free -- but it means the
