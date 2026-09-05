@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
 import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
 import { KeyValueList, KeyValueRow } from "../components/KeyValue";
+import Badge from "../components/Badge";
 import StatusBadge from "../components/StatusBadge";
 import StatCard from "../components/StatCard";
 import PageHeader from "../components/PageHeader";
@@ -14,7 +15,7 @@ import { TileGrid, TileLink } from "../components/Tile";
 import { useLog } from "../log";
 import { fetchSessionRosterStats, type SessionRosterStats } from "../rollNumber";
 import { cached, invalidate } from "../chainCache";
-import { describeError, listTestSessions, programFor, runWithConcurrency, statusLabel } from "../solana";
+import { describeError, listTestSessions, programFor, runWithConcurrency, sessionRoleFor, statusLabel } from "../solana";
 import type { TestSessionAccount } from "../hooks";
 import { PublicKey } from "@solana/web3.js";
 
@@ -62,7 +63,10 @@ export default function CreatorDashboard() {
     cached("sessions", 60_000, listTestSessions)
       .then((all) => {
         if (cancelled) return;
-        const mine = all.filter((s) => s.account.authority.equals(publicKey));
+        // Tests this wallet created *or* is a configured signer on -- a
+        // signer needs to reach the session to approve it, and had no way
+        // in before short of being sent the pubkey by hand.
+        const mine = all.filter((s) => sessionRoleFor(s.account, publicKey) !== null);
         setSessions(mine);
         // Each session's stats still land independently, as soon as that
         // one's fetch resolves -- the page never waits on the slowest
@@ -239,6 +243,7 @@ export default function CreatorDashboard() {
               <thead>
                 <tr>
                   <th>Test</th>
+                  <th>Your role</th>
                   <th>Status</th>
                   <th>Registered</th>
                   <th>Certified</th>
@@ -250,9 +255,31 @@ export default function CreatorDashboard() {
                   const key = s.pubkey.toBase58();
                   const stat = stats[key];
                   const status = statusLabel(s.account.status);
+                  const role = publicKey ? sessionRoleFor(s.account, publicKey) : null;
                   return (
                     <tr key={key}>
-                      <td data-label="Test">{s.account.name || <span className="hint">(unnamed test)</span>}</td>
+                      {/* The name is the row's most obvious target, so it
+                          opens the test. A real <Link>, not a click
+                          handler on the <td>: it is keyboard reachable,
+                          middle-click and "open in new tab" work, and the
+                          row keeps its own Delete button without the
+                          nested-interactive mess a whole-row click makes.
+                          `aria-label` because an unnamed test's link text
+                          would otherwise just read "(unnamed test)". */}
+                      <td data-label="Test">
+                        <Link
+                          className="row-title-link"
+                          to={`/session/${key}`}
+                          aria-label={`Open ${s.account.name || "unnamed test"}`}
+                        >
+                          {s.account.name || <span className="hint">(unnamed test)</span>}
+                        </Link>
+                      </td>
+                      <td data-label="Your role">
+                        <Badge tone={role === "authority" ? "accent" : "neutral"}>
+                          {role === "authority" ? "Creator" : "Signer"}
+                        </Badge>
+                      </td>
                       <td data-label="Status">
                         <StatusBadge status={status} />
                       </td>
@@ -284,14 +311,20 @@ export default function CreatorDashboard() {
                               secondary, so it stays legible and clearly
                               dangerous without outweighing Open. The
                               border only appears on hover/focus. */}
-                          <button
-                            type="button"
-                            className="btn-danger-ghost"
-                            disabled={deletingKey === key}
-                            onClick={() => handleDelete(s.pubkey, s.account.name, stat)}
-                          >
-                            {deletingKey === key ? "Closing…" : "Delete"}
-                          </button>
+                          {/* `close_session` is `close = authority`
+                              on-chain, so this can only ever succeed for
+                              the creator -- offering it to a signer would
+                              be a button that always fails. */}
+                          {role === "authority" && (
+                            <button
+                              type="button"
+                              className="btn-danger-ghost"
+                              disabled={deletingKey === key}
+                              onClick={() => handleDelete(s.pubkey, s.account.name, stat)}
+                            >
+                              {deletingKey === key ? "Closing…" : "Delete"}
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

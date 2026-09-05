@@ -13,7 +13,7 @@ import { TileGrid, TileLink } from "../components/Tile";
 import Badge from "../components/Badge";
 import { cached, invalidate } from "../chainCache";
 import { buildCreatorRosterStats, scoreTone } from "../history";
-import { listTestSessions, statusLabel } from "../solana";
+import { listTestSessions, sessionRoleFor, statusLabel } from "../solana";
 import { fetchAllTestListings, type TestListing } from "../testListingApi";
 import type { SessionRosterStats } from "../rollNumber";
 import type { TestSessionAccount } from "../hooks";
@@ -53,7 +53,9 @@ export default function CreatorHome() {
     cached("sessions", 60_000, listTestSessions)
       .then(async (all) => {
         if (cancelled) return;
-        const mine = all.filter((s) => s.account.authority.equals(publicKey));
+        // Created by this wallet, or configured as one of its signers --
+        // see sessionRoleFor. Both lists have to agree with the dashboard's.
+        const mine = all.filter((s) => sessionRoleFor(s.account, publicKey) !== null);
         // Paint immediately with what's already known (name, status, start
         // time) -- stats fill in a moment later without blocking this.
         setRows(mine.map((s) => ({ pubkey: s.pubkey, account: s.account, stats: null })));
@@ -103,13 +105,15 @@ export default function CreatorHome() {
       if (r.stats.averagePct !== null) pcts.push(r.stats.averagePct);
     }
     return {
-      testsCount: rows.length,
+      // Only the ones this wallet actually created -- the list now also
+      // carries tests it is merely a signer on, which it did not create.
+      testsCount: publicKey ? rows.filter((r) => r.account.authority.equals(publicKey)).length : rows.length,
       registered,
       certificatesIssued,
       averagePct: pcts.length > 0 ? pcts.reduce((a, b) => a + b, 0) / pcts.length : null,
       loaded: loaded === rows.length,
     };
-  }, [rows]);
+  }, [rows, publicKey]);
 
   const chartPoints: ScorePoint[] = useMemo(() => {
     if (!rows) return [];
@@ -239,7 +243,18 @@ export default function CreatorHome() {
                     const pct = r.stats?.averagePct ?? null;
                     return (
                       <tr key={r.pubkey.toBase58()}>
-                        <td data-label="Test">{titleFor(r)}</td>
+                        {/* Same as the dashboard's test list -- the name
+                            is a link to the test, so both tables behave
+                            the same way when you click a name. */}
+                        <td data-label="Test">
+                          <Link
+                            className="row-title-link"
+                            to={`/session/${r.pubkey.toBase58()}`}
+                            aria-label={`Open ${titleFor(r)}`}
+                          >
+                            {titleFor(r)}
+                          </Link>
+                        </td>
                         <td data-label="Status">
                           <StatusBadge status={status} />
                         </td>

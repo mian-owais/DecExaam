@@ -372,6 +372,25 @@ export async function listTestSessions(): Promise<{ pubkey: PublicKey; account: 
   return sessions.sort((a, b) => b.account.startTime.toNumber() - a.account.startTime.toNumber());
 }
 
+/** How a given wallet relates to a test: it created it, it is one of its configured signers, or neither. */
+export type SessionRole = "authority" | "signer";
+
+/**
+ * The wallet's role on a session, or null if it has none.
+ *
+ * Shared by Home and the dashboard so the two can never disagree about
+ * which tests belong on a creator's list. Both used to check
+ * `authority.equals(publicKey)` alone, which meant a wallet added to
+ * someone else's test as a signer saw *nothing* -- not in "Your tests",
+ * not anywhere -- even though approving that test is the one thing it was
+ * added to do. `signers` is already on the fetched account, so including
+ * it costs no extra RPC.
+ */
+export function sessionRoleFor(account: TestSessionAccount, wallet: PublicKey): SessionRole | null {
+  if (account.authority.equals(wallet)) return "authority";
+  return account.signers.some((s) => s.equals(wallet)) ? "signer" : null;
+}
+
 export type RegistrationRef = { sessionPda: PublicKey; rollNumber: number };
 
 /**

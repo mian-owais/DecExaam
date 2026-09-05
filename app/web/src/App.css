@@ -3501,6 +3501,29 @@ ul.log li:first-child {
 }
 
 /*
+ * A table row's title, doubling as the link that opens it.
+ *
+ * Reads as the row's heading first and a link second: it keeps the cell's
+ * own text colour and weight rather than adopting the accent link colour,
+ * which in a dense table would turn a whole column into a wall of gold.
+ * The underline appears on hover/focus, which is where the affordance is
+ * actually needed -- and `focus-visible` inherits the global 2px outline,
+ * so keyboard users get a clear target either way.
+ */
+.row-title-link {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+
+.row-title-link:hover {
+  color: var(--accent-2);
+  text-decoration: underline;
+}
+
+/*
  * A row's primary action when it is an <a>, not a <button>.
  *
  * `.icon-button` alone is layout only (inline-flex + gap); on a real
