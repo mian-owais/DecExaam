@@ -169,12 +169,21 @@
  * "start"}) would otherwise land each section's top edge exactly level
  * with it -- the first line of a heading tucked right under the bar
  * instead of sitting clear of it.
+ *
+ * The nav's own section-jump buttons (how-it-works/root-causes/security/
+ * trust/by-the-numbers) are gone, but `#get-started` is still a live
+ * target -- both "Get started" and "Launch DecExam" scroll to it -- so it
+ * needs the same clearance. The other four IDs keep it too: their
+ * sections still exist and can still be deep-linked to directly (a URL
+ * with `#trust` in it), which hits this same sticky-nav overlap even
+ * with no nav button pointing at it anymore.
  */
 #how-it-works,
 #why-it-matters,
 #security,
 #trust,
-#by-the-numbers {
+#by-the-numbers,
+#get-started {
   scroll-margin-top: 84px;
 }
 

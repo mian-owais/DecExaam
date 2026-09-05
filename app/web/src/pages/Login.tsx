@@ -432,21 +432,6 @@ export default function Login() {
             <img src="/decexam-logo.png" alt="DecExam" className="landing-logo-img" />
           </div>
           <div className="landing-nav-links">
-            <button className="landing-nav-link" type="button" onClick={() => scrollToId("how-it-works")}>
-              How it works
-            </button>
-            <button className="landing-nav-link" type="button" onClick={() => scrollToId("why-it-matters")}>
-              Root causes
-            </button>
-            <button className="landing-nav-link" type="button" onClick={() => scrollToId("security")}>
-              Security
-            </button>
-            <button className="landing-nav-link" type="button" onClick={() => scrollToId("trust")}>
-              Trust
-            </button>
-            <button className="landing-nav-link" type="button" onClick={() => scrollToId("by-the-numbers")}>
-              By the numbers
-            </button>
             <button className="landing-nav-link" type="button" onClick={() => navigate("/guide")}>
               Guide
             </button>
