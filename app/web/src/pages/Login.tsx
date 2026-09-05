@@ -457,6 +457,15 @@ export default function Login() {
         </div>
       </nav>
 
+      {/*
+        Carries the horizontal-overflow containment that used to sit on
+        `.landing` itself (see the comment on `.landing-body` in
+        Login.css) -- everything in the page *except* the nav, so the
+        nav's new `position: sticky` isn't neutralized by an
+        overflow-hidden ancestor sitting between it and the real
+        viewport.
+      */}
+      <div className="landing-body">
       <div className="landing-meta-strip">
         <span className="landing-meta-strip-sentence">Vol. 01 — on-chain examinations</span>
         <span className="landing-meta-strip-sentence">Solana · tamper-evident · verifiable</span>
@@ -779,6 +788,7 @@ export default function Login() {
       </div>
 
       <p className="landing-footer">DecExam — a reference implementation of decentralized exam infrastructure on Solana.</p>
+      </div>
     </div>
   );
 }

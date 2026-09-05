@@ -37,6 +37,11 @@
   --l-radius-control: 10px;
   --l-radius-md: 14px;
   --l-radius-lg: 22px;
+  /* The editorial red the newspaper-styled sections use for their column
+     headings. Was the literal CSS keyword `maroon` in three places --
+     deliberate (it belongs to the broadsheet aesthetic) but invisible to
+     anyone auditing the palette, and unadjustable from one place. */
+  --l-editorial: #800000;
   --l-serif: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
   --l-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   /* Every full-bleed .landing-band's content wrapper caps out here instead
@@ -54,7 +59,15 @@
   --l-text-sm: 0.86rem;
   --l-text-md: 1rem;
   --l-text-lg: 1.1rem;
-  --l-text-xl: 1.4rem;
+  /* 1.25rem fills the gap between `lg` and the old `xl`, where five
+     hand-picked values (1.15/1.2/1.25/1.3/1.35rem) had accumulated. The
+     three display steps below existed only as raw rem values before, so
+     every large heading on the page picked its own size. */
+  --l-text-xl: 1.25rem;
+  --l-text-2xl: 1.4rem;
+  --l-text-3xl: 1.7rem;
+  --l-text-4xl: 2rem;
+  --l-text-5xl: 2.8rem;
 
   /* Dark-on-dark chrome for the certificate mockup card -- was a one-off
      rgba() literal on .landing-cert-head alone. */
@@ -79,14 +92,31 @@
   color: var(--l-ink);
   font-family: var(--font-sans);
   line-height: 1.5;
-  /* Scoped here rather than on html/body -- this page has had a couple of
-     small nested-overflow regressions (a horizontally-scrolling widget
-     nudging content wider than the viewport), and clipping at .landing's
-     own box stops that from ever reaching the document's own scrollWidth.
-     The global version of this rule broke position:sticky on the app
-     shell's sidebar (Layout.tsx) on every other page, which never renders
-     inside .landing at all -- scoping it here fixes the landing page
-     without that collateral damage. */
+}
+
+/*
+ * The horizontal-overflow containment that used to live directly on
+ * `.landing` (a couple of small nested-overflow regressions -- a
+ * horizontally-scrolling widget nudging content wider than the viewport
+ * -- needed clipping *somewhere* to stop that from ever reaching the
+ * document's own scrollWidth; a global html/body version was tried first
+ * and broke position:sticky on the app shell's sidebar on every other
+ * page, so it was scoped down to this page specifically instead).
+ *
+ * Moved one level deeper, onto everything in `.landing` except the nav,
+ * now that the nav itself is `position: sticky` (see `.landing-nav`):
+ * `overflow-x` on any ancestor of a sticky element -- even just that one
+ * axis -- computes `overflow-y` to `auto` too per the CSS Overflow spec's
+ * "visible paired with non-visible" rule, which makes that ancestor a
+ * real scroll container and sticky positioning resolve against *its*
+ * box instead of the page's. `.landing` itself had exactly that effect
+ * on its child `.landing-nav`: measured live, the nav scrolled away with
+ * the page instead of sticking, which is the identical class of bug the
+ * comment above already describes -- just one element deeper than where
+ * it was last found. Excluding the nav from the clipped box is what lets
+ * both survive.
+ */
+.landing-body {
   overflow-x: hidden;
 }
 
@@ -116,9 +146,36 @@
 /* Nav + meta strip                                                       */
 /* ---------------------------------------------------------------------- */
 
+/*
+ * Sticky. The page is a single scroll well past 6000px tall and this bar
+ * already has real section-jump buttons ("How it works", "By the
+ * numbers", ...) plus the "Get started" CTA -- but once it scrolled away
+ * with the first fold, reaching another section, or getting back to the
+ * CTA, meant scrolling all the way back to the top by hand first. Keeping
+ * it in view makes the navigation that already exists reachable from
+ * anywhere on the page, without adding a second, redundant "back to top"
+ * control alongside it.
+ */
 .landing-nav {
   background-color: var(--l-dark);
   border-bottom: 1px solid var(--l-dark);
+  position: sticky;
+  top: 0;
+  z-index: 30;
+}
+
+/*
+ * Now that the nav is sticky, `scrollToId`'s scrollIntoView({block:
+ * "start"}) would otherwise land each section's top edge exactly level
+ * with it -- the first line of a heading tucked right under the bar
+ * instead of sitting clear of it.
+ */
+#how-it-works,
+#why-it-matters,
+#security,
+#trust,
+#by-the-numbers {
+  scroll-margin-top: 84px;
 }
 
 .landing-nav-inner {
@@ -144,7 +201,7 @@
   /* Forced square for perfect circle */
   object-fit: contain;
   border: 1px solid var(--l-border-strong);
-  border-radius: 50%;
+  border-radius: 999px;
   /* Circular radius */
 }
 
@@ -167,7 +224,7 @@
   color: var(--nav-text-muted);
   /* Inherit App.css nav tokens for dark background */
   font-family: var(--font-sans);
-  font-size: 1.1rem;
+  font-size: var(--l-text-lg);
   font-weight: 600;
   cursor: pointer;
   transition: color 0.15s var(--l-ease);
@@ -222,14 +279,21 @@
 .landing-hero-main {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  /* `flex-start` before this pinned both columns to the row's top edge.
+     Neither column is a fixed height (the news card and the highlights
+     list both vary with content/viewport), so whichever one happened to
+     be shorter left a slab of empty space stranded beneath it, with
+     nothing else in the row to account for it. Centering the shorter
+     column against the taller one turns one large void at the bottom
+     into an even, much less noticeable margin top and bottom. */
+  align-items: center;
   gap: 48px;
   /* Increased gap to spread columns out */
 }
 
 .landing-column-title {
-  color: maroon;
-  font-size: 2.8rem;
+  color: var(--l-editorial);
+  font-size: var(--l-text-5xl);
   font-family: var(--l-serif);
   font-style: italic;
   font-weight: 700;
@@ -267,13 +331,13 @@
 }
 
 .landing-hero-right .landing-eyebrow-sentence {
-  font-size: 1.4rem;
+  font-size: var(--l-text-2xl);
   /* Increased font */
   margin-bottom: 12px;
 }
 
 .landing-hero-right .landing-sub {
-  font-size: 1.5rem;
+  font-size: var(--l-text-3xl);
   /* Increased font */
   line-height: 1.7;
   margin-bottom: 32px;
@@ -296,13 +360,13 @@
 }
 
 .landing-hero-right .landing-hero-highlight-label {
-  font-size: 1.35rem;
+  font-size: var(--l-text-2xl);
   /* Increased font */
   margin-bottom: 4px;
 }
 
 .landing-hero-right .landing-hero-highlight-body {
-  font-size: 1.15rem;
+  font-size: var(--l-text-lg);
   /* Increased font */
 }
 
@@ -444,7 +508,7 @@
   display: block;
   font-family: var(--font-sans);
   font-weight: 900;
-  font-size: 1.7rem;
+  font-size: var(--l-text-3xl);
   letter-spacing: -0.01em;
   text-transform: uppercase;
   color: var(--l-ink);
@@ -463,7 +527,7 @@
   margin: 16px 0 0;
   font-family: var(--font-sans);
   font-weight: 800;
-  font-size: 1.3rem;
+  font-size: var(--l-text-xl);
   line-height: 1.25;
   color: var(--l-ink);
   animation: landing-news-fade 0.4s var(--l-ease);
@@ -519,7 +583,9 @@
 }
 
 .landing-hero-actions-centered {
-  margin-top: 24px;
+  /* The CTA sat 24px under a dense icon-and-text block, which read as
+     part of it rather than as the thing to do next. */
+  margin-top: 40px;
   /* Decreased from 48px to pull the button up */
   display: flex;
   justify-content: center;
@@ -528,9 +594,9 @@
 .landing-hero-actions-centered .landing-btn-primary {
   padding: 24px 72px;
   /* Massively increased padding */
-  font-size: 2.0rem;
+  font-size: var(--l-text-4xl);
   /* Massively increased font */
-  border-radius: 20px;
+  border-radius: var(--l-radius-lg);
 }
 
 .landing-hero-highlight {
@@ -558,14 +624,14 @@
 
 .landing-hero-highlight-label {
   margin: 0;
-  font-size: 0.86rem;
+  font-size: var(--l-text-sm);
   font-weight: 750;
   color: var(--l-ink);
 }
 
 .landing-hero-highlight-body {
   margin: 4px 0 0;
-  font-size: 0.76rem;
+  font-size: var(--l-text-2xs);
   line-height: 1.4;
   color: var(--l-ink-faint);
 }
@@ -637,7 +703,15 @@
 
 /* Same reasoning for .landing-subheading's "See it in action" instance on
    the Guide page -- other subheadings stay capped, this one opts out. */
-.landing-subheading-sentence {
+/*
+ * Opts a subheading out of the uppercase treatment.
+ *
+ * Doubled class for specificity (0,2,0): this rule sits ~750 lines above
+ * `.landing-subheading` (0,1,0) in this file, so at equal weight the
+ * later rule won and the modifier did nothing at all -- "The documented
+ * problem — India" rendered in full caps despite asking not to.
+ */
+.landing-subheading-sentence.landing-subheading-sentence {
   text-transform: none;
   letter-spacing: normal;
 }
@@ -663,7 +737,7 @@
 
 .landing-sub {
   color: var(--l-ink-soft);
-  font-size: 0.95rem;
+  font-size: var(--l-text-md);
   margin: 0 0 24px;
   line-height: 1.6;
 }
@@ -694,24 +768,39 @@
 .landing .landing-btn-primary,
 .landing .landing-btn-outline {
   padding: 12px 24px;
-  font-size: 0.9rem;
+  font-size: var(--l-text-sm);
   transition: transform 0.18s var(--l-ease), box-shadow 0.18s var(--l-ease), border-color 0.18s var(--l-ease),
     background-color 0.18s var(--l-ease);
   position: relative;
   overflow: hidden;
 }
 
+/*
+ * The page's primary call to action.
+ *
+ * It used to be flat navy at `--l-text-sm` while `.landing-nav-cta` --
+ * the small persistent link in the nav bar -- carried the brand's gold
+ * gradient at `--l-text-md`. Measured on the live page, the nav's
+ * secondary entry point was both larger-typed and more colourful than the
+ * hero's main conversion button: the hierarchy was exactly inverted.
+ *
+ * Now the gradient belongs to the primary CTA, and the nav CTA is the
+ * same recipe one step down (see below) -- so the two read as one family
+ * with an obvious senior member, instead of two unrelated button styles.
+ */
 .landing .landing-btn-primary {
-  background: var(--l-dark);
-  color: #fff;
-  border: 1px solid var(--l-dark);
+  background: var(--l-accent-gradient);
+  color: var(--l-dark);
+  border: 1px solid transparent;
+  font-size: var(--l-text-md);
+  padding: 14px 28px;
   box-shadow: var(--l-shadow-cta);
 }
 
 .landing .landing-btn-primary:hover {
   transform: translateY(-2px);
   box-shadow: var(--l-shadow-hover);
-  background: #1a1915;
+  filter: brightness(1.05);
 }
 
 .landing .landing-btn-primary:active {
@@ -747,17 +836,19 @@
 
 .landing .landing-btn-sm {
   padding: 8px 16px;
-  font-size: 0.8rem;
+  font-size: var(--l-text-xs);
 }
 
 .landing .landing-nav-cta {
   display: inline-flex;
   align-items: center;
   border-radius: var(--l-radius-control);
-  padding: 12px 24px;
   font-family: var(--font-sans);
   font-weight: 700;
-  font-size: 1.05rem;
+  /* One step below `.landing-btn-primary` on purpose -- this is the
+     persistent secondary way in, not the page's main conversion point. */
+  font-size: var(--l-text-sm);
+  padding: 10px 20px;
   background: var(--l-accent-gradient);
   color: var(--l-dark);
   /* Dark text on gold background */
@@ -795,7 +886,7 @@
   position: absolute;
   width: 380px;
   height: 380px;
-  border-radius: 50%;
+  border-radius: 999px;
   background: radial-gradient(circle, rgba(109, 94, 248, 0.25), transparent 70%);
   filter: blur(60px);
   z-index: 0;
@@ -844,13 +935,13 @@
   border-radius: 999px;
   background: rgba(109, 94, 248, 0.25);
   color: #b7aeff;
-  font-size: 0.66rem;
+  font-size: var(--l-text-2xs);
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
 
 .landing-cert-title {
-  font-size: 1.08rem;
+  font-size: var(--l-text-lg);
   font-weight: 700;
   margin: 0 0 16px;
   color: #f2f1ea;
@@ -865,16 +956,16 @@
 
 .landing-cert-label {
   display: block;
-  font-size: 0.62rem;
+  font-size: var(--l-text-2xs);
   text-transform: uppercase;
   letter-spacing: 0.07em;
-  color: rgba(242, 241, 234, 0.45);
+  color: var(--l-cert-ink-dim);
   margin-bottom: 4px;
 }
 
 .landing-cert-value {
   display: block;
-  font-size: 0.86rem;
+  font-size: var(--l-text-sm);
   font-weight: 650;
 }
 
@@ -885,16 +976,16 @@
 }
 
 .landing-cert-address {
-  font-size: 0.72rem;
-  color: rgba(242, 241, 234, 0.55);
+  font-size: var(--l-text-2xs);
+  color: var(--l-cert-ink-dim);
   margin: 0 0 8px;
 }
 
 .landing-cert-tagline {
-  font-size: 0.78rem;
+  font-size: var(--l-text-xs);
   font-style: italic;
   font-family: var(--l-serif);
-  color: rgba(242, 241, 234, 0.75);
+  color: var(--l-cert-ink-dim);
   margin: 0;
 }
 
@@ -929,19 +1020,24 @@
   padding: 24px;
   border-bottom: 1px solid var(--l-border);
   align-items: start;
-  font-size: 1.25rem;
+  font-size: var(--l-text-xl);
 }
 
 .landing-trust-row:last-child {
   border-bottom: none;
 }
 
+/*
+ * Column headers for the comparison table. Sentence case, not uppercase:
+ * "Traditional system" is a phrase rather than a short label, and caps
+ * slow a reader down most on exactly that kind of multi-word string.
+ * Weight and colour still separate it from the rows beneath.
+ */
 .landing-trust-header {
   background: var(--l-bg-alt);
-  font-size: 1.0rem;
+  font-size: var(--l-text-md);
   font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.01em;
   color: var(--l-ink-faint);
 }
 
@@ -1035,11 +1131,24 @@
   gap: 8px;
 }
 
+/*
+ * The label and its input used to be two separately-styled things -- a
+ * bare, unboxed caption sitting *above* a bordered, tinted input card --
+ * so the pairing read as text floating over a nearby box rather than one
+ * unit. The card now belongs to the label itself (the `<label>` element
+ * wraps both, so this one background/border covers the caption and the
+ * input together), and the input beneath drops its own border and fill
+ * so it doesn't draw a second, competing box inside the first.
+ */
 .landing-cost-field {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  font-size: 0.9rem;
+  padding: 12px 16px 16px;
+  border-radius: var(--l-radius-md);
+  border: 1px solid var(--l-border-strong);
+  background: var(--l-bg-alt);
+  font-size: var(--l-text-sm);
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -1048,16 +1157,11 @@
 
 .landing .landing-cost-field input {
   width: 100%;
-  padding: 16px 16px;
-  border-radius: var(--l-radius-control);
-  /* --l-bg (page background) reads as near-identical to this white card,
-     so the field had almost no visible boundary -- --l-bg-alt is the
-     landing page's own "recessed surface" token (already used for e.g.
-     .landing-tab-num's circle), giving it real contrast instead. */
-  border: 1px solid var(--l-border-strong);
-  background: var(--l-bg-alt);
+  padding: 0;
+  border: none;
+  background: transparent;
   color: var(--l-ink);
-  font-size: 1.4rem;
+  font-size: var(--l-text-2xl);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
@@ -1094,7 +1198,7 @@
   gap: 4px 16px;
   padding: 16px 24px;
   background: var(--l-bg-alt);
-  font-size: 1.15rem;
+  font-size: var(--l-text-lg);
   color: var(--l-ink-soft);
 }
 
@@ -1102,7 +1206,7 @@
   background: var(--l-accent-soft);
   color: var(--l-ink);
   font-weight: 700;
-  font-size: 1.3rem;
+  font-size: var(--l-text-xl);
 }
 
 /* The upfront sum before either refundable portion comes back out --
@@ -1138,7 +1242,7 @@
 
 .landing-cost-usd {
   font-weight: 500;
-  font-size: 1.05rem;
+  font-size: var(--l-text-md);
   color: var(--l-ink-faint);
 }
 
@@ -1155,7 +1259,7 @@
     grid-template-columns: minmax(0, 1fr);
     gap: 2px;
     padding: 14px 16px;
-    font-size: 1.05rem;
+    font-size: var(--l-text-md);
   }
 
   /* The value led with a right-edge alignment that only made sense while
@@ -1270,11 +1374,11 @@
   display: inline-flex;
   align-items: center;
   gap: 12px;
-  color: maroon;
+  color: var(--l-editorial);
   /* Was 2.4rem (38.4px) -- the exact same size as the h2 title right
      below it, so the label competed with the heading instead of sitting
      quietly above it. An eyebrow is a small label by definition. */
-  font-size: var(--l-text-xl);
+  font-size: var(--l-text-2xl);
   font-family: var(--l-serif);
   font-style: italic;
   font-weight: 700;
@@ -1282,7 +1386,7 @@
 }
 
 .landing-section-eyebrow-danger {
-  color: maroon;
+  color: var(--l-editorial);
 }
 
 .landing-section-title {
@@ -1300,7 +1404,7 @@
 
 .landing-section-desc {
   color: var(--l-ink-soft);
-  font-size: 1.2rem;
+  font-size: var(--l-text-xl);
   margin: 0 0 24px;
   line-height: 1.6;
 }
@@ -1374,32 +1478,30 @@
 }
 
 .landing-stat-value {
-  font-size: 2.0rem;
+  font-size: var(--l-text-4xl);
   font-weight: 800;
   letter-spacing: -0.02em;
   line-height: 1.1;
 }
 
 .landing-stat-label {
-  font-size: 1.0rem;
+  font-size: var(--l-text-md);
   color: var(--l-ink-soft);
   margin-top: 4px;
 }
 
 .landing-stat-source {
-  font-size: 0.8rem;
+  font-size: var(--l-text-xs);
   color: var(--l-ink-faint);
   margin-top: 8px;
 }
 
 .landing-subheading {
-  font-size: 1.1rem;
+  font-size: var(--l-text-lg);
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--l-ink);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
   margin: 24px 0 8px;
 }
 
@@ -1457,7 +1559,7 @@
   background: var(--l-surface);
   color: var(--l-ink-soft);
   font-family: var(--font-sans);
-  font-size: 1.0rem;
+  font-size: var(--l-text-md);
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
@@ -1487,7 +1589,7 @@
   border-radius: 999px;
   background: var(--l-bg-alt);
   border: 1px solid var(--l-border-strong);
-  font-size: 0.65rem;
+  font-size: var(--l-text-2xs);
   font-weight: 700;
   flex-shrink: 0;
 }
@@ -1576,14 +1678,14 @@
 }
 
 .landing-detail-title {
-  font-size: 0.92rem;
+  font-size: var(--l-text-md);
   font-weight: 700;
   margin: 0 0 4px;
   color: var(--l-ink);
 }
 
 .landing-detail-body {
-  font-size: 0.83rem;
+  font-size: var(--l-text-sm);
   color: var(--l-ink-soft);
   margin: 0;
   line-height: 1.55;
@@ -1637,7 +1739,7 @@
   background: var(--l-surface);
   color: var(--l-ink-faint);
   font-family: var(--font-sans);
-  font-size: 0.78rem;
+  font-size: var(--l-text-xs);
   font-weight: 600;
   cursor: pointer;
   transition: all 0.18s var(--l-ease);
@@ -1958,7 +2060,7 @@
 }
 
 .landing-role-card h3 {
-  font-size: 1.1rem;
+  font-size: var(--l-text-lg);
   font-weight: 750;
   margin: 0 0 8px;
   color: var(--l-ink);
@@ -1966,7 +2068,7 @@
 
 .landing-role-card p {
   color: var(--l-ink-soft);
-  font-size: 0.86rem;
+  font-size: var(--l-text-sm);
   margin: 0 0 16px;
 }
 
@@ -1978,7 +2080,7 @@
 .landing-role-guide-link {
   display: inline-block;
   margin-top: 12px;
-  font-size: 0.78rem;
+  font-size: var(--l-text-xs);
   font-weight: 600;
   color: var(--l-ink-faint);
   text-decoration: none;
@@ -1997,7 +2099,7 @@
   text-align: center;
   padding: 24px 24px 32px;
   color: var(--l-ink-faint);
-  font-size: 0.8rem;
+  font-size: var(--l-text-xs);
   border-top: 1px solid var(--l-border);
 }
 

@@ -67,17 +67,37 @@ const AccountabilityChart: React.FC = () => {
 
   return (
     <div className="chart-card-wrapper">
-      <div
-        className="chart-header-interactive"
-        onClick={() => setIsExpanded(!isExpanded)}
-        role="button"
-        tabIndex={0}
-      >
+      {/*
+        The old markup put `onClick`/`role="button"`/`tabIndex` on this
+        wrapping <div> and then nested a real <button> inside it with no
+        handler of its own -- a button whose click only ever worked by
+        bubbling up to its fake-button parent, and a keyboard user tabbed
+        to the div found Enter/Space did nothing at all (unlike a real
+        button, a div's default role="button" has no built-in
+        keyboard activation; the browser only does that for you on <button>
+        itself). Nested interactive elements are also invalid HTML and
+        read as two overlapping controls to a screen reader.
+
+        Now there is exactly one control: the button itself. Larger hit
+        area, an accent background so it reads as clickable rather than a
+        stray "+", and `aria-expanded` so assistive tech knows the
+        chart's current state -- none of which a bare "+" glyph could
+        convey on its own.
+      */}
+      <div className="chart-header-interactive">
         <div>
           <h3>Global exam fraud cases: accountability outcomes</h3>
           <p className="chart-subtext">Estimated conviction rates across 50+ countries</p>
         </div>
-        <button className="expand-btn">{isExpanded ? '−' : '+'}</button>
+        <button
+          type="button"
+          className="expand-btn"
+          onClick={() => setIsExpanded(!isExpanded)}
+          aria-expanded={isExpanded}
+          aria-label={isExpanded ? "Hide details for Global exam fraud cases: accountability outcomes" : "Show details for Global exam fraud cases: accountability outcomes"}
+        >
+          {isExpanded ? '−' : '+'}
+        </button>
       </div>
 
       <ResponsiveContainer width="100%" height={300}>
@@ -168,19 +188,20 @@ const StalledCasesChart: React.FC = () => {
 
   return (
     <div className="chart-card-wrapper">
-      <div
-        className="chart-header-interactive"
-        onClick={() => setIsExpanded(!isExpanded)}
-        role="button"
-        tabIndex={0}
-      >
+      <div className="chart-header-interactive">
         <div>
           <h3>Reported scams by country</h3>
-          <p className="chart-subtext">
-            Self-reported figures -- general scam reports, not exam-specific, and no cited source
-          </p>
+          <p className="chart-subtext">Self-reported figures -- general scam reports, not exam-specific, and no cited source</p>
         </div>
-        <button className="expand-btn">{isExpanded ? '−' : '+'}</button>
+        <button
+          type="button"
+          className="expand-btn"
+          onClick={() => setIsExpanded(!isExpanded)}
+          aria-expanded={isExpanded}
+          aria-label={isExpanded ? "Hide details for Reported scams by country" : "Show details for Reported scams by country"}
+        >
+          {isExpanded ? '−' : '+'}
+        </button>
       </div>
 
       <ResponsiveContainer width="100%" height={280}>
@@ -262,19 +283,20 @@ const TestingFeeChart: React.FC = () => {
 
   return (
     <div className="chart-card-wrapper">
-      <div
-        className="chart-header-interactive"
-        onClick={() => setIsExpanded(!isExpanded)}
-        role="button"
-        tabIndex={0}
-      >
+      <div className="chart-header-interactive">
         <div>
           <h3>What a screening test costs a candidate</h3>
-          <p className="chart-subtext">
-            Estimated average fee per candidate, centralized job-recruitment tests -- vs. DecExam's own flat fee
-          </p>
+          <p className="chart-subtext">Estimated average fee per candidate, centralized job-recruitment tests -- vs. DecExam's own flat fee</p>
         </div>
-        <button className="expand-btn">{isExpanded ? '−' : '+'}</button>
+        <button
+          type="button"
+          className="expand-btn"
+          onClick={() => setIsExpanded(!isExpanded)}
+          aria-expanded={isExpanded}
+          aria-label={isExpanded ? "Hide details for What a screening test costs a candidate" : "Show details for What a screening test costs a candidate"}
+        >
+          {isExpanded ? '−' : '+'}
+        </button>
       </div>
 
       <ResponsiveContainer width="100%" height={280}>
@@ -366,17 +388,37 @@ const CostImpactChart: React.FC = () => {
 
   return (
     <div className="chart-card-wrapper">
-      <div
-        className="chart-header-interactive"
-        onClick={() => setIsExpanded(!isExpanded)}
-        role="button"
-        tabIndex={0}
-      >
+      {/*
+        The old markup put `onClick`/`role="button"`/`tabIndex` on this
+        wrapping <div> and then nested a real <button> inside it with no
+        handler of its own -- a button whose click only ever worked by
+        bubbling up to its fake-button parent, and a keyboard user tabbed
+        to the div found Enter/Space did nothing at all (unlike a real
+        button, a div's default role="button" has no built-in
+        keyboard activation; the browser only does that for you on <button>
+        itself). Nested interactive elements are also invalid HTML and
+        read as two overlapping controls to a screen reader.
+
+        Now there is exactly one control: the button itself. Larger hit
+        area, an accent background so it reads as clickable rather than a
+        stray "+", and `aria-expanded` so assistive tech knows the
+        chart's current state -- none of which a bare "+" glyph could
+        convey on its own.
+      */}
+      <div className="chart-header-interactive">
         <div>
           <h3>Estimated annual financial impact of exam fraud &amp; paper leaks</h3>
           <p className="chart-subtext">Top 3 countries by estimated total, 2011-2025 -- research estimates, not official figures</p>
         </div>
-        <button className="expand-btn">{isExpanded ? '−' : '+'}</button>
+        <button
+          type="button"
+          className="expand-btn"
+          onClick={() => setIsExpanded(!isExpanded)}
+          aria-expanded={isExpanded}
+          aria-label={isExpanded ? "Hide details for Estimated annual financial impact of exam fraud & paper leaks" : "Show details for Estimated annual financial impact of exam fraud & paper leaks"}
+        >
+          {isExpanded ? '−' : '+'}
+        </button>
       </div>
 
       <ResponsiveContainer width="100%" height={300}>
@@ -493,17 +535,37 @@ const CumulativeBreachesChart: React.FC = () => {
 
   return (
     <div className="chart-card-wrapper">
-      <div
-        className="chart-header-interactive"
-        onClick={() => setIsExpanded(!isExpanded)}
-        role="button"
-        tabIndex={0}
-      >
+      {/*
+        The old markup put `onClick`/`role="button"`/`tabIndex` on this
+        wrapping <div> and then nested a real <button> inside it with no
+        handler of its own -- a button whose click only ever worked by
+        bubbling up to its fake-button parent, and a keyboard user tabbed
+        to the div found Enter/Space did nothing at all (unlike a real
+        button, a div's default role="button" has no built-in
+        keyboard activation; the browser only does that for you on <button>
+        itself). Nested interactive elements are also invalid HTML and
+        read as two overlapping controls to a screen reader.
+
+        Now there is exactly one control: the button itself. Larger hit
+        area, an accent background so it reads as clickable rather than a
+        stray "+", and `aria-expanded` so assistive tech knows the
+        chart's current state -- none of which a bare "+" glyph could
+        convey on its own.
+      */}
+      <div className="chart-header-interactive">
         <div>
           <h3>Estimated cumulative high-stakes test breaches, 2011-2026</h3>
           <p className="chart-subtext">Top 3 impacted countries -- research estimates, not official totals</p>
         </div>
-        <button className="expand-btn">{isExpanded ? '−' : '+'}</button>
+        <button
+          type="button"
+          className="expand-btn"
+          onClick={() => setIsExpanded(!isExpanded)}
+          aria-expanded={isExpanded}
+          aria-label={isExpanded ? "Hide details for Estimated cumulative high-stakes test breaches, 2011-2026" : "Show details for Estimated cumulative high-stakes test breaches, 2011-2026"}
+        >
+          {isExpanded ? '−' : '+'}
+        </button>
       </div>
 
       <ResponsiveContainer width="100%" height={300}>

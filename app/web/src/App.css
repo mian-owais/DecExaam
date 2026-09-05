@@ -1580,7 +1580,13 @@ td a:hover {
   .password-toggle,
   .modal-close,
   .info-tooltip-trigger,
-  .topbar-burger {
+  .topbar-burger,
+  /* Icon-only like the others in this list -- without it, the bare
+     `button` rule above already grows this to 44px tall (min-height
+     stacks with an explicit `height` regardless of selector specificity),
+     but it stayed 32px wide: a lopsided, harder-to-hit target on exactly
+     the devices this media query exists for. */
+  .expand-btn {
     min-width: var(--tap-min);
     min-height: var(--tap-min);
     display: inline-flex;
