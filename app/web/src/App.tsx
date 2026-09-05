@@ -2,6 +2,7 @@ import { lazy, Suspense, type ReactNode } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import RouteFallback from "./components/RouteFallback";
 import { useRole } from "./role";
+import { useStudentAuth } from "./studentAuth";
 
 /**
  * Every page is a separate chunk. Before this, all 19 routes plus their
@@ -46,6 +47,13 @@ const StudentLogin = lazy(() => import("./pages/StudentLogin"));
 const StudentDashboard = lazy(() => import("./pages/StudentDashboard"));
 const TestJoinConfirm = lazy(() => import("./pages/TestJoinConfirm"));
 const TeacherRegistrationRequests = lazy(() => import("./pages/TeacherRegistrationRequests"));
+const AdminDashboard = lazy(() => import("./pages/AdminDashboard"));
+const AdminUsers = lazy(() => import("./pages/AdminUsers"));
+const AdminBlogList = lazy(() => import("./pages/AdminBlogList"));
+const EditorMyPosts = lazy(() => import("./pages/EditorMyPosts"));
+const BlogPostForm = lazy(() => import("./pages/BlogPostForm"));
+const BlogIndex = lazy(() => import("./pages/BlogIndex"));
+const BlogPostDetail = lazy(() => import("./pages/BlogPostDetail"));
 
 
 /** No role chosen yet (fresh visit, or after "switch role") -- send to the login/role picker before anything else. */
@@ -79,6 +87,60 @@ function RequireCreator({ children }: { children: ReactNode }) {
 function RequireTaker({ children }: { children: ReactNode }) {
   const { role } = useRole();
   if (role !== "taker") return <Navigate to="/" replace />;
+  return <>{children}</>;
+}
+
+/**
+ * Admin-only pages (user/role management, full blog authority) -- gated
+ * on the signed-in STUDENT ACCOUNT's `role` column (Candidate|Editor|
+ * Admin, db/schema.ts's `AccountRole`), a completely different axis from
+ * RequireRole/RequireCreator/RequireTaker above, which all gate on
+ * role.tsx's unauthenticated, wallet-only "creator"/"taker" UI
+ * preference. An Editor or Admin account may never have picked either of
+ * those at all, so these guards check useStudentAuth() instead of
+ * useRole(). `loading` is checked first: useStudentAuth() resolves
+ * asynchronously (one GET /api/auth/me on mount), and without this a
+ * genuine admin would flash-redirect away before that request had a
+ * chance to come back. As with every guard on this page, this is a UI
+ * convenience only -- the real boundary is api/auth/[action].ts and
+ * api/blog/[action].ts re-checking the role fresh from Postgres on every
+ * request.
+ *
+ * Redirect target is `/login`, not `/student/login`, even though the
+ * latter is where an Editor/Admin actually signs in -- confirmed by
+ * testing, not just reading the route table: `/student/login` is itself
+ * nested behind RequireRole+RequireTaker above, both of which fail for a
+ * cold visitor with no wallet-role chosen at all (role.tsx's role is
+ * null), so `Navigate to="/student/login"` here would immediately bounce
+ * a second time, off THAT guard, landing on the marketing page anyway --
+ * just one silent redirect later. `/login` is the one destination every
+ * other "not authenticated for this axis" guard in this file already
+ * uses (see RequireRole above), and it is unconditionally reachable.
+ *
+ * A signed-in student who is simply the wrong role (a Candidate hitting
+ * /admin) is sent to `/` instead, mirroring RequireCreator/RequireTaker's
+ * own split above: there, RequireRole has already ruled out "no role at
+ * all" before RequireCreator/RequireTaker ever run, so their `/` redirect
+ * only ever fires for "some role, just not this one" -- it lands an
+ * authenticated visitor on their own home page instead of bouncing them
+ * out to the marketing site. These two guards have no separate outer
+ * wrapper to lean on for that split, so each draws the same line itself:
+ * `!student` (never logged in) -> /login; wrong role -> /.
+ */
+function RequireAdmin({ children }: { children: ReactNode }) {
+  const { student, loading } = useStudentAuth();
+  if (loading) return <RouteFallback />;
+  if (!student) return <Navigate to="/login" replace />;
+  if (student.role !== "admin") return <Navigate to="/" replace />;
+  return <>{children}</>;
+}
+
+/** Same as RequireAdmin, but also lets a signed-in Editor account through -- both may manage blog content. */
+function RequireEditorOrAdmin({ children }: { children: ReactNode }) {
+  const { student, loading } = useStudentAuth();
+  if (loading) return <RouteFallback />;
+  if (!student) return <Navigate to="/login" replace />;
+  if (student.role !== "editor" && student.role !== "admin") return <Navigate to="/" replace />;
   return <>{children}</>;
 }
 
@@ -207,12 +269,93 @@ export default function App() {
         />
       </Route>
 
+      {/* Admin/Editor account-role pages -- a sibling to the RequireRole
+          block above, not nested inside it: an Editor/Admin is a student
+          account property, and requiring a wallet-role pick first (as
+          RequireRole does) would needlessly gate pages that never touch
+          the wallet-role split at all. Layout itself still needs to stay
+          inside SolanaProviders -- it unconditionally calls
+          useValidatorHealth(), which calls useConnection() and throws
+          without a ConnectionProvider ancestor -- so this can't be lifted
+          all the way out to sit beside /login and /guide. */}
+      <Route element={<Layout />}>
+        <Route
+          path="/admin"
+          element={
+            <RequireAdmin>
+              <AdminDashboard />
+            </RequireAdmin>
+          }
+        />
+        <Route
+          path="/admin/users"
+          element={
+            <RequireAdmin>
+              <AdminUsers />
+            </RequireAdmin>
+          }
+        />
+        <Route
+          path="/admin/blog"
+          element={
+            <RequireAdmin>
+              <AdminBlogList />
+            </RequireAdmin>
+          }
+        />
+        <Route
+          path="/admin/blog/new"
+          element={
+            <RequireAdmin>
+              <BlogPostForm />
+            </RequireAdmin>
+          }
+        />
+        <Route
+          path="/admin/blog/:id/edit"
+          element={
+            <RequireAdmin>
+              <BlogPostForm />
+            </RequireAdmin>
+          }
+        />
+        <Route
+          path="/editor"
+          element={
+            <RequireEditorOrAdmin>
+              <EditorMyPosts />
+            </RequireEditorOrAdmin>
+          }
+        />
+        <Route
+          path="/editor/blog/new"
+          element={
+            <RequireEditorOrAdmin>
+              <BlogPostForm />
+            </RequireEditorOrAdmin>
+          }
+        />
+        <Route
+          path="/editor/blog/:id/edit"
+          element={
+            <RequireEditorOrAdmin>
+              <BlogPostForm />
+            </RequireEditorOrAdmin>
+          }
+        />
+      </Route>
+
       {/* Results and certificates are independently verifiable by anyone
           with the link -- no role, no sidebar, see PublicLayout.tsx. They
-          still read account data, so they stay inside SolanaProviders. */}
+          still read account data, so they stay inside SolanaProviders.
+          The blog index/post pages need no chain data at all, but reuse
+          this same public shell rather than a second bespoke one -- see
+          the tradeoff noted where BlogIndex/BlogPostDetail were added. */}
       <Route element={<PublicLayout />}>
         <Route path="/session/:pda/results" element={<ResultsPage />} />
         <Route path="/session/:pda/certificate" element={<CertificatePage />} />
+        <Route path="/blog" element={<BlogIndex />} />
+        <Route path="/blog/:slug" element={<BlogPostDetail />} />
       </Route>
       </Route>
       </Routes>

@@ -1,6 +1,9 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
+import { eq } from "drizzle-orm";
+import { db } from "./_db.js";
+import { students, type AccountRole } from "../src/db/schema.js";
 
 const STUDENT_COOKIE = "decexam_student";
 const TEACHER_COOKIE = "decexam_teacher";
@@ -77,4 +80,29 @@ export function requireTeacherWallet(req: VercelRequest): string | null {
   } catch {
     return null;
   }
+}
+
+export type CallerAccount = { studentId: string; role: AccountRole };
+
+/**
+ * The signed-in student's id AND their current role, read fresh from
+ * Postgres on every call -- never from the session JWT, which only ever
+ * carries `{ sub: studentId }` (see setStudentSession above). A promotion
+ * or demotion (api/auth/[action].ts's `promote`/`demote` actions) must
+ * take effect on this account's very next request, not after it logs out
+ * and back in, which is only possible if role is never cached in the
+ * token itself.
+ *
+ * Shared by every route that needs to know "who is calling, and what can
+ * they do" -- api/auth/[action].ts (role management), api/blog/[action].ts
+ * (post authoring/publishing) and api/storage/[key].ts (featured-image
+ * uploads) -- so the three can't drift into checking role three different
+ * ways.
+ */
+export async function requireAccountRole(req: VercelRequest): Promise<CallerAccount | null> {
+  const studentId = requireStudent(req);
+  if (!studentId) return null;
+  const [row] = await db().select({ role: students.role }).from(students).where(eq(students.id, studentId)).limit(1);
+  if (!row) return null;
+  return { studentId, role: row.role };
 }

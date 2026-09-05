@@ -9,6 +9,7 @@ import EmptyState from "../components/EmptyState";
 import Icon from "../components/Icon";
 import Skeleton from "../components/Skeleton";
 import Badge from "../components/Badge";
+import RoleBadge from "../components/RoleBadge";
 import StatusBadge from "../components/StatusBadge";
 import StatCard from "../components/StatCard";
 import PageHeader from "../components/PageHeader";
@@ -162,6 +163,14 @@ export default function StudentDashboard() {
           <KeyValueRow label="Email">{student.email}</KeyValueRow>
           <KeyValueRow label={ID_TYPE_LABEL[student.idType]}>{maskId(student.idNumber, student.idType)}</KeyValueRow>
           <KeyValueRow label="Institution">{student.institution}</KeyValueRow>
+          {student.role !== "candidate" && (
+            <KeyValueRow label="Role">
+              <RoleBadge role={student.role} />{" "}
+              <Link to={student.role === "admin" ? "/admin" : "/editor"}>
+                {student.role === "admin" ? "Go to admin dashboard" : "Go to my posts"}
+              </Link>
+            </KeyValueRow>
+          )}
         </KeyValueList>
       </section>
 

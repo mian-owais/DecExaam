@@ -1,0 +1,58 @@
+import type { AccountRole } from "./studentApi";
+
+export type ManagedUser = {
+  id: string;
+  fullName: string;
+  email: string;
+  institution: string;
+  role: AccountRole;
+  createdAt: string;
+};
+
+async function asJson<T>(res: Response): Promise<T> {
+  // Same "text first, then parse" shape as studentApi.ts's asJson -- an
+  // undeployed/misrouted /api/* route returns the SPA's own index.html at
+  // status 200, and treating that as a real body silently mistypes every
+  // caller's result instead of throwing.
+  const text = await res.text();
+  let body: unknown = undefined;
+  if (text) {
+    try {
+      body = JSON.parse(text);
+    } catch {
+      if (!res.ok) throw new Error(`request failed (${res.status})`);
+      throw new Error(`unexpected non-JSON response from ${res.url || "the server"} (${res.status})`);
+    }
+  }
+  if (!res.ok) throw new Error((body as { error?: string } | undefined)?.error || `request failed (${res.status})`);
+  return body as T;
+}
+
+function get<T>(url: string): Promise<T> {
+  return fetch(url, { credentials: "include" }).then((r) => asJson<T>(r));
+}
+
+function send<T>(url: string, method: string, body?: unknown): Promise<T> {
+  return fetch(url, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    credentials: "include",
+  }).then((r) => asJson<T>(r));
+}
+
+export type UserFilters = { q?: string; role?: AccountRole | "" };
+
+export function fetchAllUsers(filters: UserFilters = {}): Promise<ManagedUser[]> {
+  const params = new URLSearchParams();
+  if (filters.q) params.set("q", filters.q);
+  if (filters.role) params.set("role", filters.role);
+  const query = params.toString();
+  return get<ManagedUser[]>(`/api/auth/users${query ? `?${query}` : ""}`);
+}
+
+export const promoteToEditor = (studentId: string) =>
+  send<{ id: string; role: AccountRole }>("/api/auth/promote", "POST", { studentId });
+
+export const demoteToCandidate = (studentId: string) =>
+  send<{ id: string; role: AccountRole }>("/api/auth/demote", "POST", { studentId });

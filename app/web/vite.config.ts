@@ -25,7 +25,13 @@ function storageMiddlewarePlugin(): Plugin {
     configureServer(server) {
       mkdirSync(dir, { recursive: true });
       server.middlewares.use("/__storage/", (req, res) => {
-        const key = (req.url ?? "").replace(/^\/+/, "");
+        // Strip any query string before treating the rest as the key --
+        // blogImages.ts's `?contentType=` param (read only by the
+        // deployed api/storage/[key].ts function; this dev shim ignores
+        // content type entirely and just writes raw bytes) would
+        // otherwise fail the hex check below and 400 every image upload
+        // started from `npm run dev`.
+        const key = (req.url ?? "").replace(/^\/+/, "").split("?")[0];
         if (!/^[a-f0-9]{64}$/.test(key)) {
           res.statusCode = 400;
           res.end("bad key");

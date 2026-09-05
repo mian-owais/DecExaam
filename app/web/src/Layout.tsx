@@ -10,7 +10,9 @@ import { useValidatorHealth } from "./hooks";
 import { useLog } from "./log";
 import { loadRecentSession } from "./recentSession";
 import { useRole } from "./role";
+import { useStudentAuth } from "./studentAuth";
 import { useAutoRefresh } from "./useAutoRefresh";
+import RoleBadge from "./components/RoleBadge";
 
 function SidebarLink({
   to,
@@ -47,6 +49,7 @@ export default function Layout() {
   const { pda } = useParams();
   const { pathname } = useLocation();
   const { role, setRole } = useRole();
+  const { student } = useStudentAuth();
   const navigate = useNavigate();
   const currentSession = pda ?? loadRecentSession();
   const [navOpen, setNavOpen] = useState(false);
@@ -108,6 +111,41 @@ export default function Layout() {
         <SidebarLink to="/student/dashboard" icon="layers" onNavigate={closeNav}>
           Student account
         </SidebarLink>
+      )}
+      {/* Public and unconditional -- browsing the blog isn't gated by
+          role.tsx's wallet-role toggle at all, unlike everything else in
+          this "General" group. */}
+      <SidebarLink to="/blog" icon="file" onNavigate={closeNav}>
+        Blog
+      </SidebarLink>
+
+      {/* Additive, not exclusive with the creator/taker split above: an
+          Editor or Admin is a property of the signed-in STUDENT ACCOUNT
+          (studentAuth.tsx), a completely different axis from role.tsx's
+          wallet-role preference -- a student who is also an Editor sees
+          this section regardless of whichever of "creator"/"taker" they
+          currently have picked. */}
+      {student?.role === "editor" && (
+        <>
+          <div className="sidebar-group-label">Content</div>
+          <SidebarLink to="/editor" icon="edit" onNavigate={closeNav}>
+            My posts
+          </SidebarLink>
+        </>
+      )}
+      {student?.role === "admin" && (
+        <>
+          <div className="sidebar-group-label">Admin</div>
+          <SidebarLink to="/admin" icon="shield" end onNavigate={closeNav}>
+            Dashboard
+          </SidebarLink>
+          <SidebarLink to="/admin/users" icon="users" onNavigate={closeNav}>
+            Manage users
+          </SidebarLink>
+          <SidebarLink to="/admin/blog" icon="edit" onNavigate={closeNav}>
+            Manage blog
+          </SidebarLink>
+        </>
       )}
 
       {currentSession && (
@@ -195,6 +233,11 @@ export default function Layout() {
           )}
           {!isCreator && (
             <div className="topbar-status-row">
+              {/* The admin/editor role indicator this feature's UI
+                  requirements ask for -- shown here rather than only in
+                  the sidebar since the topbar is what's visible on every
+                  page, sidebar included or collapsed. */}
+              {(student?.role === "editor" || student?.role === "admin") && <RoleBadge role={student.role} />}
               <NotificationBell />
             </div>
           )}

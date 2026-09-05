@@ -3,12 +3,11 @@ import Badge from "./Badge";
 /**
  * One canonical status -> {label, tone} map for every status string that
  * appears anywhere in the app -- the on-chain TestStatus enum (created /
- * unlocked / ended / completed, via solana.ts's statusLabel()) and the
+ * unlocked / ended / completed, via solana.ts's statusLabel()), the
  * database's join-request status (pending / approved / rejected /
- * registration_closed / cancelled, see db/schema.ts's RequestStatus). The
- * two sets never overlap, so one lookup table covers both call sites that
- * used to keep their own separate copies (StudentDashboard.tsx,
- * TeacherRegistrationRequests.tsx).
+ * registration_closed / cancelled, see db/schema.ts's RequestStatus), and
+ * blog_posts.status (draft / published / unpublished, BlogPostStatus).
+ * None of the three sets overlap, so one lookup table covers all of them.
  */
 const STATUS_MAP: Record<string, { label: string; tone: "neutral" | "success" | "danger" | "accent" | "warning" }> = {
   // On-chain TestStatus
@@ -22,6 +21,10 @@ const STATUS_MAP: Record<string, { label: string; tone: "neutral" | "success" | 
   rejected: { label: "Rejected", tone: "danger" },
   registration_closed: { label: "Registration closed", tone: "neutral" },
   cancelled: { label: "Cancelled", tone: "neutral" },
+  // blog_posts.status
+  draft: { label: "Draft", tone: "neutral" },
+  published: { label: "Published", tone: "success" },
+  unpublished: { label: "Unpublished", tone: "warning" },
 };
 
 export default function StatusBadge({ status }: { status: string }) {

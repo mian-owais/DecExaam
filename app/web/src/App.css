@@ -2134,6 +2134,31 @@ button.btn-secondary:disabled {
   box-shadow: none;
 }
 
+/* Filled, prominent destructive action -- distinct from `.btn-danger-ghost`
+   (a table row's low-emphasis Delete, kept quiet so it doesn't outweigh
+   the row's real primary action). Inside a confirmation dialog there is
+   no competing action to stay quieter than: the confirm button IS the
+   dialog's primary action, so it gets the same visual weight
+   `.btn-primary` has, just in the danger palette. */
+button.btn-danger {
+  background: var(--danger);
+  color: white;
+  border-color: transparent;
+  box-shadow: 0 6px 16px -8px rgba(220, 38, 38, 0.35);
+}
+
+button.btn-danger:hover:not(:disabled) {
+  filter: brightness(1.08);
+  box-shadow: 0 10px 22px -8px rgba(220, 38, 38, 0.45);
+}
+
+button.btn-danger:disabled {
+  background: var(--surface-2);
+  color: var(--text-faint);
+  border-color: var(--border);
+  box-shadow: none;
+}
+
 /* wallet-adapter-react-ui ships its own inline styles on this button (a
    4px radius, 0/24px padding, its own font) that don't come from anything
    in this file -- the one real "extra button style" a usability audit
@@ -3049,6 +3074,22 @@ ul.log li:first-child {
   margin: 14px 0 6px;
 }
 
+/* ConfirmModal.tsx -- promote/demote/publish/unpublish/delete confirmations. */
+.confirm-modal-body {
+  font-size: 0.88rem;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.confirm-modal-body strong {
+  color: var(--text);
+}
+
+.confirm-modal-actions {
+  justify-content: flex-end;
+  margin-top: var(--space-lg);
+}
+
 .modal-summary {
   margin: 0 0 14px;
   padding-left: 18px;
@@ -3663,6 +3704,40 @@ th {
   grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
   gap: 14px;
   margin-bottom: 18px;
+}
+
+/* AdminDashboard.tsx's two management shortcuts -- a plain <a> styled as
+   a card, same hover lift as `.hoverable`, so it reads as clickable
+   without needing a button element wrapping a whole tile. */
+.quick-action-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 14px;
+}
+
+.quick-action-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: var(--space-lg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  text-decoration: none;
+  color: inherit;
+  transition: transform 0.15s var(--ease), box-shadow 0.15s var(--ease), border-color 0.15s var(--ease);
+}
+
+.quick-action-tile:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-pop);
+  border-color: var(--border-strong);
+}
+
+.quick-action-title {
+  font-weight: 650;
+  font-size: 1rem;
+  color: var(--text);
 }
 
 .stat-card {
@@ -5547,4 +5622,200 @@ a.next-test-link:hover .next-test-cta {
 .file-input:hover::file-selector-button {
   background: var(--surface-hover);
   border-color: var(--border-strong);
+}
+
+/* ---------------------------------------------------------------------- */
+/* Blog                                                                    */
+/* ---------------------------------------------------------------------- */
+
+/* BlogIndex.tsx -- the public post grid. */
+.blog-index-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
+  gap: var(--space-lg);
+}
+
+.blog-index-card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  overflow: hidden;
+  text-decoration: none;
+  color: inherit;
+  transition: transform 0.15s var(--ease), box-shadow 0.15s var(--ease), border-color 0.15s var(--ease);
+}
+
+.blog-index-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-pop);
+  border-color: var(--border-strong);
+}
+
+.blog-index-card-image {
+  width: 100%;
+  height: 160px;
+  object-fit: cover;
+  border-bottom: 1px solid var(--border);
+}
+
+.blog-index-card-body {
+  padding: var(--space-md);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.blog-index-card-title {
+  margin: 0;
+  font-size: 1.05rem;
+  color: var(--text);
+}
+
+.blog-index-card-excerpt {
+  margin: 0;
+  /* Clamped rather than truncated with plain overflow -- a one-line
+     truncation on a two/three-word excerpt looks like a rendering bug,
+     while three lines gives most real excerpts room to breathe before
+     cutting off. */
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.blog-index-card-meta {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--text-faint);
+}
+
+/* BlogPostDetail.tsx -- the public single-post page. */
+.blog-post-detail {
+  max-width: 760px;
+  margin: 0 auto;
+}
+
+.blog-post-detail-image {
+  width: 100%;
+  max-height: 360px;
+  object-fit: cover;
+  border-radius: var(--radius-md);
+  margin-bottom: var(--space-md);
+}
+
+.blog-post-detail-title {
+  margin: 0 0 4px;
+}
+
+.blog-post-detail-meta {
+  margin: 0 0 var(--space-md);
+  color: var(--text-faint);
+  font-size: var(--text-sm);
+}
+
+/* The rendered Markdown body -- shared between the live editor preview
+   and the published page, so a post looks the same in both places.
+   Scoped rather than global: this is the one spot in the app that
+   renders arbitrary (sanitized) author HTML, and only headings/
+   paragraphs/lists/links/code inside it should pick up prose spacing. */
+.blog-body-content {
+  margin-top: var(--space-lg);
+  line-height: 1.7;
+  color: var(--text-muted);
+}
+
+.blog-body-content :is(h1, h2, h3, h4) {
+  color: var(--text);
+  margin: 1.4em 0 0.5em;
+}
+
+.blog-body-content :is(h1, h2, h3, h4):first-child {
+  margin-top: 0;
+}
+
+.blog-body-content p {
+  margin: 0 0 1em;
+}
+
+.blog-body-content a {
+  color: var(--accent-2);
+}
+
+.blog-body-content :is(ul, ol) {
+  margin: 0 0 1em;
+  padding-left: 1.4em;
+}
+
+.blog-body-content img {
+  border-radius: var(--radius-md);
+}
+
+.blog-body-content code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  background: var(--surface-2);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.blog-body-content pre {
+  background: var(--surface-2);
+  padding: var(--space-compact);
+  border-radius: var(--radius-md);
+}
+
+.blog-body-content pre code {
+  background: none;
+  padding: 0;
+}
+
+.blog-body-content blockquote {
+  margin: 0 0 1em;
+  padding-left: var(--space-compact);
+  border-left: 3px solid var(--border-strong);
+  color: var(--text-faint);
+}
+
+/* BlogPostForm.tsx -- shared admin/editor create+edit form. */
+.blog-form-image-preview {
+  width: 100%;
+  max-width: 420px;
+  max-height: 220px;
+  object-fit: cover;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  margin-bottom: var(--space-tight);
+  display: block;
+}
+
+.blog-form-editor {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-lg);
+  margin-top: var(--space-md);
+}
+
+@media (max-width: 900px) {
+  .blog-form-editor {
+    grid-template-columns: 1fr;
+  }
+}
+
+.blog-form-textarea {
+  width: 100%;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  resize: vertical;
+}
+
+.blog-form-preview {
+  margin-top: 0;
+  padding: var(--space-md);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  max-height: 460px;
+  overflow-y: auto;
 }

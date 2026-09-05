@@ -9,6 +9,22 @@ import type { IdType } from "../idFormat.js";
  * hashCnic) when a teacher actually registers them on-chain for a specific
  * test, so it's never re-entered.
  */
+/**
+ * Candidate|Editor|Admin -- a real, persisted account-level permission,
+ * distinct from role.tsx's `Role` ("creator"|"taker"), which is an
+ * unauthenticated, localStorage-only UI preference for which sidebar a
+ * wallet-connected visitor sees. Named `AccountRole` specifically to avoid
+ * being confused with that unrelated export.
+ *
+ * Every candidate is a `students` row already (self-registered via
+ * api/auth/[action].ts's `register` action) -- Editor/Admin is a
+ * promotion of an existing account, never a separate identity, so there
+ * is deliberately no new users table here (see requirement to reuse the
+ * existing auth system rather than duplicate it).
+ */
+export const ACCOUNT_ROLES = ["candidate", "editor", "admin"] as const;
+export type AccountRole = (typeof ACCOUNT_ROLES)[number];
+
 export const students = pgTable("students", {
   id: uuid("id").primaryKey().defaultRandom(),
   fullName: text("full_name").notNull(),
@@ -30,6 +46,12 @@ export const students = pgTable("students", {
   mobile: text("mobile").notNull(),
   institution: text("institution").notNull(),
   passwordHash: text("password_hash").notNull(),
+  // Never embedded in the session JWT (see api/_auth.ts's requireStudent,
+  // which still returns only the id) -- every role-gated endpoint re-reads
+  // this column fresh on each request, so a promotion or demotion takes
+  // effect immediately without forcing the affected account to log out
+  // and back in.
+  role: text("role").$type<AccountRole>().notNull().default("candidate"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [
   uniqueIndex("students_email_idx").on(t.email),
@@ -103,3 +125,48 @@ export const notifications = pgTable("notifications", {
   readAt: timestamp("read_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
+
+export const BLOG_POST_STATUSES = ["draft", "published", "unpublished"] as const;
+export type BlogPostStatus = (typeof BLOG_POST_STATUSES)[number];
+
+/**
+ * A blog post authored by an editor or admin account (students.role).
+ * "unpublished" is kept distinct from "draft": it means a post was live
+ * and was deliberately taken down, versus never having been published at
+ * all -- the admin blog-management tabs (all/drafts/published/
+ * unpublished) need to tell those two apart, and a reader who bookmarked
+ * the slug of an unpublished post gets a different (still-existed-once)
+ * story than one who bookmarked a draft that was never public.
+ *
+ * publishedAt is set once, the first time a post transitions to
+ * "published", and is never cleared by a later unpublish/republish -- it
+ * records the post's original publish date, matching ordinary CMS
+ * behaviour rather than treating unpublish as if it never happened.
+ */
+export const blogPosts = pgTable("blog_posts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  // SEO-friendly, unique, lowercase-kebab -- the stable, shareable,
+  // canonical /blog/:slug URL, independent of the row's id.
+  slug: text("slug").notNull(),
+  title: text("title").notNull(),
+  excerpt: text("excerpt"),
+  // Markdown source, rendered client-side through a sanitizing renderer
+  // (see src/markdown.ts) -- never trusted or rendered as raw HTML on the
+  // server, and never stored pre-rendered.
+  bodyMarkdown: text("body_markdown").notNull(),
+  // "store://<sha256hex>" -- the same content-addressed convention
+  // storage.ts already uses for the encrypted question paper, reusing the
+  // existing Vercel Blob-backed endpoint (api/storage/[key].ts) rather
+  // than adding a second image host.
+  featuredImageUri: text("featured_image_uri"),
+  status: text("status").$type<BlogPostStatus>().notNull().default("draft"),
+  authorId: uuid("author_id").notNull().references(() => students.id),
+  publishedAt: timestamp("published_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  // Not auto-managed by Drizzle -- every mutating handler in
+  // api/blog/[action].ts explicitly sets this in its `.set({...})` call,
+  // matching this schema's existing style of no ORM-level triggers.
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex("blog_posts_slug_idx").on(t.slug),
+]);

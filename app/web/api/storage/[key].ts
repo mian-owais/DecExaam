@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { put, list } from "@vercel/blob";
+import { requireAccountRole } from "../_auth.js";
 
 // Raw binary PUT body -- read the stream ourselves rather than relying on
 // Vercel's default JSON/form body parsing, mirroring vite.config.ts's own
@@ -7,6 +8,14 @@ import { put, list } from "@vercel/blob";
 // (the uploaded question-paper ciphertext is an opaque byte blob, not
 // JSON/form data).
 export const config = { api: { bodyParser: false } };
+
+// Blog featured images are the one caller that wants a real, browser-
+// renderable content type instead of the default opaque octet-stream --
+// an allowlist rather than accepting an arbitrary caller-supplied string,
+// since that string is handed straight to the browser as the blob's
+// Content-Type on every future GET.
+const IMAGE_CONTENT_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
 function readRawBody(req: VercelRequest): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -26,11 +35,33 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   if (req.method === "PUT") {
+    // Opt-in, not the default: every existing caller (the encrypted
+    // question paper) keeps writing plain octet-stream with no auth
+    // check at all, exactly as before -- only a request that explicitly
+    // asks for a recognized image content type is treated as a blog
+    // image upload and gated behind an editor/admin session.
+    const rawContentType = req.query.contentType;
+    const requestedType = Array.isArray(rawContentType) ? rawContentType[0] : rawContentType;
+    const isImageUpload = !!requestedType && IMAGE_CONTENT_TYPES.has(requestedType);
+
+    if (isImageUpload) {
+      const caller = await requireAccountRole(req);
+      if (!caller) return void res.status(401).json({ error: "not signed in" });
+      if (caller.role !== "editor" && caller.role !== "admin") {
+        return void res.status(403).json({ error: "editor or admin access required" });
+      }
+    }
+
     const body = await readRawBody(req);
+    if (isImageUpload && body.byteLength > MAX_IMAGE_BYTES) {
+      res.status(413).json({ error: "image too large (max 5MB)" });
+      return;
+    }
+
     await put(key, body, {
       access: "public",
       addRandomSuffix: false,
-      contentType: "application/octet-stream",
+      contentType: isImageUpload ? requestedType : "application/octet-stream",
     });
     res.status(204).end();
     return;

@@ -48,6 +48,14 @@ const paths: Record<string, string> = {
   sort: "M8 4v16m0 0-3.5-3.5M8 20l3.5-3.5M16 20V4m0 0-3.5 3.5M16 4l3.5 3.5",
   arrowDown: "M12 4v15m0 0-5.5-5.5M12 19l5.5-5.5",
   refresh: "M20.5 12a8.5 8.5 0 1 1-2.6-6.1M20.5 4.5V10H15",
+  // Loose badge approximations (rounded-square outline + a simplified
+  // mark inside), matching this set's existing style of recognizable-but-
+  // not-pixel-perfect brand glyphs (see `whatsapp` above) -- not the
+  // literal LinkedIn/X vector logos. `x` above is already the plain
+  // close-dialog cross, hence `socialX` for the brand mark.
+  linkedin:
+    "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM7 10h.01M7 13v6M12 19v-6M12 14.5a2 2 0 0 1 4 0V19",
+  socialX: "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM8 8l8 8M16 8l-8 8",
 };
 
 export default function Icon({ name, size = 18, className }: IconProps & { name: keyof typeof paths }) {

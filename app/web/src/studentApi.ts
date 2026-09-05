@@ -1,3 +1,5 @@
+export type AccountRole = "candidate" | "editor" | "admin";
+
 export type StudentProfile = {
   id: string;
   fullName: string;
@@ -8,6 +10,12 @@ export type StudentProfile = {
   email: string;
   mobile: string;
   institution: string;
+  // Candidate|Editor|Admin -- arrives for free: handleMe in
+  // api/auth/[action].ts already spreads every non-secret column off the
+  // students row, so this needed no backend change beyond the schema
+  // column itself. Distinct from role.tsx's unrelated wallet-role Role
+  // type -- see that file's own doc comment.
+  role: AccountRole;
 };
 
 async function asJson<T>(res: Response): Promise<T> {
@@ -35,7 +43,12 @@ async function asJson<T>(res: Response): Promise<T> {
   return body as T;
 }
 
-export type RegisterInput = Omit<StudentProfile, "id" | "idNumber"> & { idNumber: string; password: string };
+// `role` is deliberately excluded -- registration never sets it (the
+// server always creates a new account as "candidate", api/auth/
+// [action].ts's handleRegister never reads a role off the request body
+// at all), and a client shape that even had the field would invite the
+// question of whether it does anything.
+export type RegisterInput = Omit<StudentProfile, "id" | "idNumber" | "role"> & { idNumber: string; password: string };
 
 export function registerStudent(input: RegisterInput): Promise<{ id: string }> {
   return fetch("/api/auth/register", {
