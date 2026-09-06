@@ -31,7 +31,7 @@ export default function BlogShareButtons({ slug, title, excerpt }: { slug: strin
   const shareText = excerpt ? `${title} — ${excerpt}` : title;
 
   return (
-    <div className="share-grid">
+    <div className="share-grid share-grid-compact">
       <a className="share-option" href={linkedinShareUrl(url)} target="_blank" rel="noreferrer noopener">
         <span className="share-option-icon">
           <Icon name="linkedin" size={18} />

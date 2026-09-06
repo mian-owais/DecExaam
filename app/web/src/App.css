@@ -5697,10 +5697,17 @@ a.next-test-link:hover .next-test-cta {
   margin: 0 auto;
 }
 
+/* `contain`, not `cover`. A cover crop is the usual choice for a photo
+   hero, but this blog's lead images are typically infographics with real
+   text in them, and cropping one to a 360px band slices it into an
+   unreadable fragment. `contain` shows whatever the author uploaded in
+   full, at whatever aspect ratio it has; the surface-2 ground keeps a
+   letterboxed image looking deliberate rather than broken. */
 .blog-post-detail-image {
   width: 100%;
-  max-height: 360px;
-  object-fit: cover;
+  max-height: 420px;
+  object-fit: contain;
+  background: var(--surface-2);
   border-radius: var(--radius-md);
   margin-bottom: var(--space-md);
 }
@@ -5713,6 +5720,53 @@ a.next-test-link:hover .next-test-cta {
   margin: 0 0 var(--space-md);
   color: var(--text-faint);
   font-size: var(--text-sm);
+}
+
+/* Compact share row for the blog post page.
+
+   `.share-option` is shaped for ShareResultsModal: full-width cards with
+   a 32px icon tile and a description line under the label, which is
+   right inside a dialog where sharing IS the task. On an article those
+   same cards outweigh the <h1> and push the first paragraph below the
+   fold, so here they collapse to a single row of small pills.
+
+   Must come after the base `.share-grid .share-option` rules above --
+   equal specificity, so source order is what decides. */
+.share-grid-compact {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-tight);
+  margin: 0 0 var(--space-md);
+}
+
+.share-grid-compact .share-option {
+  align-items: center;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: var(--text-xs);
+}
+
+.share-grid-compact .share-option-icon {
+  width: 18px;
+  height: 18px;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+}
+
+/* Kept in the DOM, not display:none -- it's the only thing that tells a
+   screen-reader user the link opens in a new tab, which the visible
+   design conveys with the icon alone. Mirrors .sr-only. */
+.share-grid-compact .share-option-desc {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 
 /* The rendered Markdown body -- shared between the live editor preview

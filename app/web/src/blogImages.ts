@@ -11,7 +11,11 @@
 const STORAGE_BASE = import.meta.env.DEV ? "/__storage" : "/api/storage";
 
 const ALLOWED_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
-export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+// Mirrors the server's own cap in api/storage/[key].ts, which is itself
+// held under Vercel's 4.5MB serverless request-body limit -- see the
+// comment there. Checked here first so an oversized file fails instantly
+// instead of after a long upload.
+export const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 
 function toHex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
@@ -23,7 +27,7 @@ export async function uploadFeaturedImage(file: File): Promise<{ uri: string }> 
     throw new Error("Please choose a PNG, JPEG, WebP or GIF image.");
   }
   if (file.size > MAX_IMAGE_BYTES) {
-    throw new Error("Image is too large (max 5MB).");
+    throw new Error("Image is too large (max 4MB).");
   }
 
   const bytes = new Uint8Array(await file.arrayBuffer());

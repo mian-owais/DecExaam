@@ -432,6 +432,9 @@ export default function Login() {
             <img src="/decexam-logo.png" alt="DecExam" className="landing-logo-img" />
           </div>
           <div className="landing-nav-links">
+            <button className="landing-nav-link" type="button" onClick={() => navigate("/blog")}>
+              Blog
+            </button>
             <button className="landing-nav-link" type="button" onClick={() => navigate("/guide")}>
               Guide
             </button>

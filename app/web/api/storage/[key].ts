@@ -15,7 +15,13 @@ export const config = { api: { bodyParser: false } };
 // since that string is handed straight to the browser as the blob's
 // Content-Type on every future GET.
 const IMAGE_CONTENT_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+// Held under Vercel's own 4.5MB serverless request-body limit, which
+// rejects a larger upload at the platform edge before this function is
+// ever invoked -- so a limit above that would surface as an opaque
+// platform error instead of the friendly 413 below. Keep in sync with
+// MAX_IMAGE_BYTES in src/blogImages.ts, which rejects it client-side
+// first so the user never waits on a doomed upload.
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 
 function readRawBody(req: VercelRequest): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -54,7 +60,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     const body = await readRawBody(req);
     if (isImageUpload && body.byteLength > MAX_IMAGE_BYTES) {
-      res.status(413).json({ error: "image too large (max 5MB)" });
+      res.status(413).json({ error: "image too large (max 4MB)" });
       return;
     }
 
@@ -62,6 +68,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       access: "public",
       addRandomSuffix: false,
       contentType: isImageUpload ? requestedType : "application/octet-stream",
+      // Required since @vercel/blob v1: put() throws by default when the
+      // pathname already exists. That default is wrong for this store
+      // specifically -- the key IS the SHA-256 of the body, so a repeat
+      // PUT is always byte-identical content and overwriting it is a
+      // no-op. Without this, re-uploading the same image (or simply
+      // retrying after a failed attempt) 500s instead of succeeding.
+      allowOverwrite: true,
     });
     res.status(204).end();
     return;
