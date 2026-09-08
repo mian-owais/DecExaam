@@ -58,6 +58,52 @@ export const students = pgTable("students", {
   uniqueIndex("students_id_hash_idx").on(t.idNumberHash),
 ]);
 
+export const CREATOR_STATUSES = ["pending", "approved", "rejected", "removed"] as const;
+export type CreatorStatus = (typeof CREATOR_STATUSES)[number];
+
+/**
+ * A test creator's identity IS their wallet -- there's no email/password
+ * account underneath (unlike students), so this is keyed on `wallet`
+ * (base58 pubkey), only ever written server-side after the caller has
+ * proven control of it via requireTeacherWallet (api/_walletAuth.ts's
+ * Sign-In-with-Solana check), never trusted from the client directly.
+ *
+ * Every profile field is nullable, unlike students' equivalents: a wallet
+ * already creating tests before this table existed is grandfathered in
+ * as `approved` with no submitted profile at all (see the migration that
+ * introduces this table) rather than being locked out retroactively. A
+ * genuinely self-registered creator fills all of them, mirroring
+ * StudentRegister.tsx's own form/crypto (encryptId/idLookupHash in
+ * api/_crypto.ts) field for field.
+ */
+export const creators = pgTable("creators", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  wallet: text("wallet").notNull(),
+  fullName: text("full_name"),
+  guardianName: text("guardian_name"),
+  countryResidence: text("country_residence"),
+  idType: text("id_type").$type<IdType>(),
+  idNumberEncrypted: text("id_number_encrypted"),
+  idNumberHash: text("id_number_hash"),
+  email: text("email"),
+  mobile: text("mobile"),
+  institution: text("institution"),
+  status: text("status").$type<CreatorStatus>().notNull().default("pending"),
+  requestedAt: timestamp("requested_at", { withTimezone: true }).defaultNow().notNull(),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+  // Which ADMIN acted -- admins are students-table rows (AccountRole
+  // "admin"), a completely different table from the creator being
+  // decided on here.
+  // SET NULL, not CASCADE -- deleting the admin who made a decision must
+  // never delete the creator row it was made about. Losing "which admin"
+  // is an acceptable gap; losing the creator's own approval history is not.
+  decidedByStudentId: uuid("decided_by_student_id").references(() => students.id, { onDelete: "set null" }),
+  rejectionReason: text("rejection_reason"),
+}, (t) => [
+  uniqueIndex("creators_wallet_idx").on(t.wallet),
+  uniqueIndex("creators_id_hash_idx").on(t.idNumberHash),
+]);
+
 /**
  * Discovery/marketing metadata for a test -- everything TestSession
  * (programs/decexam/src/state.rs) has no field for. Keyed by the on-chain
@@ -97,7 +143,11 @@ export type RequestStatus = (typeof REQUEST_STATUSES)[number];
 export const joinRequests = pgTable("join_requests", {
   id: uuid("id").primaryKey().defaultRandom(),
   testPda: text("test_pda").notNull(),
-  studentId: uuid("student_id").notNull().references(() => students.id),
+  // CASCADE: a deleted account's own join-request history is personal
+  // data with no other reader -- see the doc comment on Admin's full
+  // account deletion (api/auth/[action].ts's handleDeleteUser) for why
+  // this differs from blog_posts.authorId below.
+  studentId: uuid("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
   status: text("status").$type<RequestStatus>().notNull().default("pending"),
   requestedAt: timestamp("requested_at", { withTimezone: true }).defaultNow().notNull(),
   decidedAt: timestamp("decided_at", { withTimezone: true }),
@@ -120,7 +170,8 @@ export const auditLog = pgTable("audit_log", {
 
 export const notifications = pgTable("notifications", {
   id: uuid("id").primaryKey().defaultRandom(),
-  studentId: uuid("student_id").notNull().references(() => students.id),
+  // CASCADE -- same reasoning as joinRequests.studentId above.
+  studentId: uuid("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
   message: text("message").notNull(),
   readAt: timestamp("read_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
@@ -160,6 +211,12 @@ export const blogPosts = pgTable("blog_posts", {
   // than adding a second image host.
   featuredImageUri: text("featured_image_uri"),
   status: text("status").$type<BlogPostStatus>().notNull().default("draft"),
+  // Deliberately NO onDelete behavior (default RESTRICT) -- unlike
+  // joinRequests/notifications above, a post is public, potentially
+  // published content, not personal data. Full account deletion
+  // (handleDeleteUser) is required to fail with a clear error while an
+  // Editor/Admin still has authored posts, rather than silently
+  // cascading their content away or leaving orphaned rows.
   authorId: uuid("author_id").notNull().references(() => students.id),
   publishedAt: timestamp("published_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),

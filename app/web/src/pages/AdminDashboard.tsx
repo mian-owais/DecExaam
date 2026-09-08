@@ -2,13 +2,14 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import PageHeader from "../components/PageHeader";
 import StatCard from "../components/StatCard";
-import { fetchAllUsers, type ManagedUser } from "../adminApi";
+import { fetchAllUsers, fetchCreatorRequests, type ManagedUser, type CreatorRequest } from "../adminApi";
 import { fetchAllPosts, type BlogPost } from "../blogApi";
 
-/** The Admin landing page -- headline counts, then the two admin-only management areas. */
+/** The Admin landing page -- headline counts, then the admin-only management areas. */
 export default function AdminDashboard() {
   const [users, setUsers] = useState<ManagedUser[] | null>(null);
   const [posts, setPosts] = useState<BlogPost[] | null>(null);
+  const [creators, setCreators] = useState<CreatorRequest[] | null>(null);
 
   useEffect(() => {
     fetchAllUsers()
@@ -17,6 +18,9 @@ export default function AdminDashboard() {
     fetchAllPosts()
       .then(setPosts)
       .catch(() => setPosts([]));
+    fetchCreatorRequests({ status: "pending" })
+      .then(setCreators)
+      .catch(() => setCreators([]));
   }, []);
 
   const editorCount = users?.filter((u) => u.role === "editor").length ?? null;
@@ -24,6 +28,7 @@ export default function AdminDashboard() {
   const publishedCount = posts?.filter((p) => p.status === "published").length ?? null;
   const draftCount = posts?.filter((p) => p.status === "draft").length ?? null;
   const unpublishedCount = posts?.filter((p) => p.status === "unpublished").length ?? null;
+  const pendingCreatorCount = creators?.length ?? null;
 
   const show = (n: number | null) => (n === null ? "…" : n);
 
@@ -36,6 +41,7 @@ export default function AdminDashboard() {
           <StatCard icon="users" value={show(users?.length ?? null)} label="Registered accounts" />
           <StatCard icon="edit" tone="accent" value={show(editorCount)} label="Editors" />
           <StatCard icon="shield" tone="warning" value={show(adminCount)} label="Admins" />
+          <StatCard icon="wallet" tone="warning" value={show(pendingCreatorCount)} label="Pending creator requests" />
         </div>
         <div className="stat-card-row">
           <StatCard icon="file" value={show(posts?.length ?? null)} label="Total posts" />
@@ -51,6 +57,10 @@ export default function AdminDashboard() {
           <Link className="quick-action-tile" to="/admin/users">
             <span className="quick-action-title">Users &amp; roles</span>
             <span className="hint">View every registered account, promote a candidate to Editor, or revoke one.</span>
+          </Link>
+          <Link className="quick-action-tile" to="/admin/creators">
+            <span className="quick-action-title">Test creators</span>
+            <span className="hint">Approve or reject creator requests, or remove an approved creator.</span>
           </Link>
           <Link className="quick-action-tile" to="/admin/blog">
             <span className="quick-action-title">Blog</span>

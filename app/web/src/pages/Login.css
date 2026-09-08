@@ -2100,6 +2100,30 @@
   text-decoration: underline;
 }
 
+/* The Admin/Editor login entry on the Test Creator card is a <button>
+   (it runs goLogin("taker") rather than navigating a plain href), and
+   App.css's global button[type="button"] reset (0,1,1) otherwise beats
+   this class alone (0,1,0), painting it as a grey chip instead of a
+   plain text link -- see this file's other `[type="button"]`-suffixed
+   overrides for the same reason. */
+button.landing-role-guide-link[type="button"] {
+  background: none;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+button.landing-role-guide-link[type="button"]:hover:not(:disabled) {
+  background: none;
+  border: none;
+  box-shadow: none;
+  filter: none;
+  color: var(--l-accent);
+  text-decoration: underline;
+}
+
 /* ---------------------------------------------------------------------- */
 /* Footer.                                                                 */
 /* ---------------------------------------------------------------------- */

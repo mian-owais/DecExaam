@@ -57,6 +57,17 @@ export default function Layout() {
   const closeNav = () => setNavOpen(false);
   const showWallet = !NO_WALLET_ROUTE.test(pathname);
   const isCreator = role === "creator";
+  // An Editor/Admin is a student-account property (studentAuth.tsx),
+  // entirely orthogonal to role.tsx's creator/taker wallet pick -- see
+  // the doc comment below on the "Additive, not exclusive" section. That
+  // independence is exactly the bug for this pair of roles specifically:
+  // neither is here to create or take a test, so every creator/taker nav
+  // item (General group's split below, and the whole "Test" group) is
+  // irrelevant clutter for them regardless of whatever role.tsx happens
+  // to hold, including "creator" if they'd previously used that wallet
+  // for real test-creator work under a different hat.
+  const isContentRole = student?.role === "editor" || student?.role === "admin";
+  const showCreatorChrome = isCreator && !isContentRole;
 
   // Available to both roles, unlike the rest of the topbar -- clears the
   // stored role and sends whoever's looking (creator or taker) back to
@@ -94,28 +105,33 @@ export default function Layout() {
   // students); a student account is the self-service alternative, letting
   // a student request to join a test themselves instead of the teacher
   // pasting their details in.
+  //
+  // An Editor/Admin sees NEITHER split (isContentRole guards every branch
+  // below, General group and the whole Test group alike) -- they're not
+  // here to create or take a test, so those links are just clutter, not
+  // a third role that needs its own variant of them.
   const nav = (
     <nav className="sidebar-nav">
       <div className="sidebar-group-label">General</div>
       <SidebarLink to="/" icon="home" end onNavigate={closeNav}>
         Home
       </SidebarLink>
-      {isCreator && (
+      {!isContentRole && isCreator && (
         <SidebarLink to="/create" icon="plus" onNavigate={closeNav}>
           Create test
         </SidebarLink>
       )}
-      {isCreator && (
+      {!isContentRole && isCreator && (
         <SidebarLink to="/dashboard/creator" icon="grid" onNavigate={closeNav}>
           Your tests
         </SidebarLink>
       )}
-      {!isCreator && (
+      {!isContentRole && !isCreator && (
         <SidebarLink to="/join" icon="users" onNavigate={closeNav}>
           Join a test
         </SidebarLink>
       )}
-      {!isCreator && (
+      {!isContentRole && !isCreator && (
         <SidebarLink to="/student/dashboard" icon="layers" onNavigate={closeNav}>
           Student account
         </SidebarLink>
@@ -153,13 +169,16 @@ export default function Layout() {
           <SidebarLink to="/admin/users" icon="users" onNavigate={closeNav}>
             Manage users
           </SidebarLink>
+          <SidebarLink to="/admin/creators" icon="wallet" onNavigate={closeNav}>
+            Manage creators
+          </SidebarLink>
           <SidebarLink to="/admin/blog" icon="edit" onNavigate={closeNav}>
             Manage blog
           </SidebarLink>
         </>
       )}
 
-      {currentSession && (
+      {!isContentRole && currentSession && (
         <>
           <div className="sidebar-group-label">Test</div>
           {isCreator && (
@@ -224,7 +243,7 @@ export default function Layout() {
           <button type="button" className="topbar-burger" aria-label="Open menu" onClick={() => setNavOpen(true)}>
             <Icon name="menu" size={18} />
           </button>
-          {isCreator && (
+          {showCreatorChrome && (
             <div className="topbar-status-row">
               {/* "validator:" is dropped on narrow screens (see .pill-label
                   in App.css) -- the coloured pill already says what the
@@ -242,7 +261,7 @@ export default function Layout() {
               )}
             </div>
           )}
-          {!isCreator && (
+          {!showCreatorChrome && (
             <div className="topbar-status-row">
               {/* The admin/editor role indicator this feature's UI
                   requirements ask for -- shown here rather than only in

@@ -1,4 +1,5 @@
 import type { AccountRole } from "./studentApi";
+import type { CreatorStatus } from "./creatorApi";
 
 export type ManagedUser = {
   id: string;
@@ -56,3 +57,38 @@ export const promoteToEditor = (studentId: string) =>
 
 export const demoteToCandidate = (studentId: string) =>
   send<{ id: string; role: AccountRole }>("/api/auth/demote", "POST", { studentId });
+
+/** Permanent -- see api/auth/[action].ts's handleDeleteUser for exactly what gets cascade-deleted vs. blocked. */
+export const deleteUser = (studentId: string) =>
+  send<void>("/api/auth/delete-user", "POST", { studentId });
+
+export type CreatorRequest = {
+  id: string;
+  wallet: string;
+  fullName: string | null;
+  email: string | null;
+  institution: string | null;
+  status: CreatorStatus;
+  requestedAt: string;
+  decidedAt: string | null;
+  rejectionReason: string | null;
+};
+
+export type CreatorFilters = { q?: string; status?: CreatorStatus | "" };
+
+export function fetchCreatorRequests(filters: CreatorFilters = {}): Promise<CreatorRequest[]> {
+  const params = new URLSearchParams();
+  if (filters.q) params.set("q", filters.q);
+  if (filters.status) params.set("status", filters.status);
+  const query = params.toString();
+  return get<CreatorRequest[]>(`/api/auth/creators${query ? `?${query}` : ""}`);
+}
+
+export const approveCreator = (creatorId: string) =>
+  send<{ id: string; status: CreatorStatus }>("/api/auth/creator-approve", "POST", { creatorId });
+
+export const rejectCreator = (creatorId: string, reason?: string) =>
+  send<{ id: string; status: CreatorStatus }>("/api/auth/creator-reject", "POST", { creatorId, reason });
+
+export const removeCreator = (creatorId: string, reason?: string) =>
+  send<{ id: string; status: CreatorStatus }>("/api/auth/creator-remove", "POST", { creatorId, reason });

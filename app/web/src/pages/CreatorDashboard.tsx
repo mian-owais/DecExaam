@@ -11,7 +11,8 @@ import CopyableMono from "../components/CopyableMono";
 import Icon from "../components/Icon";
 import EmptyState from "../components/EmptyState";
 import Skeleton from "../components/Skeleton";
-import { TileGrid, TileLink } from "../components/Tile";
+import { TileButton, TileGrid, TileLink } from "../components/Tile";
+import { useCreatorAuth } from "../creatorAuth";
 import { useLog } from "../log";
 import { fetchSessionRosterStats, type SessionRosterStats } from "../rollNumber";
 import { cached, invalidate } from "../chainCache";
@@ -28,6 +29,61 @@ type StatSlot = SessionRosterStats | "error" | undefined;
  * aggregate rollup stats. `SessionDashboard.tsx` remains the place to
  * actually *run* one session; this page only exists to find it again.
  */
+/**
+ * Shared by both places this dashboard links to /create: the "quick
+ * actions" tile and the empty-state CTA shown when this wallet has zero
+ * sessions. `status` comes from whatever CreatorAuthProvider already
+ * knows -- this component never calls checkStatus() itself, so landing
+ * on the dashboard directly (without going through CreatorLogin's
+ * "Continue" first) never triggers a surprise wallet-signature prompt;
+ * it just shows the plain link and lets /create's own guard (App.tsx's
+ * RequireApprovedCreator) do the real check when clicked.
+ */
+function CreateTestCta({ variant }: { variant: "tile" | "text" }) {
+  const { status } = useCreatorAuth();
+
+  if (status && status !== "approved") {
+    const message =
+      status === "pending"
+        ? "Your creator registration is awaiting Admin approval."
+        : status === "none"
+          ? "Register as a test creator before creating new tests."
+          : status === "rejected"
+            ? "Your creator registration wasn't approved."
+            : "Your creator access was removed -- new tests are blocked.";
+    const showRegisterLink = status === "none" || status === "rejected" || status === "removed";
+
+    if (variant === "tile") {
+      return (
+        <TileButton
+          icon="plus"
+          title="Create a new test"
+          description={message}
+          disabled
+          onClick={() => {}}
+        />
+      );
+    }
+    return (
+      <span className="hint">
+        {message}
+        {showRegisterLink && (
+          <>
+            {" "}
+            <Link to="/register/creator">{status === "none" ? "Register now" : "Register again"}</Link>.
+          </>
+        )}
+      </span>
+    );
+  }
+
+  return variant === "tile" ? (
+    <TileLink to="/create" icon="plus" title="Create a new test" description="Author questions, schedule the exam window, and set signers." />
+  ) : (
+    <Link to="/create">Create a test</Link>
+  );
+}
+
 export default function CreatorDashboard() {
   const { publicKey } = useWallet();
   const anchorWallet = useAnchorWallet();
@@ -214,7 +270,7 @@ export default function CreatorDashboard() {
       <section className="card">
         <h2>Quick actions</h2>
         <TileGrid>
-          <TileLink to="/create" icon="plus" title="Create a new test" description="Author questions, schedule the exam window, and set signers." />
+          <CreateTestCta variant="tile" />
           <TileLink to="/guide?role=creator" icon="route" title="Read the guide" description="A step-by-step walkthrough of the whole test-creator flow." />
         </TileGrid>
       </section>
@@ -227,7 +283,7 @@ export default function CreatorDashboard() {
             icon="grid"
             title="No tests yet"
             description="Tests you create with this wallet will show up here."
-            action={<Link to="/create">Create a test</Link>}
+            action={<CreateTestCta variant="text" />}
           />
         )}
         {sessions !== null && sessions.length > 0 && (

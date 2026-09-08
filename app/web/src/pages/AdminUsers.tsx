@@ -6,10 +6,10 @@ import Skeleton from "../components/Skeleton";
 import ConfirmModal from "../components/ConfirmModal";
 import { useLog } from "../log";
 import { describeError } from "../errors";
-import { demoteToCandidate, fetchAllUsers, promoteToEditor, type ManagedUser, type UserFilters } from "../adminApi";
+import { deleteUser, demoteToCandidate, fetchAllUsers, promoteToEditor, type ManagedUser, type UserFilters } from "../adminApi";
 import type { AccountRole } from "../studentApi";
 
-type PendingAction = { user: ManagedUser; kind: "promote" | "demote" };
+type PendingAction = { user: ManagedUser; kind: "promote" | "demote" | "delete" };
 
 /**
  * The Admin dashboard's user/role management: every registered account,
@@ -50,9 +50,16 @@ export default function AdminUsers() {
     if (!pending) return;
     setBusy(true);
     try {
-      if (pending.kind === "promote") await promoteToEditor(pending.user.id);
-      else await demoteToCandidate(pending.user.id);
-      log(`${pending.user.fullName} is now ${pending.kind === "promote" ? "an Editor" : "a Candidate"}`);
+      if (pending.kind === "promote") {
+        await promoteToEditor(pending.user.id);
+        log(`${pending.user.fullName} is now an Editor`);
+      } else if (pending.kind === "demote") {
+        await demoteToCandidate(pending.user.id);
+        log(`${pending.user.fullName} is now a Candidate`);
+      } else {
+        await deleteUser(pending.user.id);
+        log(`${pending.user.fullName}'s account was permanently deleted`);
+      }
       setPending(null);
       refresh();
     } catch (err) {
@@ -117,21 +124,34 @@ export default function AdminUsers() {
                       <RoleBadge role={user.role} />
                     </td>
                     <td className="no-print">
-                      {user.role === "candidate" && (
-                        <button type="button" onClick={() => setPending({ user, kind: "promote" })}>
-                          Promote to Editor
-                        </button>
-                      )}
-                      {user.role === "editor" && (
-                        <button
-                          type="button"
-                          className="btn-danger-ghost"
-                          onClick={() => setPending({ user, kind: "demote" })}
-                        >
-                          Revoke to Candidate
-                        </button>
-                      )}
-                      {user.role === "admin" && <span className="hint">Admin roles are managed manually.</span>}
+                      <div className="row wrap">
+                        {user.role === "candidate" && (
+                          <button type="button" onClick={() => setPending({ user, kind: "promote" })}>
+                            Promote to Editor
+                          </button>
+                        )}
+                        {user.role === "editor" && (
+                          <button
+                            type="button"
+                            className="btn-danger-ghost"
+                            onClick={() => setPending({ user, kind: "demote" })}
+                          >
+                            Revoke to Candidate
+                          </button>
+                        )}
+                        {user.role === "admin" && <span className="hint">Admin roles are managed manually.</span>}
+                        {/* Independent of promote/demote above -- available to
+                            any non-admin regardless of current role. The
+                            server (handleDeleteUser) is what actually decides
+                            whether it succeeds: it fails with a clear error if
+                            this account has authored blog posts, since that's
+                            public content, not personal data to cascade away. */}
+                        {user.role !== "admin" && (
+                          <button type="button" className="btn-danger-ghost" onClick={() => setPending({ user, kind: "delete" })}>
+                            Delete
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -146,19 +166,33 @@ export default function AdminUsers() {
         onClose={() => setPending(null)}
         onConfirm={confirmAction}
         busy={busy}
-        tone={pending?.kind === "demote" ? "danger" : "default"}
-        title={pending?.kind === "promote" ? "Promote to Editor?" : "Revoke Editor role?"}
-        confirmLabel={pending?.kind === "promote" ? "Promote" : "Revoke"}
+        tone={pending?.kind === "promote" ? "default" : "danger"}
+        title={
+          pending?.kind === "promote"
+            ? "Promote to Editor?"
+            : pending?.kind === "demote"
+              ? "Revoke Editor role?"
+              : "Delete this account?"
+        }
+        confirmLabel={pending?.kind === "promote" ? "Promote" : pending?.kind === "demote" ? "Revoke" : "Delete permanently"}
         message={
           pending?.kind === "promote" ? (
             <>
               <strong>{pending.user.fullName}</strong> will be able to create, edit and submit blog posts for
               review. They will not gain access to user management or other admin functionality.
             </>
+          ) : pending?.kind === "demote" ? (
+            <>
+              <strong>{pending.user.fullName}</strong> will lose Editor access immediately. Their existing draft and
+              published posts are unaffected and remain attributed to them.
+            </>
           ) : (
             <>
-              <strong>{pending?.user.fullName}</strong> will lose Editor access immediately. Their existing draft and
-              published posts are unaffected and remain attributed to them.
+              <strong>{pending?.user.fullName}</strong>'s account will be permanently deleted -- this cannot be undone.
+              Their test join requests and notifications are deleted with it. If they've ever been registered for a
+              test, their exam results and certificate remain independently verifiable on-chain by roll number, but
+              we'll no longer hold a record linking their name to it. If they've authored any blog posts, deletion
+              will be refused until those are handled first.
             </>
           )
         }

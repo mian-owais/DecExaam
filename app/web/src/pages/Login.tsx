@@ -746,6 +746,18 @@ export default function Login() {
                   <Link to="/guide?role=creator" className="landing-role-guide-link">
                     Need help? Read the Test Creator guide
                   </Link>
+                  {/* Admin/Editor accounts (studentAuth.tsx's AccountRole)
+                      are email+password, the same account system as an
+                      ordinary candidate -- but neither role is a "test
+                      taker" in spirit, so surfacing this only under that
+                      card left them with no obviously-right place to log
+                      in. Reuses goLogin("taker") verbatim: same
+                      setRole("taker")+navigate("/student/login") that
+                      button already does, just a second, better-labelled
+                      way to reach it. */}
+                  <button type="button" className="landing-role-guide-link" onClick={() => goLogin("taker")}>
+                    Admin or Editor? Log in here
+                  </button>
                 </div>
 
                 <div className="landing-grid-card landing-role-card">

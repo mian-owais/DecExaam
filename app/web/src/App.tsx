@@ -1,8 +1,9 @@
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import RouteFallback from "./components/RouteFallback";
 import { useRole } from "./role";
 import { useStudentAuth } from "./studentAuth";
+import { CreatorAuthProvider, useCreatorAuth } from "./creatorAuth";
 
 /**
  * Every page is a separate chunk. Before this, all 19 routes plus their
@@ -33,6 +34,7 @@ const Login = lazy(() => import("./pages/Login"));
 const Guide = lazy(() => import("./pages/Guide"));
 const CreatorLogin = lazy(() => import("./pages/CreatorLogin"));
 const CreatorDashboard = lazy(() => import("./pages/CreatorDashboard"));
+const CreatorRegister = lazy(() => import("./pages/CreatorRegister"));
 const TakerLogin = lazy(() => import("./pages/TakerLogin"));
 const CreateSession = lazy(() => import("./pages/CreateSession"));
 const SessionDashboard = lazy(() => import("./pages/SessionDashboard"));
@@ -49,6 +51,7 @@ const TestJoinConfirm = lazy(() => import("./pages/TestJoinConfirm"));
 const TeacherRegistrationRequests = lazy(() => import("./pages/TeacherRegistrationRequests"));
 const AdminDashboard = lazy(() => import("./pages/AdminDashboard"));
 const AdminUsers = lazy(() => import("./pages/AdminUsers"));
+const AdminCreators = lazy(() => import("./pages/AdminCreators"));
 const AdminBlogList = lazy(() => import("./pages/AdminBlogList"));
 const EditorMyPosts = lazy(() => import("./pages/EditorMyPosts"));
 const BlogPostForm = lazy(() => import("./pages/BlogPostForm"));
@@ -74,6 +77,31 @@ function RequireRole({ children }: { children: ReactNode }) {
 function RequireCreator({ children }: { children: ReactNode }) {
   const { role } = useRole();
   if (role !== "creator") return <Navigate to="/" replace />;
+  return <>{children}</>;
+}
+
+/**
+ * Layered ONLY around /create -- narrower than RequireCreator above,
+ * which stays untouched everywhere else. /dashboard/creator, /session/:pda
+ * and its sub-routes remain reachable regardless of approval status: an
+ * admin removing a creator blocks NEW tests only, never management of
+ * ones that already exist (see the creators table's doc comment in
+ * db/schema.ts). Checking status may need a wallet signature the first
+ * time (useCreatorAuth's checkStatus lazily calls useEnsureTeacherSession)
+ * -- landing on /create is itself the explicit action that justifies
+ * asking, the same way TeacherRegistrationRequests.tsx already
+ * establishes that session on its own mount rather than waiting for a
+ * specific button click.
+ */
+function RequireApprovedCreator({ children }: { children: ReactNode }) {
+  const { status, checking, error, checkStatus } = useCreatorAuth();
+
+  useEffect(() => {
+    if (status === null && !checking) checkStatus().catch(() => {});
+  }, [status, checking, checkStatus]);
+
+  if (status === null || checking) return <RouteFallback />;
+  if (error || status !== "approved") return <Navigate to="/login/creator" replace />;
   return <>{children}</>;
 }
 
@@ -156,9 +184,11 @@ export default function App() {
       <Route element={<SolanaProviders />}>
       <Route
         element={
-          <RequireRole>
-            <Layout />
-          </RequireRole>
+          <CreatorAuthProvider>
+            <RequireRole>
+              <Layout />
+            </RequireRole>
+          </CreatorAuthProvider>
         }
       >
         <Route path="/" element={<Home />} />
@@ -223,7 +253,17 @@ export default function App() {
           path="/create"
           element={
             <RequireCreator>
-              <CreateSession />
+              <RequireApprovedCreator>
+                <CreateSession />
+              </RequireApprovedCreator>
+            </RequireCreator>
+          }
+        />
+        <Route
+          path="/register/creator"
+          element={
+            <RequireCreator>
+              <CreatorRegister />
             </RequireCreator>
           }
         />
@@ -292,6 +332,14 @@ export default function App() {
           element={
             <RequireAdmin>
               <AdminUsers />
+            </RequireAdmin>
+          }
+        />
+        <Route
+          path="/admin/creators"
+          element={
+            <RequireAdmin>
+              <AdminCreators />
             </RequireAdmin>
           }
         />

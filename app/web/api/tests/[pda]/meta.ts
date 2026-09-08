@@ -1,7 +1,7 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { eq } from "drizzle-orm";
 import { db } from "../../_db.js";
-import { testListings } from "../../../src/db/schema.js";
+import { creators, testListings } from "../../../src/db/schema.js";
 import { requireTeacherWallet } from "../../_auth.js";
 import { fetchTestSessionAuthority } from "../../_solana.js";
 
@@ -49,6 +49,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const onChainAuthority = await fetchTestSessionAuthority(pda);
       if (!onChainAuthority || onChainAuthority !== wallet) {
         res.status(403).json({ error: "this wallet is not the on-chain authority for that test" });
+        return;
+      }
+      // First-time publish only -- an already-active creator must keep
+      // editing an already-published listing (the `existing` branch
+      // above) even if later removed; approval only gates NEW listings,
+      // never management of ones that already exist. See creators'
+      // schema doc comment and api/auth/[action].ts's creator-* actions.
+      const [creator] = await database.select({ status: creators.status }).from(creators).where(eq(creators.wallet, wallet)).limit(1);
+      if (!creator || creator.status !== "approved") {
+        res.status(403).json({ error: "creator approval is required before publishing a new test listing" });
         return;
       }
     }

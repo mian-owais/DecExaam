@@ -1,13 +1,14 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { and, eq, or, ilike } from "drizzle-orm";
 import { db } from "../_db.js";
-import { students, ACCOUNT_ROLES, type AccountRole } from "../../src/db/schema.js";
+import { students, creators, ACCOUNT_ROLES, CREATOR_STATUSES, type AccountRole, type CreatorStatus } from "../../src/db/schema.js";
 import { encryptId, idLookupHash, decryptId } from "../_crypto.js";
 import {
   clearStudentSession,
   hashPassword,
   requireAccountRole,
   requireStudent,
+  requireTeacherWallet,
   setStudentSession,
   setTeacherSession,
   verifyPassword,
@@ -216,6 +217,254 @@ async function handleSetRole(req: VercelRequest, res: VercelResponse, targetRole
   res.status(200).json({ id: studentId, role: targetRole });
 }
 
+/**
+ * Permanent, irreversible account deletion -- not a status flip like
+ * promote/demote above. `db/schema.ts`'s three foreign keys into
+ * `students` are what actually define "relevant memory" here, not this
+ * function's own logic: `join_requests`/`notifications` are declared
+ * ON DELETE CASCADE (personal data, no other reader, gone with the
+ * account), `creators.decided_by_student_id` is ON DELETE SET NULL
+ * (losing which admin decided a creator request is fine; losing the
+ * creator's own approval history is not), and `blog_posts.author_id`
+ * deliberately has NO cascade -- a published post is public content, not
+ * personal data, so deleting an Editor/Admin who still has posts fails
+ * with a clean 409 (caught below via Postgres's 23503 foreign_key_
+ * violation) instead of silently destroying or orphaning their work.
+ *
+ * Nothing in Vercel Blob needs cleaning up for this: storage.ts's blobs
+ * are content-addressed (keyed by a SHA-256 of the bytes, never by
+ * student id), so there is no "this student's file" to find and delete.
+ */
+async function handleDeleteUser(req: VercelRequest, res: VercelResponse) {
+  const caller = await requireAccountRole(req);
+  if (!caller) return void res.status(401).json({ error: "not signed in" });
+  if (caller.role !== "admin") return void res.status(403).json({ error: "admin access required" });
+
+  const { studentId } = (req.body ?? {}) as { studentId?: string };
+  if (!studentId) return void res.status(400).json({ error: "studentId is required" });
+  if (studentId === caller.studentId) return void res.status(403).json({ error: "you cannot delete your own account" });
+
+  const database = db();
+  const [target] = await database.select({ role: students.role }).from(students).where(eq(students.id, studentId)).limit(1);
+  if (!target) return void res.status(404).json({ error: "no such account" });
+  // Mirrors handleSetRole's own admin protection above -- an admin
+  // account is never touchable through this endpoint, deletion included.
+  if (target.role === "admin") return void res.status(409).json({ error: "admin accounts cannot be deleted here" });
+
+  try {
+    await database.delete(students).where(eq(students.id, studentId));
+  } catch (err) {
+    if (err && typeof err === "object" && "code" in err && (err as { code?: string }).code === "23503") {
+      res.status(409).json({ error: "this account has authored blog posts and cannot be deleted -- delete or reassign their posts first" });
+      return;
+    }
+    throw err;
+  }
+  res.status(204).end();
+}
+
+/*
+ * ------------------------------------------------------------------------
+ * Test-creator registration & admin approval -- same Hobby-plan reason as
+ * above for folding this in rather than a new file. A test creator has no
+ * email/password account at all (see the `creators` table's own doc
+ * comment in db/schema.ts) -- its identity IS a wallet, proven here via
+ * requireTeacherWallet (the same Sign-In-with-Solana session every other
+ * teacher-only endpoint already requires), never a client-supplied pubkey.
+ */
+
+type CreatorRegisterBody = {
+  fullName?: string; guardianName?: string; countryResidence?: string;
+  idType?: IdType; idNumber?: string; email?: string; mobile?: string; institution?: string;
+};
+
+async function handleCreatorRegister(req: VercelRequest, res: VercelResponse) {
+  const wallet = requireTeacherWallet(req);
+  if (!wallet) return void res.status(401).json({ error: "not signed in as a teacher" });
+
+  const body = (req.body ?? {}) as CreatorRegisterBody;
+  for (const field of REQUIRED_STRING_FIELDS) {
+    if (!body[field] || !String(body[field]).trim()) {
+      res.status(400).json({ error: `${field} is required` });
+      return;
+    }
+  }
+
+  const idType = body.idType;
+  if (idType !== "cnic" && idType !== "passport" && idType !== "national_id" && idType !== "other") {
+    res.status(400).json({ error: "invalid identification type" });
+    return;
+  }
+  const idCheck = validateIdNumber(idType, body.idNumber ?? "");
+  if (!idCheck.valid) return void res.status(400).json({ error: idCheck.message });
+  const emailCheck = validateEmail(body.email ?? "");
+  if (!emailCheck.valid) return void res.status(400).json({ error: emailCheck.message });
+  const mobileCheck = validateMobile(body.mobile ?? "");
+  if (!mobileCheck.valid) return void res.status(400).json({ error: mobileCheck.message });
+
+  const email = body.email!.trim().toLowerCase();
+  const normalizedId = normalizeId(body.idNumber!);
+  const idHash = idLookupHash(normalizedId);
+
+  const database = db();
+  // Cross-wallet ID-number collision: a friendly pre-check rather than
+  // relying on the unique index alone, same non-atomic-but-accepted
+  // tradeoff handleRegister already makes for students -- the actually
+  // reachable race here (one wallet double-submitting) is made airtight
+  // below via the wallet-conflict insert; two different institutions
+  // submitting the identical ID number in the same instant is not.
+  const existingId = await database.select({ id: creators.id }).from(creators).where(eq(creators.idNumberHash, idHash)).limit(1);
+  if (existingId.length > 0) return void res.status(409).json({ error: "a creator profile with this identification number already exists" });
+
+  const profile = {
+    fullName: body.fullName!.trim(),
+    guardianName: body.guardianName!.trim(),
+    countryResidence: body.countryResidence!.trim(),
+    idType,
+    idNumberEncrypted: encryptId(normalizedId),
+    idNumberHash: idHash,
+    email,
+    mobile: body.mobile?.trim() || "",
+    institution: body.institution!.trim(),
+  };
+
+  // Atomic try-insert first: two rapid submits from the same wallet (a
+  // double-click, or a resubmit fired before the first response lands)
+  // must not throw a raw 23505 -- `ON CONFLICT (wallet) DO NOTHING` makes
+  // "first request wins the insert" a single statement instead of a
+  // read-then-write race.
+  const [inserted] = await database
+    .insert(creators)
+    .values({ wallet, ...profile })
+    .onConflictDoNothing({ target: creators.wallet })
+    .returning();
+
+  if (inserted) {
+    res.status(201).json({ id: inserted.id, status: inserted.status });
+    return;
+  }
+
+  const [existing] = await database.select().from(creators).where(eq(creators.wallet, wallet)).limit(1);
+  if (existing && (existing.status === "pending" || existing.status === "approved")) {
+    res.status(409).json({ error: "a creator profile already exists for this wallet" });
+    return;
+  }
+
+  // Resubmitting after rejection/removal: an atomic conditional update,
+  // not a blind write -- the `status IN (...)` in the WHERE clause means
+  // an admin decision landing between our SELECT above and this UPDATE
+  // simply matches zero rows instead of being silently overwritten.
+  // Explicitly clearing decidedAt/decidedByStudentId/rejectionReason so a
+  // freshly-resubmitted, still-pending row doesn't keep showing a stale
+  // rejection reason in the admin UI.
+  const [updated] = await database
+    .update(creators)
+    .set({ ...profile, status: "pending", decidedAt: null, decidedByStudentId: null, rejectionReason: null })
+    .where(and(eq(creators.wallet, wallet), or(eq(creators.status, "rejected"), eq(creators.status, "removed"))))
+    .returning();
+
+  if (!updated) {
+    res.status(409).json({ error: "a creator profile already exists for this wallet" });
+    return;
+  }
+  res.status(200).json({ id: updated.id, status: updated.status });
+}
+
+async function handleCreatorStatus(req: VercelRequest, res: VercelResponse) {
+  const wallet = requireTeacherWallet(req);
+  // Distinct from "none" (signed in, never registered) -- lets the
+  // frontend tell "hasn't proven wallet ownership yet" apart from
+  // "proven, but no profile on file", which call for different UI.
+  if (!wallet) return void res.status(200).json({ status: "unauthenticated" });
+
+  const [row] = await db().select({ status: creators.status, rejectionReason: creators.rejectionReason }).from(creators).where(eq(creators.wallet, wallet)).limit(1);
+  if (!row) return void res.status(200).json({ status: "none" });
+  res.status(200).json({ status: row.status, rejectionReason: row.rejectionReason });
+}
+
+async function handleListCreators(req: VercelRequest, res: VercelResponse) {
+  const caller = await requireAccountRole(req);
+  if (!caller) return void res.status(401).json({ error: "not signed in" });
+  if (caller.role !== "admin") return void res.status(403).json({ error: "admin access required" });
+
+  const { q, status } = req.query as { q?: string; status?: string };
+  const statusParam = Array.isArray(status) ? status[0] : status;
+  const qParam = Array.isArray(q) ? q[0] : q;
+
+  const database = db();
+  const conditions = [];
+  if (statusParam && (CREATOR_STATUSES as readonly string[]).includes(statusParam)) {
+    conditions.push(eq(creators.status, statusParam as CreatorStatus));
+  }
+  if (qParam && qParam.trim()) {
+    const needle = `%${qParam.trim()}%`;
+    conditions.push(or(ilike(creators.fullName, needle), ilike(creators.email, needle), ilike(creators.institution, needle), ilike(creators.wallet, needle)));
+  }
+
+  // Never idNumberEncrypted/idNumberHash -- same non-sensitive-columns-only
+  // shape handleListUsers already returns for students.
+  let query = database
+    .select({
+      id: creators.id,
+      wallet: creators.wallet,
+      fullName: creators.fullName,
+      email: creators.email,
+      institution: creators.institution,
+      status: creators.status,
+      requestedAt: creators.requestedAt,
+      decidedAt: creators.decidedAt,
+      rejectionReason: creators.rejectionReason,
+    })
+    .from(creators)
+    .$dynamic();
+  if (conditions.length > 0) query = query.where(and(...conditions));
+
+  const rows = await query.orderBy(creators.requestedAt);
+  res.status(200).json(rows);
+}
+
+/**
+ * Shared by approve/reject/remove: `approve` is allowed from any
+ * non-approved state (pending, rejected, OR removed -- an admin can
+ * directly reinstate a removed creator, not just wait for them to
+ * resubmit). `reject` only makes sense against a fresh `pending` request;
+ * `remove` only against a currently `approved` creator -- each of those
+ * two is refused with 409 outside its one valid starting state.
+ */
+async function handleCreatorDecision(req: VercelRequest, res: VercelResponse, targetStatus: CreatorStatus) {
+  const caller = await requireAccountRole(req);
+  if (!caller) return void res.status(401).json({ error: "not signed in" });
+  if (caller.role !== "admin") return void res.status(403).json({ error: "admin access required" });
+
+  const { creatorId, reason } = (req.body ?? {}) as { creatorId?: string; reason?: string };
+  if (!creatorId) return void res.status(400).json({ error: "creatorId is required" });
+
+  const database = db();
+  const [target] = await database.select({ status: creators.status }).from(creators).where(eq(creators.id, creatorId)).limit(1);
+  if (!target) return void res.status(404).json({ error: "no such creator request" });
+
+  if (targetStatus === "approved" && target.status === "approved") {
+    return void res.status(200).json({ id: creatorId, status: "approved" });
+  }
+  if (targetStatus === "rejected" && target.status !== "pending") {
+    return void res.status(409).json({ error: "only a pending request can be rejected" });
+  }
+  if (targetStatus === "removed" && target.status !== "approved") {
+    return void res.status(409).json({ error: "only an approved creator can be removed" });
+  }
+
+  await database
+    .update(creators)
+    .set({
+      status: targetStatus,
+      decidedAt: new Date(),
+      decidedByStudentId: caller.studentId,
+      rejectionReason: targetStatus === "approved" ? null : reason?.trim() || null,
+    })
+    .where(eq(creators.id, creatorId));
+  res.status(200).json({ id: creatorId, status: targetStatus });
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   const raw = req.query.action;
   const action = Array.isArray(raw) ? raw[0] : raw;
@@ -228,6 +477,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (action === "users" && req.method === "GET") return handleListUsers(req, res);
   if (action === "promote" && req.method === "POST") return handleSetRole(req, res, "editor");
   if (action === "demote" && req.method === "POST") return handleSetRole(req, res, "candidate");
+  if (action === "delete-user" && req.method === "POST") return handleDeleteUser(req, res);
+  if (action === "creator-register" && req.method === "POST") return handleCreatorRegister(req, res);
+  if (action === "creator-status" && req.method === "GET") return handleCreatorStatus(req, res);
+  if (action === "creators" && req.method === "GET") return handleListCreators(req, res);
+  if (action === "creator-approve" && req.method === "POST") return handleCreatorDecision(req, res, "approved");
+  if (action === "creator-reject" && req.method === "POST") return handleCreatorDecision(req, res, "rejected");
+  if (action === "creator-remove" && req.method === "POST") return handleCreatorDecision(req, res, "removed");
 
   res.status(404).json({ error: "not found" });
 }

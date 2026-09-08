@@ -1,0 +1,63 @@
+import { createContext, useContext, useState, type ReactNode } from "react";
+import { useEnsureTeacherSession } from "./teacherAuth";
+import { fetchCreatorStatus, type CreatorStatus } from "./creatorApi";
+
+type CreatorAuthValue = {
+  // null = not checked yet this session, distinct from any real status.
+  status: CreatorStatus | null;
+  rejectionReason: string | null;
+  checking: boolean;
+  error: string | null;
+  checkStatus: () => Promise<CreatorStatus>;
+};
+
+const CreatorAuthContext = createContext<CreatorAuthValue | null>(null);
+
+/**
+ * Deliberately NOT auto-fetched on mount, unlike StudentAuthProvider's
+ * plain cookie check -- checkStatus() first has to establish a
+ * teacher-wallet session (useEnsureTeacherSession), which may prompt a
+ * wallet signature. This app's existing precedent
+ * (TeacherRegistrationRequests.tsx, teacherAuth.ts's own doc comment) is
+ * to only ever ask for that lazily, tied to an actual creator-facing page
+ * mounting -- never automatically the instant a wallet connects anywhere
+ * in the app. See RequireApprovedCreator (App.tsx) and CreatorLogin.tsx
+ * for the two places that call checkStatus().
+ */
+export function CreatorAuthProvider({ children }: { children: ReactNode }) {
+  const ensureTeacherSession = useEnsureTeacherSession();
+  const [status, setStatus] = useState<CreatorStatus | null>(null);
+  const [rejectionReason, setRejectionReason] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const checkStatus = async (): Promise<CreatorStatus> => {
+    setChecking(true);
+    setError(null);
+    try {
+      await ensureTeacherSession();
+      const result = await fetchCreatorStatus();
+      setStatus(result.status);
+      setRejectionReason(result.rejectionReason ?? null);
+      return result.status;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setError(message);
+      throw err;
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  return (
+    <CreatorAuthContext.Provider value={{ status, rejectionReason, checking, error, checkStatus }}>
+      {children}
+    </CreatorAuthContext.Provider>
+  );
+}
+
+export function useCreatorAuth(): CreatorAuthValue {
+  const ctx = useContext(CreatorAuthContext);
+  if (!ctx) throw new Error("useCreatorAuth must be used within a CreatorAuthProvider");
+  return ctx;
+}
