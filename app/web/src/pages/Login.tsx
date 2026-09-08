@@ -735,6 +735,20 @@ export default function Login() {
                   <p className="landing-grid-card-body">
                     Author tests, manage the roster, and run the exam lifecycle. Needs a wallet.
                   </p>
+                  {/* Admin/Editor accounts (studentAuth.tsx's AccountRole)
+                      are email+password, the same account system as an
+                      ordinary candidate -- but neither role is a "test
+                      taker" in spirit, so surfacing this only under that
+                      card left them with no obviously-right place to log
+                      in. Reuses goLogin("taker") verbatim: same
+                      setRole("taker")+navigate("/student/login") that
+                      button already does, just a second, better-labelled
+                      way to reach it. Sits above Register/Login (not
+                      below the guide link) so it reads as an alternative
+                      to those two buttons, not an afterthought. */}
+                  <button type="button" className="landing-role-guide-link" onClick={() => goLogin("taker")}>
+                    Admin or Editor? Log in here
+                  </button>
                   <div className="landing-role-actions">
                     <button className="landing-btn-primary landing-btn-sm" onClick={() => goRegister("creator")}>
                       Register
@@ -746,18 +760,6 @@ export default function Login() {
                   <Link to="/guide?role=creator" className="landing-role-guide-link">
                     Need help? Read the Test Creator guide
                   </Link>
-                  {/* Admin/Editor accounts (studentAuth.tsx's AccountRole)
-                      are email+password, the same account system as an
-                      ordinary candidate -- but neither role is a "test
-                      taker" in spirit, so surfacing this only under that
-                      card left them with no obviously-right place to log
-                      in. Reuses goLogin("taker") verbatim: same
-                      setRole("taker")+navigate("/student/login") that
-                      button already does, just a second, better-labelled
-                      way to reach it. */}
-                  <button type="button" className="landing-role-guide-link" onClick={() => goLogin("taker")}>
-                    Admin or Editor? Log in here
-                  </button>
                 </div>
 
                 <div className="landing-grid-card landing-role-card">
@@ -769,6 +771,17 @@ export default function Login() {
                     Create a student account to browse and request tests yourself -- or, if a teacher already
                     registered you, log in with just your name and CNIC instead. No wallet either way.
                   </p>
+                  {/* Invisible, same markup/classes as the Test Creator
+                      card's "Admin or Editor?" button one column over --
+                      this card has no equivalent link, but reserving the
+                      identical height here is what keeps both cards'
+                      Register/Login rows sitting at the same y position.
+                      aria-hidden + tabIndex=-1: a sighted layout trick,
+                      not a real control, so it must not be reachable by
+                      keyboard or announced by a screen reader. */}
+                  <span className="landing-role-guide-link" aria-hidden="true" style={{ visibility: "hidden" }} tabIndex={-1}>
+                    Admin or Editor? Log in here
+                  </span>
                   <div className="landing-role-actions">
                     <button className="landing-btn-primary landing-btn-sm" onClick={() => goRegister("taker")}>
                       Register
