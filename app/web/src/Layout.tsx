@@ -49,7 +49,7 @@ export default function Layout() {
   const { pda } = useParams();
   const { pathname } = useLocation();
   const { role, setRole } = useRole();
-  const { student } = useStudentAuth();
+  const { student, logout: studentLogout } = useStudentAuth();
   const navigate = useNavigate();
   const currentSession = pda ?? loadRecentSession();
   const [navOpen, setNavOpen] = useState(false);
@@ -61,7 +61,15 @@ export default function Layout() {
   // Available to both roles, unlike the rest of the topbar -- clears the
   // stored role and sends whoever's looking (creator or taker) back to
   // the login/role picker.
-  const logout = () => {
+  const logout = async () => {
+    // Two independent sessions live in this browser at once: the
+    // wallet-role pick (creator/taker, role.tsx) and, separately, an
+    // email+password student account (studentAuth.tsx) whose role can be
+    // editor/admin. Clearing only the former left an admin/editor signed
+    // in indefinitely after clicking what read as a full "Logout" --
+    // reconnecting any wallet afterward still showed their Blog/Admin
+    // sidebar sections, since student.role never actually changed.
+    if (student) await studentLogout();
     setRole(null);
     closeNav();
     navigate("/login");
@@ -112,12 +120,15 @@ export default function Layout() {
           Student account
         </SidebarLink>
       )}
-      {/* Public and unconditional -- browsing the blog isn't gated by
-          role.tsx's wallet-role toggle at all, unlike everything else in
-          this "General" group. */}
-      <SidebarLink to="/blog" icon="file" onNavigate={closeNav}>
-        Blog
-      </SidebarLink>
+      {/* Editor/Admin-only in this sidebar -- the blog itself is still
+          public at /blog (reachable from the landing page's own nav for a
+          signed-out visitor), this is just the in-app shortcut, reserved
+          for the two roles that actually manage its content. */}
+      {(student?.role === "editor" || student?.role === "admin") && (
+        <SidebarLink to="/blog" icon="file" onNavigate={closeNav}>
+          Blog
+        </SidebarLink>
+      )}
 
       {/* Additive, not exclusive with the creator/taker split above: an
           Editor or Admin is a property of the signed-in STUDENT ACCOUNT

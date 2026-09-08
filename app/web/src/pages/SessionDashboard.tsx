@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
 import Badge, { type BadgeTone } from "../components/Badge";
@@ -63,6 +63,7 @@ type ActionStep = {
 };
 
 export default function SessionDashboard() {
+  const navigate = useNavigate();
   const { pda } = useParams<{ pda: string }>();
   const sessionPda = useMemo(() => {
     try {
@@ -411,6 +412,27 @@ export default function SessionDashboard() {
 
   const steps: ActionStep[] = session
     ? [
+        {
+          key: "register",
+          title: "Register students",
+          // No on-chain precondition gates this one -- it's first in the
+          // array purely for guidance, so a freshly created test points a
+          // creator at the roster before "Approve unlock" (whose real
+          // gate is signer threshold, unrelated to registration). Guarded
+          // on rosterLoaded so this doesn't flash "no students yet" for a
+          // test that already has a roster while it's still loading.
+          state: !rosterLoaded ? "locked" : roster.length > 0 ? "done" : "current",
+          reason: !rosterLoaded
+            ? "Loading the current roster..."
+            : roster.length > 0
+              ? `${roster.length} student${roster.length === 1 ? "" : "s"} registered.`
+              : "No students are registered yet -- add at least one before this test can be finalized.",
+          primary: {
+            label: roster.length > 0 ? "Manage registrations" : "Register students",
+            onClick: () => navigate(`${base}/register`),
+            disabled: false,
+          },
+        },
         {
           key: "approve",
           title: "Approve unlock",
