@@ -444,6 +444,23 @@ h1 a {
   z-index: 25;
 }
 
+/* Desktop only. `.topbar`'s own z-index (25) creates a stacking context
+   for everything inside it, including the wallet-adapter dropdown
+   (library CSS gives it z-index: 99) -- that 99 only wins comparisons
+   against the topbar's own children, not against .sidebar (z-index: 30,
+   a sibling of .topbar's ancestor .shell-main, not of .topbar itself).
+   Wherever the dropdown's left edge reaches into the sidebar's column,
+   it was rendering underneath it -- clickable in theory, invisible and
+   unreachable in practice. Scoped above 900px on purpose: below that,
+   .sidebar becomes a `position: fixed` off-canvas drawer that is
+   SUPPOSED to sit above the topbar while open, and this must not
+   interfere with that. */
+@media (min-width: 901px) {
+  .topbar {
+    z-index: 31;
+  }
+}
+
 /*
  * Shares `.app`'s column exactly -- same max-width, same centring, same
  * fluid side padding -- so the wallet button and faucet chip start on the
@@ -493,13 +510,26 @@ h1 a {
 /* A genuine single row: everything sits inline and the row scrolls
    horizontally rather than wrapping, so it stays one line even when it
    doesn't all fit (narrow phone screens especially). */
+/* NO overflow here by default, deliberately. `overflow-x: auto` forces
+   the used value of overflow-y to `auto` as well (the CSS overflow spec:
+   a non-visible value on one axis makes `visible` on the other compute
+   to `auto`) -- there is no such thing as "clip horizontally, overflow
+   freely downward" on one element. That clipped the wallet-adapter
+   dropdown, which is a `position: absolute` child of this row and hangs
+   ~160px below a ~60px-tall bar: it opened correctly and reported a
+   perfectly healthy bounding rect, but everything past this row's bottom
+   edge was clipped away -- invisible, and not hit-testable, so clicking
+   the connected wallet button read as doing nothing at all.
+   The horizontal scroll it provided is only needed where the row can't
+   fit its own contents, so it now lives in the <=900px block below --
+   exactly the range where the dropdown separately escapes any clipping
+   via `position: fixed`, so the two never conflict. */
 .topbar-status-row {
   display: flex;
   align-items: center;
   gap: 10px;
   flex: 1;
   min-width: 0;
-  overflow-x: auto;
   scrollbar-width: none;
 }
 
@@ -2585,6 +2615,16 @@ ul.log li:first-child {
 
   .topbar-burger {
     display: flex;
+  }
+
+  /* Horizontal scroll for the status row, scoped here rather than at
+     every width: this is the only range where the row genuinely can't
+     fit a validator pill plus the wallet cluster, and it's also the only
+     range where clipping the dropdown is harmless, since the rule right
+     below lifts it out to `position: fixed`. See the base
+     .topbar-status-row rule for why this must not be global. */
+  .topbar-status-row {
+    overflow-x: auto;
   }
 
   /* wallet-adapter-react-ui's dropdown is `position: absolute; right: 0`
