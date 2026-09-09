@@ -208,11 +208,23 @@ export default function App() {
   return (
     <Suspense fallback={<RouteFallback />}>
       <Routes>
-      {/* The only two routes that need no chain access, and so sit
-          outside SolanaProviders: the landing page and the guide. */}
+      {/* The routes that need no chain access, and so sit outside
+          SolanaProviders: the landing page, the guide, pricing, and the
+          public blog -- all standalone pages with their own landing-nav
+          header (see BlogIndex.tsx/BlogPostDetail.tsx), not the app
+          shell's sidebar/topbar or PublicLayout's minimal header. Blog
+          used to live inside PublicLayout alongside results/certificates,
+          but that meant a signed-in visitor (role already set) fell
+          through to the *full* app Layout -- sidebar, wallet topbar and
+          all -- for a page that's just static content, and a signed-out
+          visitor got PublicLayout's own bespoke header instead of the
+          landing-nav every other public page uses. Moving it here makes
+          its header identical to Pricing/Guide's regardless of role. */}
       <Route path="/login" element={<Login />} />
       <Route path="/guide" element={<Guide />} />
       <Route path="/pricing" element={<Pricing />} />
+      <Route path="/blog" element={<BlogIndex />} />
+      <Route path="/blog/:slug" element={<BlogPostDetail />} />
 
       <Route element={<SolanaProviders />}>
       <Route
@@ -429,14 +441,12 @@ export default function App() {
       {/* Results and certificates are independently verifiable by anyone
           with the link -- no role, no sidebar, see PublicLayout.tsx. They
           still read account data, so they stay inside SolanaProviders.
-          The blog index/post pages need no chain data at all, but reuse
-          this same public shell rather than a second bespoke one -- see
-          the tradeoff noted where BlogIndex/BlogPostDetail were added. */}
+          The blog index/post pages moved out to the top-level route group
+          above -- they need no chain data, and get their own landing-nav
+          header there instead of this shell's. */}
       <Route element={<PublicLayout />}>
         <Route path="/session/:pda/results" element={<ResultsPage />} />
         <Route path="/session/:pda/certificate" element={<CertificatePage />} />
-        <Route path="/blog" element={<BlogIndex />} />
-        <Route path="/blog/:slug" element={<BlogPostDetail />} />
       </Route>
       </Route>
       </Routes>

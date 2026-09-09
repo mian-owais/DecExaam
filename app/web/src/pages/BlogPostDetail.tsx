@@ -3,6 +3,7 @@ import { useParams } from "react-router-dom";
 import EmptyState from "../components/EmptyState";
 import Skeleton from "../components/Skeleton";
 import BlogShareButtons from "../components/BlogShareButtons";
+import BlogShell from "../components/BlogShell";
 import { featuredImageUrl } from "../blogImages";
 import { fetchPostBySlug, type BlogPost } from "../blogApi";
 import { markdownToPlainText, renderMarkdown } from "../markdown";
@@ -84,46 +85,54 @@ export default function BlogPostDetail() {
 
   if (notFound) {
     return (
-      <section className="card">
-        <EmptyState
-          icon="fileX"
-          title="Post not found"
-          description="This post may have been unpublished or removed, or the link may be incorrect."
-        />
-      </section>
+      <BlogShell>
+        <section className="card">
+          <EmptyState
+            icon="fileX"
+            title="Post not found"
+            description="This post may have been unpublished or removed, or the link may be incorrect."
+          />
+        </section>
+      </BlogShell>
     );
   }
 
   if (error) {
     return (
-      <section className="card">
-        <p className="hint error">{error}</p>
-      </section>
+      <BlogShell>
+        <section className="card">
+          <p className="hint error">{error}</p>
+        </section>
+      </BlogShell>
     );
   }
 
   if (!post) {
     return (
-      <section className="card">
-        <Skeleton height={320} />
-      </section>
+      <BlogShell>
+        <section className="card">
+          <Skeleton height={320} />
+        </section>
+      </BlogShell>
     );
   }
 
   return (
-    <article className="card blog-post-detail">
-      {post.featuredImageUri && (
-        <img src={featuredImageUrl(post.featuredImageUri)} alt="" className="blog-post-detail-image" />
-      )}
-      <h1 className="blog-post-detail-title">{post.title}</h1>
-      <p className="blog-post-detail-meta">
-        By {post.authorName}
-        {post.publishedAt && ` · ${new Date(post.publishedAt).toLocaleDateString()}`}
-      </p>
+    <BlogShell>
+      <article className="card blog-post-detail">
+        {post.featuredImageUri && (
+          <img src={featuredImageUrl(post.featuredImageUri)} alt="" className="blog-post-detail-image" />
+        )}
+        <h1 className="blog-post-detail-title">{post.title}</h1>
+        <p className="blog-post-detail-meta">
+          By {post.authorName}
+          {post.publishedAt && ` · ${new Date(post.publishedAt).toLocaleDateString()}`}
+        </p>
 
-      <BlogShareButtons slug={post.slug} title={post.title} excerpt={post.excerpt ?? ""} />
+        <BlogShareButtons slug={post.slug} title={post.title} excerpt={post.excerpt ?? ""} />
 
-      <div className="blog-body-content" dangerouslySetInnerHTML={{ __html: html }} />
-    </article>
+        <div className="blog-body-content" dangerouslySetInnerHTML={{ __html: html }} />
+      </article>
+    </BlogShell>
   );
 }
