@@ -1,8 +1,14 @@
 import type { IdType } from "./idFormat";
+import type { Tier } from "./pricingRules";
 
 export type CreatorStatus = "unauthenticated" | "none" | "pending" | "approved" | "rejected" | "removed";
 
-export type CreatorStatusResult = { status: CreatorStatus; rejectionReason?: string | null };
+// freeTestsUsed is meaningful only once approved (0 otherwise, since
+// there's no creators row to read a real count from) -- always present
+// so callers never need an extra null-check just to show a count.
+export type CreatorStatusResult = { status: CreatorStatus; rejectionReason?: string | null; freeTestsUsed: number };
+
+export type TestUsage = { testPda: string; createdByWallet: string; tier: Tier; mcqCount: number; maxStudents: number | null; createdAt: string };
 
 // Deliberately no `password` -- a test creator's identity IS the wallet
 // (proven server-side via requireTeacherWallet's Sign-In-with-Solana
@@ -50,4 +56,23 @@ export function registerCreator(input: RegisterCreatorInput): Promise<{ id: stri
 /** Never rejects on "not signed in as a teacher yet" -- that's the {status:"unauthenticated"} branch, not an error. */
 export function fetchCreatorStatus(): Promise<CreatorStatusResult> {
   return fetch("/api/auth/creator-status", { credentials: "include" }).then((r) => asJson(r));
+}
+
+/** Mandatory bookkeeping call, one per test, every tier -- see api/auth/[action].ts's handleRecordTest for exactly what this does and why ordering matters. Requires an established teacher-wallet session. */
+export function recordTest(input: { testPda: string; mcqCount: number; tier: Tier }): Promise<TestUsage> {
+  return fetch("/api/auth/record-test", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+    credentials: "include",
+  }).then((r) => asJson(r));
+}
+
+/** Unauthenticated on purpose -- see handleTestUsage's doc comment. Used by RegisterStudents.tsx's client-side free-tier cap guard. */
+export function fetchTestUsage(testPda: string): Promise<TestUsage | null> {
+  return fetch(`/api/auth/test-usage?testPda=${encodeURIComponent(testPda)}`)
+    .then((r) => {
+      if (r.status === 404) return null;
+      return asJson<TestUsage>(r);
+    });
 }

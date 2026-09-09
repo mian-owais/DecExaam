@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import * as anchor from "@coral-xyz/anchor";
 import { PublicKey } from "@solana/web3.js";
 import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
@@ -16,6 +16,17 @@ import { describeError, programFor, sha256, testSessionPda } from "../solana";
 import { MAX_QUESTIONS, type Question, type QuestionType } from "../questionTypes";
 import { upsertTestListing } from "../testListingApi";
 import { useEnsureTeacherSession } from "../teacherAuth";
+import { useCreatorAuth } from "../creatorAuth";
+import { recordTest } from "../creatorApi";
+import {
+  FREE_MAX_TESTS,
+  FREE_MAX_MCQS,
+  FREE_MAX_STUDENTS,
+  STANDARD_MAX_MCQS,
+  STANDARD_PRICE,
+  EXTENDED_PRICE,
+  type Tier,
+} from "../pricingRules";
 
 // Mirrors MAX_SESSION_NAME_LEN in programs/decexam/src/state.rs.
 const MAX_SESSION_NAME_LEN = 80;
@@ -89,6 +100,17 @@ export default function CreateSession() {
   const [drafts, setDrafts] = useState<Draft[]>([newDraft("mcq")]);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const ensureTeacherSession = useEnsureTeacherSession();
+  // RequireApprovedCreator (App.tsx) has already run checkStatus() before
+  // this component ever mounts -- freeTestsUsed is already in context by
+  // the time this renders, no extra fetch or signature prompt needed
+  // just to read it here.
+  const { freeTestsUsed, checkStatus } = useCreatorAuth();
+  // Free first: the friendliest default for a test that currently fits
+  // it. An explicit, sticky choice, not silently re-derived as drafts
+  // change -- if it stops fitting (see freeFitsMcqCount below), the
+  // selector shows why rather than quietly switching the choice under
+  // the creator without them noticing a free credit was or wasn't spent.
+  const [tier, setTier] = useState<Tier>("free");
 
   // Discovery metadata for the self-service student dashboard -- none of
   // this exists on-chain (TestSession has no description/seats field), so
@@ -107,6 +129,14 @@ export default function CreateSession() {
 
   const startDate = startDateTime ? new Date(startDateTime) : null;
   const startDateValid = !!startDate && !Number.isNaN(startDate.getTime());
+
+  // MAX_QUESTIONS (120) already caps every test regardless of tier, so
+  // Extended never has a count-based disabled state -- only Free and
+  // Standard can stop fitting the current draft list.
+  const freeFitsMcqCount = drafts.length <= FREE_MAX_MCQS;
+  const freeTestsRemaining = Math.max(0, FREE_MAX_TESTS - freeTestsUsed);
+  const freeAvailable = freeFitsMcqCount && freeTestsRemaining > 0;
+  const standardFitsMcqCount = drafts.length <= STANDARD_MAX_MCQS;
 
   const updateDraft = (i: number, draft: Draft) =>
     setDrafts((ds) => ds.map((d, di) => (di === i ? draft : d)));
@@ -137,6 +167,16 @@ export default function CreateSession() {
       if (drafts.length === 0) throw new Error("add at least one question");
       if (drafts.length > MAX_QUESTIONS) throw new Error(`too many questions -- max is ${MAX_QUESTIONS}`);
       drafts.forEach((d, i) => validateDraft(i, d));
+
+      // Checked here, before a wallet signature is ever prompted for --
+      // a doomed free-tier submission should fail instantly, not after
+      // someone's already approved a transaction for it.
+      if (tier === "free") {
+        if (!freeFitsMcqCount) throw new Error(`Free tier supports up to ${FREE_MAX_MCQS} MCQs -- this test has ${drafts.length}. Pick Standard or Extended, or remove some questions.`);
+        if (freeTestsRemaining <= 0) throw new Error("You have used all 4 free tests. Upgrade to Standard or Extended to continue creating tests.");
+      } else if (tier === "standard" && !standardFitsMcqCount) {
+        throw new Error(`Standard supports up to ${STANDARD_MAX_MCQS} MCQs -- this test has ${drafts.length}. Pick Extended instead.`);
+      }
 
       const program = programFor(anchorWallet);
       const signers = splitTokens(signersText).map((s) => new PublicKey(s));
@@ -204,6 +244,20 @@ export default function CreateSession() {
       savePaperKey(pda, contentKey);
       saveRecentSession(pda.toBase58());
       log(`test initialized: ${pda.toBase58()}`);
+
+      // Mandatory, unlike the listing publish below -- every test needs
+      // this record regardless of tier, since it's what a free-tier
+      // credit gets consumed against and what the free-tier student cap
+      // (RegisterStudents.tsx, api/tests/[pda]/requests.ts) reads. Still
+      // best-effort in the sense that the on-chain test already exists
+      // either way -- failing here has nothing productive left to block.
+      try {
+        await ensureTeacherSession();
+        await recordTest({ testPda: pda.toBase58(), mcqCount: drafts.length, tier });
+        if (tier === "free") await checkStatus().catch(() => {});
+      } catch (err) {
+        log(`error: test created, but recording its pricing tier failed -- ${describeError(err)}`);
+      }
 
       // Best-effort, and only if the creator opted in: the test itself
       // already exists on-chain regardless of whether this succeeds, so a
@@ -303,6 +357,55 @@ export default function CreateSession() {
             </button>
           </div>
         </label>
+      </section>
+
+      <section className="card">
+        <h2>Pricing tier</h2>
+        <p className="hint">
+          Enforced on this test's question count now, and on its student count once you start registering --
+          see each option below for its own limits.
+        </p>
+        <div className="reg-form-grid">
+          <label className="reg-field" style={{ opacity: freeAvailable ? 1 : 0.6 }}>
+            <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <input type="radio" name="tier" checked={tier === "free"} disabled={!freeAvailable} onChange={() => setTier("free")} />
+              Free -- Rs. 0
+            </span>
+            <span className="hint">
+              Up to {FREE_MAX_MCQS} MCQs &middot; up to {FREE_MAX_STUDENTS} students
+              {!freeFitsMcqCount
+                ? ` -- doesn't fit this test's ${drafts.length} questions`
+                : freeTestsRemaining <= 0
+                  ? " -- you've used all 4 free tests"
+                  : ` -- ${freeTestsRemaining} of ${FREE_MAX_TESTS} free tests remaining`}
+            </span>
+          </label>
+          <label className="reg-field" style={{ opacity: standardFitsMcqCount ? 1 : 0.6 }}>
+            <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <input type="radio" name="tier" checked={tier === "standard"} disabled={!standardFitsMcqCount} onChange={() => setTier("standard")} />
+              Standard -- Rs. {STANDARD_PRICE} / student
+            </span>
+            <span className="hint">
+              Up to {STANDARD_MAX_MCQS} MCQs &middot; any number of students
+              {!standardFitsMcqCount && ` -- doesn't fit this test's ${drafts.length} questions`}
+            </span>
+          </label>
+          <label className="reg-field">
+            <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <input type="radio" name="tier" checked={tier === "extended"} onChange={() => setTier("extended")} />
+              Extended -- Rs. {EXTENDED_PRICE} / student
+            </span>
+            <span className="hint">Up to {MAX_QUESTIONS} MCQs &middot; any number of students</span>
+          </label>
+        </div>
+        {tier === "free" && !freeAvailable && (
+          <p className="hint error">
+            {!freeFitsMcqCount
+              ? `Free tier supports up to ${FREE_MAX_MCQS} MCQs. Pick Standard or Extended above, or remove some questions.`
+              : "You have used all 4 free tests."}{" "}
+            <Link to="/pricing">View paid plans</Link>.
+          </p>
+        )}
       </section>
 
       <section className="card">

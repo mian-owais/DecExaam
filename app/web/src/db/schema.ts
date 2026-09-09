@@ -1,5 +1,6 @@
 import { pgTable, text, timestamp, uuid, integer, jsonb, uniqueIndex } from "drizzle-orm/pg-core";
 import type { IdType } from "../idFormat.js";
+import type { Tier } from "../pricingRules.js";
 
 /**
  * Persistent student accounts -- separate from the wallet-less, per-test
@@ -99,10 +100,35 @@ export const creators = pgTable("creators", {
   // is an acceptable gap; losing the creator's own approval history is not.
   decidedByStudentId: uuid("decided_by_student_id").references(() => students.id, { onDelete: "set null" }),
   rejectionReason: text("rejection_reason"),
+  // Lifetime count against FREE_MAX_TESTS (src/pricingRules.ts), never
+  // reset. Consumed atomically in api/auth/[action].ts's handleRecordTest
+  // -- see testUsage below for the record this actually counts against.
+  freeTestsUsed: integer("free_tests_used").notNull().default(0),
 }, (t) => [
   uniqueIndex("creators_wallet_idx").on(t.wallet),
   uniqueIndex("creators_id_hash_idx").on(t.idNumberHash),
 ]);
+
+/**
+ * One mandatory row per on-chain test, regardless of tier -- deliberately
+ * separate from testListings (which only exists for a test whose creator
+ * checked "list this test publicly" in CreateSession.tsx, an optional
+ * marketing-metadata table). This is what free-tier quota tracking and
+ * the free-tier student cap actually hang off, so it has to exist for
+ * every test, listed or not. Written once, immediately after a test's
+ * on-chain initializeTestSession call succeeds (api/auth/[action].ts's
+ * handleRecordTest), and never edited afterward.
+ */
+export const testUsage = pgTable("test_usage", {
+  testPda: text("test_pda").primaryKey(),
+  createdByWallet: text("created_by_wallet").notNull(),
+  tier: text("tier").$type<Tier>().notNull(),
+  mcqCount: integer("mcq_count").notNull(),
+  // null = unlimited (paid tiers) -- mirrors testListings.capacitySeats's
+  // own null-means-unlimited convention. 10 for a free-tier test.
+  maxStudents: integer("max_students"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
 
 /**
  * Discovery/marketing metadata for a test -- everything TestSession

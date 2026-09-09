@@ -1,0 +1,323 @@
+/**
+ * Pricing-specific rules only -- everything else on this page (cards,
+ * bands, buttons, grid, section headings) is Login.css's existing
+ * landing design system, reused as-is. Scoped under `.landing` for the
+ * same reason every other landing-page stylesheet is: these tokens
+ * (--l-*) only resolve inside that scope.
+ */
+
+.pricing-cards {
+  align-items: stretch;
+  margin-bottom: 16px;
+}
+
+/* Standard and Extended stay flat and equally-weighted -- there's no
+   natural "most popular" between them (a 30-question quiz and a
+   90-question final are just different tests, not a nudge toward
+   upselling), so their only differentiation is the existing icon-tone/
+   top-border system Root causes/Security already established. Free is
+   the one deliberate exception: listed first and given its own tone
+   (amber/warning, otherwise unused among these three cards) specifically
+   because it IS meant to draw the eye first, as the entry point before
+   either paid tier. */
+.pricing-card {
+  min-height: 0;
+}
+
+.pricing-card-blurb {
+  flex: 0 0 auto;
+}
+
+.pricing-hero-tagline {
+  font-family: var(--l-serif);
+  font-style: italic;
+  font-size: var(--l-text-lg);
+  color: var(--l-ink);
+  margin: -8px 0 24px;
+}
+
+.pricing-card-price {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.pricing-card-price-amount {
+  font-size: var(--l-text-5xl);
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  color: var(--l-ink);
+}
+
+.pricing-card-price-unit {
+  font-size: var(--l-text-md);
+  color: var(--l-ink-faint);
+}
+
+.pricing-card-cap {
+  margin: 0;
+  font-size: var(--l-text-sm);
+  font-weight: 700;
+  color: var(--l-ink-soft);
+}
+
+.pricing-card-features {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  /* Grows the same way .landing-grid-card-body already does, so both
+     cards' CTA buttons land on the same row regardless of which plan's
+     feature list happens to be longer. */
+  flex: 1;
+}
+
+.pricing-card-features li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: var(--l-text-sm);
+  color: var(--l-ink-soft);
+  line-height: 1.5;
+}
+
+.pricing-card-features li svg {
+  color: var(--l-success);
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+
+.pricing-card-cta {
+  align-self: flex-start;
+  margin-top: 4px;
+}
+
+.pricing-per-test-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 62ch;
+  color: var(--l-ink-faint);
+  font-size: var(--l-text-sm);
+  line-height: 1.6;
+}
+
+.pricing-per-test-note svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+  color: var(--l-accent);
+}
+
+/* ---------------------------------------------------------------------- */
+/* Worked examples                                                        */
+/* ---------------------------------------------------------------------- */
+
+.pricing-examples {
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+}
+
+.pricing-example-card {
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+}
+
+.pricing-example-students {
+  font-size: var(--l-text-lg);
+  font-weight: 800;
+  color: var(--l-ink);
+}
+
+.pricing-example-plan {
+  display: inline-block;
+  font-size: var(--l-text-2xs);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 3px 10px;
+  border-radius: 999px;
+}
+
+.pricing-example-plan-success {
+  background: #0f2a20;
+  color: #34d399;
+}
+
+.pricing-example-plan-accent {
+  background: #121b2b;
+  color: #ffcc00;
+}
+
+.pricing-example-plan-warning {
+  background: #2e2410;
+  color: #fbbf24;
+}
+
+.pricing-example-formula {
+  font-size: var(--l-text-sm);
+  color: var(--l-ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.pricing-example-total {
+  font-size: var(--l-text-3xl);
+  font-weight: 900;
+  color: var(--l-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Calculator                                                              */
+/* ---------------------------------------------------------------------- */
+
+.pricing-calc {
+  max-width: 640px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 28px;
+  border-radius: var(--l-radius-md);
+  background: var(--l-surface);
+  border: 1px solid var(--l-border);
+  box-shadow: var(--l-shadow-xs);
+}
+
+.pricing-calc-inputs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 16px;
+}
+
+.pricing-calc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pricing-calc-field label {
+  font-size: var(--l-text-sm);
+  font-weight: 700;
+  color: var(--l-ink);
+}
+
+/* A dedicated input style, not App.css's dashboard `input {}` -- that
+   rule is themed for the dark in-app shell and was never meant to reach
+   this standalone page (same reasoning Login.css states at its own top
+   for why this design system is fully isolated). */
+.pricing-calc-field input {
+  font-family: var(--l-serif), serif;
+  font-size: var(--l-text-lg);
+  font-variant-numeric: tabular-nums;
+  padding: 10px 14px;
+  border-radius: var(--l-radius-control);
+  border: 1px solid var(--l-border);
+  background: var(--l-bg);
+  color: var(--l-ink);
+  transition: border-color 0.15s var(--l-ease), box-shadow 0.15s var(--l-ease);
+}
+
+.pricing-calc-field input:focus-visible {
+  outline: none;
+  border-color: var(--l-accent);
+  box-shadow: 0 0 0 3px var(--l-accent-soft);
+}
+
+.pricing-calc-hint {
+  font-size: var(--l-text-2xs);
+  color: var(--l-ink-faint);
+}
+
+.pricing-calc-result {
+  min-height: 88px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  padding-top: 16px;
+  border-top: 1px dashed var(--l-border-strong);
+}
+
+.pricing-calc-placeholder {
+  margin: 0;
+  color: var(--l-ink-faint);
+  font-size: var(--l-text-md);
+}
+
+.pricing-calc-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  color: var(--l-danger);
+  font-size: var(--l-text-md);
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.pricing-calc-error svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.pricing-calc-result-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.pricing-calc-result-total {
+  font-size: var(--l-text-4xl);
+  font-weight: 900;
+  color: var(--l-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.pricing-calc-result-formula {
+  margin: 0;
+  color: var(--l-ink-soft);
+  font-size: var(--l-text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.pricing-calc-cta {
+  align-self: flex-start;
+  margin-top: 4px;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Why-it's-simple + final CTA band                                       */
+/* ---------------------------------------------------------------------- */
+
+.pricing-why {
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+}
+
+.pricing-cta-band {
+  text-align: center;
+}
+
+.pricing-cta-section {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.pricing-cta-section .landing-section-desc {
+  max-width: 52ch;
+}
+
+@media (max-width: 480px) {
+  .pricing-calc {
+    padding: 20px;
+  }
+
+  .pricing-calc-result-head {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

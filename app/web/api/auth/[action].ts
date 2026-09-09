@@ -1,8 +1,10 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { and, eq, or, ilike } from "drizzle-orm";
+import { and, eq, or, ilike, lt, sql } from "drizzle-orm";
 import { db } from "../_db.js";
-import { students, creators, ACCOUNT_ROLES, CREATOR_STATUSES, type AccountRole, type CreatorStatus } from "../../src/db/schema.js";
+import { students, creators, testUsage, ACCOUNT_ROLES, CREATOR_STATUSES, type AccountRole, type CreatorStatus } from "../../src/db/schema.js";
 import { encryptId, idLookupHash, decryptId } from "../_crypto.js";
+import { fetchTestSessionAuthority } from "../_solana.js";
+import { FREE_MAX_TESTS, FREE_MAX_STUDENTS, mcqCountFitsTier, type Tier } from "../../src/pricingRules.js";
 import {
   clearStudentSession,
   hashPassword,
@@ -377,9 +379,9 @@ async function handleCreatorStatus(req: VercelRequest, res: VercelResponse) {
   // "proven, but no profile on file", which call for different UI.
   if (!wallet) return void res.status(200).json({ status: "unauthenticated" });
 
-  const [row] = await db().select({ status: creators.status, rejectionReason: creators.rejectionReason }).from(creators).where(eq(creators.wallet, wallet)).limit(1);
-  if (!row) return void res.status(200).json({ status: "none" });
-  res.status(200).json({ status: row.status, rejectionReason: row.rejectionReason });
+  const [row] = await db().select({ status: creators.status, rejectionReason: creators.rejectionReason, freeTestsUsed: creators.freeTestsUsed }).from(creators).where(eq(creators.wallet, wallet)).limit(1);
+  if (!row) return void res.status(200).json({ status: "none", freeTestsUsed: 0 });
+  res.status(200).json({ status: row.status, rejectionReason: row.rejectionReason, freeTestsUsed: row.freeTestsUsed });
 }
 
 async function handleListCreators(req: VercelRequest, res: VercelResponse) {
@@ -465,6 +467,120 @@ async function handleCreatorDecision(req: VercelRequest, res: VercelResponse, ta
   res.status(200).json({ id: creatorId, status: targetStatus });
 }
 
+const TIERS: Tier[] = ["free", "standard", "extended"];
+
+/**
+ * Mandatory bookkeeping for every test, paid or free -- called once from
+ * CreateSession.tsx right after its on-chain initializeTestSession call
+ * succeeds, regardless of which tier was picked. testListings (the
+ * public-listing table) is NOT this record: a creator can skip listing
+ * their test entirely and it still works via direct on-chain
+ * registration, so it can't be what quota tracking or the free-tier
+ * student cap hang off. This can.
+ *
+ * Ordering matters here more than it looks: the testUsage row is
+ * inserted FIRST, and the free-tier credit is only consumed AFTER that
+ * insert is confirmed to have created a genuinely new row. This driver
+ * has no transactions (drizzle-orm/neon-http's session throws "No
+ * transactions support" if you try `db().transaction(...)`), so the two
+ * writes below are unavoidably two separate statements -- if a credit
+ * were consumed first and the process died (or threw) before the insert
+ * landed, that credit would be gone with no test to show for it, and a
+ * client retry would burn a second one on top (the idempotency check
+ * below would find nothing yet, since the first insert never happened).
+ * Insert-first means the worst case is the opposite and far cheaper: an
+ * occasional free test that isn't decremented. The counter's only job is
+ * an accurate remaining-count display -- see this function's own 409
+ * path below, and RegisterStudents.tsx's client-side-only cap check --
+ * nothing downstream actually gates on it being exact.
+ */
+async function handleRecordTest(req: VercelRequest, res: VercelResponse) {
+  const wallet = requireTeacherWallet(req);
+  if (!wallet) return void res.status(401).json({ error: "not signed in as a teacher" });
+
+  const { testPda, mcqCount, tier } = (req.body ?? {}) as { testPda?: string; mcqCount?: number; tier?: Tier };
+  if (!testPda || typeof testPda !== "string") return void res.status(400).json({ error: "testPda is required" });
+  if (!tier || !TIERS.includes(tier)) return void res.status(400).json({ error: "invalid tier" });
+  if (typeof mcqCount !== "number" || !Number.isInteger(mcqCount) || mcqCount < 1) {
+    return void res.status(400).json({ error: "mcqCount must be a positive integer" });
+  }
+  // Never trust the client's tier label alone -- re-derive against the
+  // one shared rule set (src/pricingRules.ts) a manipulated frontend
+  // could otherwise bypass by just claiming "free" for a 90-question test.
+  if (!mcqCountFitsTier(tier, mcqCount)) {
+    return void res.status(400).json({ error: `${mcqCount} questions doesn't fit the ${tier} tier` });
+  }
+
+  const onChainAuthority = await fetchTestSessionAuthority(testPda);
+  if (!onChainAuthority || onChainAuthority !== wallet) {
+    return void res.status(403).json({ error: "this wallet is not the on-chain authority for that test" });
+  }
+
+  const database = db();
+
+  // Idempotent replay -- a retried request (network blip, double-invoke)
+  // for a test already recorded returns the existing row unchanged,
+  // rather than re-processing (and, for a free test, re-consuming a
+  // credit it already consumed the first time).
+  const [existing] = await database.select().from(testUsage).where(eq(testUsage.testPda, testPda)).limit(1);
+  if (existing) return void res.status(200).json(existing);
+
+  const [inserted] = await database
+    .insert(testUsage)
+    .values({
+      testPda,
+      createdByWallet: wallet,
+      tier,
+      mcqCount,
+      maxStudents: tier === "free" ? FREE_MAX_STUDENTS : null,
+    })
+    .onConflictDoNothing({ target: testUsage.testPda })
+    .returning();
+
+  if (!inserted) {
+    // Lost a race against a concurrent identical call -- whoever won
+    // already recorded it; return that row rather than erroring.
+    const [raced] = await database.select().from(testUsage).where(eq(testUsage.testPda, testPda)).limit(1);
+    return void res.status(200).json(raced);
+  }
+
+  if (tier === "free") {
+    const [credited] = await database
+      .update(creators)
+      .set({ freeTestsUsed: sql`${creators.freeTestsUsed} + 1` })
+      .where(and(eq(creators.wallet, wallet), eq(creators.status, "approved"), lt(creators.freeTestsUsed, FREE_MAX_TESTS)))
+      .returning({ freeTestsUsed: creators.freeTestsUsed });
+    if (!credited) {
+      // The on-chain test already exists and is now recorded either way --
+      // refusing to acknowledge that here would fix nothing. This just
+      // means the remaining-count display undercounts by one until an
+      // admin/operator notices, which is the safe direction to be wrong in.
+      console.error(`record-test: quota exhausted or wallet not approved after testUsage insert -- wallet=${wallet} testPda=${testPda}`);
+    }
+  }
+
+  res.status(201).json(inserted);
+}
+
+/**
+ * Deliberately unauthenticated -- testUsage carries no PII (just tier/
+ * mcqCount/maxStudents), and this is what RegisterStudents.tsx's
+ * client-side cap guard fetches. Requiring requireTeacherWallet here
+ * would make it the first-ever backend call (and first-ever wallet
+ * signature prompt) on that page's direct-registration flow, which
+ * today makes zero /api/* calls at all -- a real regression for the
+ * common case of a test that was never publicly listed.
+ */
+async function handleTestUsage(req: VercelRequest, res: VercelResponse) {
+  const raw = req.query.testPda;
+  const testPda = Array.isArray(raw) ? raw[0] : raw;
+  if (!testPda) return void res.status(400).json({ error: "testPda is required" });
+
+  const [row] = await db().select().from(testUsage).where(eq(testUsage.testPda, testPda)).limit(1);
+  if (!row) return void res.status(404).json({ error: "no usage record for this test" });
+  res.status(200).json(row);
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   const raw = req.query.action;
   const action = Array.isArray(raw) ? raw[0] : raw;
@@ -484,6 +600,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (action === "creator-approve" && req.method === "POST") return handleCreatorDecision(req, res, "approved");
   if (action === "creator-reject" && req.method === "POST") return handleCreatorDecision(req, res, "rejected");
   if (action === "creator-remove" && req.method === "POST") return handleCreatorDecision(req, res, "removed");
+  if (action === "record-test" && req.method === "POST") return handleRecordTest(req, res);
+  if (action === "test-usage" && req.method === "GET") return handleTestUsage(req, res);
 
   res.status(404).json({ error: "not found" });
 }

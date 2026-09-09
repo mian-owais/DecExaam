@@ -1,7 +1,7 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { and, asc, desc, eq, ilike, or, sql } from "drizzle-orm";
 import { db } from "../../_db.js";
-import { auditLog, joinRequests, students, testListings, type RequestStatus } from "../../../src/db/schema.js";
+import { auditLog, joinRequests, students, testListings, testUsage, type RequestStatus } from "../../../src/db/schema.js";
 import { requireStudent, requireTeacherWallet } from "../../_auth.js";
 import { decryptId, idLookupHash } from "../../_crypto.js";
 import { maskId } from "../../../src/idMask.js";
@@ -119,6 +119,26 @@ async function handlePost(req: VercelRequest, res: VercelResponse, pda: string) 
       .from(joinRequests)
       .where(and(eq(joinRequests.testPda, pda), sql`${joinRequests.status} in ('pending', 'approved')`));
     if (count >= listing.capacitySeats) return void res.status(409).json({ error: "this test has no seats left" });
+  }
+
+  // Free-tier student cap. Same DB-only-count limitation the capacitySeats
+  // check above already has (this counts joinRequests rows, not the
+  // on-chain roster -- a creator registering students directly via
+  // RegisterStudents.tsx never touches this table at all, so the two
+  // counts can diverge). A true on-chain scan is technically possible
+  // (see api/_solana.ts's fetchNextRollNumber) but sized for a handful of
+  // teacher-initiated reads per exam, not one scan per prospective
+  // student on a popular listed test -- this endpoint fires once per join
+  // request, so it stays DB-only, same tradeoff already accepted here.
+  const [usage] = await database.select({ maxStudents: testUsage.maxStudents }).from(testUsage).where(eq(testUsage.testPda, pda)).limit(1);
+  if (usage?.maxStudents !== undefined && usage?.maxStudents !== null) {
+    const [{ count }] = await database
+      .select({ count: sql<number>`count(*)::int` })
+      .from(joinRequests)
+      .where(and(eq(joinRequests.testPda, pda), sql`${joinRequests.status} in ('pending', 'approved')`));
+    if (count >= usage.maxStudents) {
+      return void res.status(409).json({ error: `this test is on the Free plan, capped at ${usage.maxStudents} students -- the organizer needs to upgrade to register more` });
+    }
   }
 
   try {

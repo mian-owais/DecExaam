@@ -438,6 +438,9 @@ export default function Login() {
             <button className="landing-nav-link" type="button" onClick={() => navigate("/guide")}>
               Guide
             </button>
+            <button className="landing-nav-link" type="button" onClick={() => navigate("/pricing")}>
+              Pricing
+            </button>
           </div>
           <button className="landing-nav-cta" type="button" onClick={() => scrollToId("get-started")}>
             Get started

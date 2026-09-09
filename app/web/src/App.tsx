@@ -32,6 +32,7 @@ const PublicLayout = lazy(() => chainShell().then((m) => ({ default: m.PublicLay
 const Home = lazy(() => import("./pages/Home"));
 const Login = lazy(() => import("./pages/Login"));
 const Guide = lazy(() => import("./pages/Guide"));
+const Pricing = lazy(() => import("./pages/Pricing"));
 const CreatorLogin = lazy(() => import("./pages/CreatorLogin"));
 const CreatorDashboard = lazy(() => import("./pages/CreatorDashboard"));
 const CreatorRegister = lazy(() => import("./pages/CreatorRegister"));
@@ -180,6 +181,7 @@ export default function App() {
           outside SolanaProviders: the landing page and the guide. */}
       <Route path="/login" element={<Login />} />
       <Route path="/guide" element={<Guide />} />
+      <Route path="/pricing" element={<Pricing />} />
 
       <Route element={<SolanaProviders />}>
       <Route

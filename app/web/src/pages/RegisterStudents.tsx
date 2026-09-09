@@ -28,6 +28,7 @@ import {
   type StudentRegistrationAccount,
 } from "../rollNumber";
 import { STUDENT_FUND_LAMPORTS } from "../fundingConfig";
+import { fetchTestUsage } from "../creatorApi";
 import { estimateRegistrationCost } from "../rentEstimate";
 import { loadAllCnics, saveCnic } from "../cnicStore";
 import { clearPendingBatch, loadPendingBatch, savePendingBatch, type PendingBatch } from "../pendingBatchStore";
@@ -398,6 +399,27 @@ export default function RegisterStudents() {
       // state -- a stale read there is exactly how two clicks could hand out
       // the same starting roll number.
       const freshRoster = await listRegistrations(sessionPda);
+
+      // Free-tier student cap -- client-side only, and deliberately so:
+      // this whole page makes zero other /api/* calls (registration is
+      // pure on-chain), and the on-chain program itself has no concept
+      // of tiers, so there is no real server hook point here at all.
+      // This can be bypassed by a sufficiently determined actor calling
+      // the program directly, same as every other on-chain-permissionless
+      // limitation already accepted elsewhere in this app -- it stops the
+      // normal UI from letting it happen by accident, nothing more.
+      // fetchTestUsage returns null for any test with no recorded tier
+      // (paid, or created before this feature shipped) -- null means no
+      // cap, exactly the right behavior for both cases.
+      const usage = await fetchTestUsage(sessionPda.toBase58()).catch(() => null);
+      if (usage?.maxStudents != null && freshRoster.length + pending.length > usage.maxStudents) {
+        const room = Math.max(0, usage.maxStudents - freshRoster.length);
+        log(
+          `error: this test is on the Free plan, capped at ${usage.maxStudents} students -- ${freshRoster.length} already registered, room for ${room} more. Upgrade to Standard or Extended to register more.`
+        );
+        return;
+      }
+
       const startRoll = freshRoster.length > 0 ? Math.max(...freshRoster.map((r) => r.rollNumber)) + 1 : 1;
 
       // Registering also funds each student's derived exam keypair (see

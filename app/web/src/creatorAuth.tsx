@@ -6,6 +6,7 @@ type CreatorAuthValue = {
   // null = not checked yet this session, distinct from any real status.
   status: CreatorStatus | null;
   rejectionReason: string | null;
+  freeTestsUsed: number;
   checking: boolean;
   error: string | null;
   checkStatus: () => Promise<CreatorStatus>;
@@ -28,9 +29,14 @@ export function CreatorAuthProvider({ children }: { children: ReactNode }) {
   const ensureTeacherSession = useEnsureTeacherSession();
   const [status, setStatus] = useState<CreatorStatus | null>(null);
   const [rejectionReason, setRejectionReason] = useState<string | null>(null);
+  const [freeTestsUsed, setFreeTestsUsed] = useState(0);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Re-callable, not just mount-once: CreateSession.tsx calls this again
+  // after a successful free-tier record-test, since the credit it just
+  // consumed would otherwise leave this context's freeTestsUsed stale
+  // for the rest of the session (nothing else re-triggers a refetch).
   const checkStatus = async (): Promise<CreatorStatus> => {
     setChecking(true);
     setError(null);
@@ -39,6 +45,7 @@ export function CreatorAuthProvider({ children }: { children: ReactNode }) {
       const result = await fetchCreatorStatus();
       setStatus(result.status);
       setRejectionReason(result.rejectionReason ?? null);
+      setFreeTestsUsed(result.freeTestsUsed);
       return result.status;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -50,7 +57,7 @@ export function CreatorAuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <CreatorAuthContext.Provider value={{ status, rejectionReason, checking, error, checkStatus }}>
+    <CreatorAuthContext.Provider value={{ status, rejectionReason, freeTestsUsed, checking, error, checkStatus }}>
       {children}
     </CreatorAuthContext.Provider>
   );
