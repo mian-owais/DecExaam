@@ -485,6 +485,19 @@ export function describeError(err: unknown): string {
 }
 
 /**
+ * The program's own error code (e.g. "AlreadyLocked", "SessionNotUnlocked",
+ * "ExamWindowClosed") if `err` is a genuine on-chain rejection, or `null`
+ * for anything else -- notably a real network-level failure (a plain
+ * Error/TypeError from a dropped connection, never an AnchorError). Used
+ * by TakeTest.tsx's offline retry logic to tell "this can never succeed,
+ * stop retrying and tell the student" apart from "this just needs the
+ * network back, keep the pending marker."
+ */
+export function anchorErrorCode(err: unknown): string | null {
+  return err instanceof anchor.AnchorError ? err.error.errorCode.code : null;
+}
+
+/**
  * Thrown by `sendInBatches` when one or more chunks didn't make it, instead
  * of a bare Error -- callers that need to know exactly which of the
  * original `instructions` landed (anything tracking per-item state, like

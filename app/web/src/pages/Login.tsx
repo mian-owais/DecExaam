@@ -748,9 +748,14 @@ export default function Login() {
                       button already does, just a second, better-labelled
                       way to reach it. Sits above Register/Login (not
                       below the guide link) so it reads as an alternative
-                      to those two buttons, not an afterthought. */}
-                  <button type="button" className="landing-role-guide-link" onClick={() => goLogin("taker")}>
-                    Admin or Editor? Log in here
+                      to those two buttons, not an afterthought. Same
+                      landing-btn-outline/landing-btn-sm styling as "Join
+                      a test" on the Test Taker card one column over --
+                      both cards' extra option reads as one consistent
+                      control now, not a text link on one side and a
+                      button on the other. */}
+                  <button type="button" className="landing-btn-outline landing-btn-sm" onClick={() => goLogin("taker")}>
+                    Editor
                   </button>
                   <div className="landing-role-actions">
                     <button className="landing-btn-primary landing-btn-sm" onClick={() => goRegister("creator")}>
@@ -774,17 +779,26 @@ export default function Login() {
                     Create a student account to browse and request tests yourself -- or, if a teacher already
                     registered you, log in with just your name and CNIC instead. No wallet either way.
                   </p>
-                  {/* Invisible, same markup/classes as the Test Creator
-                      card's "Admin or Editor?" button one column over --
-                      this card has no equivalent link, but reserving the
-                      identical height here is what keeps both cards'
-                      Register/Login rows sitting at the same y position.
-                      aria-hidden + tabIndex=-1: a sighted layout trick,
-                      not a real control, so it must not be reachable by
-                      keyboard or announced by a screen reader. */}
-                  <span className="landing-role-guide-link" aria-hidden="true" style={{ visibility: "hidden" }} tabIndex={-1}>
-                    Admin or Editor? Log in here
-                  </span>
+                  {/* Same landing-btn-outline/landing-btn-sm styling as
+                      Login below, and as the Creator card's "Admin or
+                      Editor?" button one column over -- one consistent
+                      control language for every "extra option" slot on
+                      this page. setRole("taker") first, same reason
+                      goLogin("taker") already does it: /login/taker sits
+                      behind RequireRole (App.tsx), which bounces
+                      role===null straight back to /login -- navigating
+                      there directly would silently fail for exactly the
+                      visitor this button is for. */}
+                  <button
+                    type="button"
+                    className="landing-btn-outline landing-btn-sm"
+                    onClick={() => {
+                      setRole("taker");
+                      navigate("/login/taker");
+                    }}
+                  >
+                    Join a test
+                  </button>
                   <div className="landing-role-actions">
                     <button className="landing-btn-primary landing-btn-sm" onClick={() => goRegister("taker")}>
                       Register

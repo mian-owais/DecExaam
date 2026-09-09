@@ -7,7 +7,10 @@ import { RoleProvider } from "./role";
 import { StudentAuthProvider } from "./studentAuth";
 import ToastStack from "./components/ToastStack";
 import ErrorBoundary from "./components/ErrorBoundary";
+import { registerServiceWorker } from "./registerServiceWorker";
 import "./App.css";
+
+registerServiceWorker();
 
 // The Solana connection/wallet providers deliberately are *not* here --
 // they hang off a route instead (see SolanaProviders.tsx), so the routes

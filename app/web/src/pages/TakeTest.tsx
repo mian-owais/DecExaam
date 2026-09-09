@@ -9,16 +9,24 @@ import { useLocalClock, useTestSessionState } from "../hooks";
 import { useLog } from "../log";
 import { bytesEqual, canonicalizeAnswer, decodeAnswer } from "../answerKey";
 import { decryptPaper } from "../paperCrypto";
-import { describeError, sendInBatches, sha256, statusLabel } from "../solana";
+import { anchorErrorCode, describeError, sendInBatches, sha256, statusLabel } from "../solana";
 import { storage } from "../storage";
 import { ensureStudentFunded, programForStudent, sweepUnusedFunds, walletForStudent } from "../studentIdentity";
 import {
   deriveStudentKeypair,
-  fetchRegistration,
+  fetchRegistrationOrThrow,
   resolveStudentLogin,
   type StudentRegistrationAccount,
 } from "../rollNumber";
 import { emptyRawAnswer, Question, RawAnswer } from "../questionTypes";
+import { useOnlineStatus } from "../useOnlineStatus";
+import { clearExamAnswers, loadExamAnswers, saveExamAnswer } from "../examAnswerStore";
+import {
+  clearPendingSubmission,
+  loadPendingSubmission,
+  markPendingSubmission,
+  type PendingSubmissionReason,
+} from "../examSubmissionStore";
 
 function parseRoll(value: string): number | null {
   const n = parseInt(value, 10);
@@ -77,6 +85,15 @@ export default function TakeTest() {
   const [checking, setChecking] = useState(false);
   const [registration, setRegistration] = useState<StudentRegistrationAccount | null>(null);
   const [studentKeypair, setStudentKeypair] = useState<Keypair | null>(null);
+  // Distinct from "checked, and genuinely not registered" -- a network
+  // failure while checking must never render the same "not registered"
+  // message a real absence would, or a genuinely-offline student reading
+  // it would reasonably conclude they need their teacher's help when they
+  // just need their connection back. See fetchRegistrationOrThrow's own
+  // doc comment for why this needs a separate function from the one
+  // ResultsPage.tsx/CertificatePage.tsx already depend on.
+  const [registrationCheckFailed, setRegistrationCheckFailed] = useState(false);
+  const onlineStatus = useOnlineStatus();
 
   /**
    * A student never learns their own roll number -- only their name and
@@ -115,17 +132,38 @@ export default function TakeTest() {
     if (!sessionPda || activeRoll === null) {
       setRegistration(null);
       setStudentKeypair(null);
+      setRegistrationCheckFailed(false);
       return;
     }
+    let cancelled = false;
     setChecking(true);
-    Promise.all([fetchRegistration(sessionPda, activeRoll), deriveStudentKeypair(sessionPda, activeRoll)])
+    setRegistrationCheckFailed(false);
+    Promise.all([fetchRegistrationOrThrow(sessionPda, activeRoll), deriveStudentKeypair(sessionPda, activeRoll)])
       .then(([reg, kp]) => {
+        if (cancelled) return;
         setRegistration(reg);
         setStudentKeypair(reg ? kp : null);
       })
-      .catch((err) => log(`error: ${describeError(err)}`))
-      .finally(() => setChecking(false));
-  }, [sessionPda, activeRoll, log]);
+      .catch(() => {
+        // A thrown (not "does not exist") error here means the fetch
+        // itself failed -- almost always offline, sometimes a transient
+        // RPC hiccup. Either way this is retried automatically the
+        // moment `onlineStatus` flips back to "online" below, so this
+        // effect doesn't need its own retry loop -- it only needs to not
+        // report a false "not registered" in the meantime.
+        if (!cancelled) setRegistrationCheckFailed(true);
+      })
+      .finally(() => {
+        if (!cancelled) setChecking(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // Re-runs on every reconnect (onlineStatus flips to "online"), not
+    // just when sessionPda/activeRoll change -- that's what turns a
+    // failed check on page load while offline into an automatic retry
+    // rather than a permanent false negative.
+  }, [sessionPda, activeRoll, onlineStatus, log]);
 
   const program = useMemo(() => (studentKeypair ? programForStudent(studentKeypair) : null), [studentKeypair]);
   const { session, submission, now } = useTestSessionState(sessionPda, studentKeypair?.publicKey ?? null);
@@ -133,6 +171,15 @@ export default function TakeTest() {
   // Smooth 1s countdown between the (once-a-minute) chain-clock syncs --
   // see useLocalClock.
   const localNow = useLocalClock(now);
+
+  // Mirrors examSubmissionStore's localStorage entry in React state --
+  // the store itself isn't reactive, so the status indicator needs this
+  // to know when a pending submission appears/clears without polling.
+  const [pendingReason, setPendingReason] = useState<PendingSubmissionReason | null>(null);
+  useEffect(() => {
+    if (!sessionPda) return;
+    setPendingReason(loadPendingSubmission(sessionPda)?.reason ?? null);
+  }, [sessionPda]);
 
   const [funded, setFunded] = useState(false);
   const [questions, setQuestions] = useState<Question[] | null>(null);
@@ -184,16 +231,37 @@ export default function TakeTest() {
       .catch((err) => log(`error: failed to load question paper: ${describeError(err)}`));
   }, [session, questions, paperHashMismatch, log]);
 
+  // Seeds each question from whichever of {last on-chain write, local
+  // offline cache} is actually newer for THAT question -- not "local
+  // always wins" or "chain always wins" for the whole record. A local
+  // edit made after the last successful sync must survive a reload
+  // during an outage; but comparing one scalar timestamp for the whole
+  // answer set can't tell "Q5 was edited offline after the cache was
+  // last written" apart from "Q3 was saved on-chain after that", when
+  // both can be true for the same record at once. CandidateSubmission's
+  // own per-question `timestamps` (elapsed seconds since start_time,
+  // written by every submitAnswer call) is what makes a like-for-like
+  // per-question comparison possible.
   useEffect(() => {
-    if (!questions || initialized.current) return;
+    if (!questions || initialized.current || !sessionPda || activeRoll === null) return;
     initialized.current = true;
+    const local = loadExamAnswers(sessionPda, activeRoll);
+    const startTimeMs = session ? session.startTime.toNumber() * 1000 : null;
     setAnswers(
       questions.map((q, i) => {
-        const saved = submission?.answers[i];
-        return saved && saved.length > 0 ? decodeAnswer(q, new Uint8Array(saved)) : emptyRawAnswer(q);
+        const savedBytes = submission?.answers[i];
+        const chainAnswer = savedBytes && savedBytes.length > 0 ? decodeAnswer(q, new Uint8Array(savedBytes)) : null;
+        const chainUpdatedAtMs =
+          chainAnswer && startTimeMs !== null && submission ? startTimeMs + submission.timestamps[i].toNumber() * 1000 : null;
+        const localAnswer = local?.answers[i] ?? null;
+        const localUpdatedAtMs = local?.answerUpdatedAtMs[i] ?? null;
+        if (localAnswer && (chainUpdatedAtMs === null || (localUpdatedAtMs ?? 0) > chainUpdatedAtMs)) {
+          return localAnswer;
+        }
+        return chainAnswer ?? emptyRawAnswer(q);
       })
     );
-  }, [questions, submission]);
+  }, [questions, submission, session, sessionPda, activeRoll]);
 
   const startTimeNum = session ? session.startTime.toNumber() : null;
   const durationNum = session ? session.durationSeconds.toNumber() : null;
@@ -211,6 +279,25 @@ export default function TakeTest() {
   // clicked through the gate yet.
   const examActive = !!session?.isUnlocked && !locked && !examOver;
 
+  // The five states requested, derived rather than tracked as their own
+  // state -- each is fully determined by values already computed above,
+  // so there's nothing to keep in sync separately. Priority order
+  // matters: a locked (confirmed-on-chain) submission always wins over
+  // whatever the connection happens to be doing at that instant, and a
+  // pending submission takes priority over the generic answer-saving
+  // indicator below it.
+  const connectionStatus: { icon: string; label: string; tone: "success" | "warning" | "accent" } = locked
+    ? { icon: "✅", label: "Submission synced", tone: "success" }
+    : pendingReason !== null
+      ? onlineStatus === "offline"
+        ? { icon: "⚠️", label: "Submission pending -- waiting for connection", tone: "warning" }
+        : { icon: "🔄", label: "Reconnecting -- syncing", tone: "accent" }
+      : onlineStatus === "offline"
+        ? { icon: "🟠", label: "Offline -- answers saved locally", tone: "warning" }
+        : busy
+          ? { icon: "🔄", label: "Syncing", tone: "accent" }
+          : { icon: "🟢", label: "Online -- synced", tone: "success" };
+
   // The one notification this page still surfaces during an active test:
   // a single reminder to submit once time is genuinely running out, at the
   // same 60s mark that already turns the on-screen timer red (see
@@ -227,16 +314,44 @@ export default function TakeTest() {
     }
   }, [examActive, secondsLeft, log]);
 
+  // A real mutex, not just the `busy` display flag below -- `busy` is
+  // React state (async, batched) and was never actually checked inside
+  // flushUnsavedAnswers/handleSubmitTest themselves, so two of the (now)
+  // six call paths that can trigger a save/submit -- manual "Save all",
+  // manual submit, the integrity-violation auto-submit, the
+  // deadline-reached watcher, and the two new reconnect-triggered paths
+  // below -- could already run concurrently and independently resend the
+  // same dirty answers. Harmless on-chain (submitAnswer upserts), but not
+  // free: fundingConfig.ts sizes a student's entire funded wallet against
+  // a worst-case "120 answers + 1 submit + 30% headroom" budget that
+  // already assumes zero waste -- a flapping connection firing duplicate
+  // auto-flushes could exhaust it mid-exam. A REF is checked synchronously
+  // (unlike state), so this is a real guard, not a debounce.
+  const opInProgress = useRef(false);
+  const runExclusive = async (fn: () => Promise<void>) => {
+    if (opInProgress.current) {
+      log("info: already syncing -- please wait a moment", { silent: true });
+      return;
+    }
+    opInProgress.current = true;
+    setBusy(true);
+    try {
+      await fn();
+    } finally {
+      opInProgress.current = false;
+      setBusy(false);
+    }
+  };
+
   // Below reference sessionPda/studentKeypair before the component's own
   // "invalid session"/"no roll entered yet" early returns (further down)
   // would otherwise narrow them to non-null -- every hook in this
   // component must run unconditionally on every render (React's Rules of
   // Hooks), so hooks can't be declared after an early return. Each guard
   // clause re-establishes the same non-null narrowing locally instead.
-  const handleSave = async (index: number) => {
-    if (!answers || !program || !studentKeypair || !sessionPda) return;
-    setBusy(true);
-    try {
+  const handleSave = (index: number) =>
+    runExclusive(async () => {
+      if (!answers || !program || !studentKeypair || !sessionPda) return;
       const bytes = canonicalizeAnswer(answers[index]);
       await program.methods
         .submitAnswer(index, Buffer.from(bytes))
@@ -250,12 +365,7 @@ export default function TakeTest() {
       if (questions && index < questions.length - 1) {
         setCurrentIndex(index + 1);
       }
-    } catch (err) {
-      log(`error: ${describeError(err)}`);
-    } finally {
-      setBusy(false);
-    }
-  };
+    }).catch((err) => log(`error: ${describeError(err)}`));
 
   // Every answered-but-not-yet-on-chain question, compared against
   // `submission.answers` the same way the "unsaved changes" badge already
@@ -277,7 +387,10 @@ export default function TakeTest() {
   // Batches every unsaved answer into as few transactions as possible (via
   // sendInBatches, the same helper RegisterStudents.tsx uses) instead of
   // one submitAnswer per question -- a 120-question exam answered end-to-
-  // end and saved once collapses from 120 signatures to ~12.
+  // end and saved once collapses from 120 signatures to ~12. Note this
+  // does NOT go through runExclusive itself -- it's a plain helper called
+  // BY every exclusive operation below (handleSaveAll, attemptSubmit),
+  // which already hold the mutex by the time they call it.
   const flushUnsavedAnswers = async (): Promise<number> => {
     if (!program || !studentKeypair || !sessionPda) return 0;
     const dirty = collectUnsavedAnswers();
@@ -295,9 +408,8 @@ export default function TakeTest() {
     return dirty.length;
   };
 
-  const handleSaveAll = async () => {
-    setBusy(true);
-    try {
+  const handleSaveAll = () =>
+    runExclusive(async () => {
       const count = await flushUnsavedAnswers();
       log(
         count > 0
@@ -305,12 +417,7 @@ export default function TakeTest() {
           : "info: nothing to save -- every answered question is already saved",
         { silent: true }
       );
-    } catch (err) {
-      log(`error: ${describeError(err)}`);
-    } finally {
-      setBusy(false);
-    }
-  };
+    }).catch((err) => log(`error: ${describeError(err)}`));
 
   // Pure local navigation -- no save, no on-chain write. Nothing typed but
   // unsaved is lost (it stays in `answers` state, same as clicking a number
@@ -321,20 +428,67 @@ export default function TakeTest() {
     setCurrentIndex((i) => Math.min(i + 1, questions.length - 1));
   };
 
-  const handleSubmitTest = async () => {
+  /**
+   * The one place submitTest is actually attempted, from ALL FOUR
+   * triggers (manual button, integrity-violation auto-submit, the
+   * deadline-reached watcher, and a reconnect retrying a previously-
+   * queued attempt) -- each just calls this with a different `reason`,
+   * used only for the local pending-submission record so the status UI
+   * can say why a submission is pending.
+   *
+   * Deliberately does NOT bail out if `flushUnsavedAnswers` throws
+   * `ExamWindowClosed` specifically: that means some stale, now-past-
+   * deadline local edit was rejected -- expected exactly when this fires
+   * right at/after the deadline or on a reconnect that arrives late.
+   * Everything else already validly on-chain can still be safely locked,
+   * so this proceeds to submitTest regardless. A prior version of this
+   * logic (reusing the old handleSubmitTest verbatim for retries) bailed
+   * out entirely on that same error, leaving a submission permanently
+   * unlocked through no fault of the student's.
+   *
+   * The submitTest result is classified by error TYPE, not just success/
+   * failure, via solana.ts's anchorErrorCode:
+   *  - AlreadyLocked -> treated as success (an earlier attempt already
+   *    landed -- exactly "reconnect after an offline submission that
+   *    secretly already went through").
+   *  - any other AnchorError (e.g. SessionNotUnlocked, if a teacher ended
+   *    the exam while this was queued) -> permanent failure, surfaced
+   *    and never retried -- retrying it forever would show "pending"
+   *    indefinitely for something that can never succeed.
+   *  - anything else (no error code) -> a real network failure; the
+   *    pending marker is kept so the next reconnect tries again.
+   */
+  const attemptSubmit = async (reason: PendingSubmissionReason) => {
     if (!program || !studentKeypair || !sessionPda) return;
-    setBusy(true);
+    // Wrap the store writes so the status UI's React state (pendingReason,
+    // which the localStorage-backed store itself can't push updates for)
+    // never drifts from what's actually persisted.
+    const markPending = () => {
+      markPendingSubmission(sessionPda, reason);
+      setPendingReason(reason);
+    };
+    const clearPending = () => {
+      clearPendingSubmission(sessionPda);
+      setPendingReason(null);
+    };
     try {
-      // Flush anything answered-but-unsaved first -- otherwise submitting
-      // straight away silently locks in only whatever was individually
-      // saved already, discarding any in-progress edits on the current
-      // question or answers a "save at the end" student never clicked
-      // "Save answer" for one at a time.
       await flushUnsavedAnswers();
+    } catch (err) {
+      const code = anchorErrorCode(err);
+      if (code !== "ExamWindowClosed") {
+        if (!code) markPending();
+        log(`error: ${describeError(err)}`);
+        return;
+      }
+      // else: fall through to attempt the lock anyway -- see doc comment.
+    }
+    try {
       await program.methods
         .submitTest()
         .accounts({ candidate: studentKeypair.publicKey, testSession: sessionPda })
         .rpc();
+      clearPending();
+      clearExamAnswers(sessionPda);
       log("test submitted and locked", { silent: true });
       // Nothing left for this keypair to ever sign again -- return whatever
       // funding headroom wasn't spent instead of leaving it stranded, back
@@ -344,19 +498,77 @@ export default function TakeTest() {
       // submission into a reported failure.
       if (session) sweepUnusedFunds(studentKeypair, session.authority);
     } catch (err) {
+      const code = anchorErrorCode(err);
+      if (code === "AlreadyLocked") {
+        clearPending();
+        clearExamAnswers(sessionPda);
+        log("test submitted and locked", { silent: true });
+        return;
+      }
+      if (code) {
+        clearPending();
+        log(`error: ${describeError(err)} -- this submission could not be completed`);
+        return;
+      }
+      markPending();
       log(`error: ${describeError(err)}`);
-    } finally {
-      setBusy(false);
     }
   };
 
+  const handleSubmitTest = () => runExclusive(() => attemptSubmit("manual"));
+
   // Kept fresh every render so the event listeners below (registered once
   // per examActive transition, not every render) always call the current
-  // handleSubmitTest -- which itself closes over the current program/
+  // attemptSubmit -- which itself closes over the current program/
   // studentKeypair -- instead of a stale one from whenever the listener
-  // was first attached.
-  const handleSubmitTestRef = useRef(handleSubmitTest);
-  handleSubmitTestRef.current = handleSubmitTest;
+  // was first attached. A separate ref from handleSubmitTest (the manual-
+  // click path) since this one needs its own "integrity-violation" reason
+  // recorded, not "manual", if the network isn't there to send it.
+  const autoSubmitRef = useRef(() => runExclusive(() => attemptSubmit("integrity-violation")));
+  autoSubmitRef.current = () => runExclusive(() => attemptSubmit("integrity-violation"));
+
+  // Requirement: if the exam window ends while the student is offline,
+  // finalize the locally-stored attempt automatically rather than
+  // leaving it to the student to notice and click Submit -- fires once
+  // (the ref guards against every subsequent render with examOver still
+  // true re-triggering it) the moment the countdown reaches zero,
+  // regardless of whether the network is there to send it right now:
+  // attemptSubmit's own classification (above) is what decides whether
+  // that's a "keep retrying" or "already handled" outcome.
+  const deadlineSubmitTriggered = useRef(false);
+  useEffect(() => {
+    if (!examOver || locked || deadlineSubmitTriggered.current) return;
+    deadlineSubmitTriggered.current = true;
+    runExclusive(() => attemptSubmit("deadline-reached"));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runExclusive/attemptSubmit close over
+    // this render's program/studentKeypair/sessionPda, which is exactly what should fire here.
+  }, [examOver, locked]);
+
+  // The actual reconnection response: on every offline -> online
+  // transition, flush anything answered-but-unsaved, then retry a
+  // previously-queued submission if one exists. Guarded by the same
+  // mutex as every other trigger (runExclusive), and re-checks
+  // `loadPendingSubmission` fresh each time rather than closing over a
+  // possibly-stale `pendingReason` -- this can fire from a cold mount
+  // (a student reopening the browser already online after being offline
+  // when they closed it) where React state hasn't had a chance to seed
+  // yet, but the localStorage record has.
+  const wasOffline = useRef(onlineStatus === "offline");
+  useEffect(() => {
+    const cameBackOnline = wasOffline.current && onlineStatus === "online";
+    wasOffline.current = onlineStatus === "offline";
+    if (!cameBackOnline || !sessionPda) return;
+    runExclusive(async () => {
+      const pending = loadPendingSubmission(sessionPda);
+      if (pending) {
+        await attemptSubmit(pending.reason);
+      } else {
+        const count = await flushUnsavedAnswers();
+        if (count > 0) log(`synced ${count} answer${count === 1 ? "" : "s"}`, { silent: true });
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- same reasoning as the effect above.
+  }, [onlineStatus, sessionPda]);
 
   const enterFullscreen = async () => {
     try {
@@ -399,7 +611,7 @@ export default function TakeTest() {
       setViolations(count);
       if (count >= MAX_INTEGRITY_VIOLATIONS) {
         log(`error: ${reason} (${count}/${MAX_INTEGRITY_VIOLATIONS}) -- auto-submitting your test`);
-        handleSubmitTestRef.current();
+        autoSubmitRef.current();
       } else {
         log(
           `warning: ${reason} (${count}/${MAX_INTEGRITY_VIOLATIONS}) -- ${MAX_INTEGRITY_VIOLATIONS - count} more will auto-submit your test`
@@ -491,7 +703,20 @@ export default function TakeTest() {
         </form>
         {checking && <p className="hint">checking your registration...</p>}
         {loginError && <p className="hint error">{loginError}</p>}
-        {!checking && !loginError && activeRoll !== null && !registration && (
+        {/* Distinct from the real "not registered" message below --
+            registrationCheckFailed means the check itself couldn't run
+            (almost always offline), not that it ran and found nothing.
+            Retries automatically the moment onlineStatus flips back to
+            "online" (see the mount effect above), so this is the only
+            thing shown while that's pending -- never the false negative
+            a genuinely offline student would otherwise see. */}
+        {!checking && registrationCheckFailed && activeRoll !== null && (
+          <p className="hint error">
+            Couldn't check your registration -- you may be offline. This will retry automatically once your
+            connection is back.
+          </p>
+        )}
+        {!checking && !registrationCheckFailed && !loginError && activeRoll !== null && !registration && (
           <p className="hint error">
             Roll number {activeRoll} isn't registered for this test. Ask your teacher to register you, then try
             again.
@@ -521,7 +746,16 @@ export default function TakeTest() {
             sidebar link already says, so repeating it here told a student
             nothing about which exam they were looking at. Falls back while
             the session is still loading. */}
-        <h2>{session?.name || "Take test"}</h2>
+        <div className="row wrap" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
+          <h2 style={{ margin: 0 }}>{session?.name || "Take test"}</h2>
+          {/* Persistent but unobtrusive -- a badge in the header, not a
+              banner or a toast (log.tsx's toasts auto-dismiss after
+              4.5s, which is wrong for something that needs to stay
+              visible for as long as the underlying state does). */}
+          <Badge tone={connectionStatus.tone}>
+            {connectionStatus.icon} {connectionStatus.label}
+          </Badge>
+        </div>
         <p className="mono">{sessionPda.toBase58()}</p>
         <p className="hint">
           {registration?.name} (Roll No. {activeRoll}) -- {funded ? "ready" : "setting up..."}, no wallet needed.
@@ -613,7 +847,17 @@ export default function TakeTest() {
               question={questions[currentIndex]}
               answer={answers[currentIndex]}
               disabled={!canAnswer || busy}
-              onChange={(a) => setAnswers((prev) => prev && prev.map((old, i) => (i === currentIndex ? a : old)))}
+              onChange={(a) => {
+                setAnswers((prev) => prev && prev.map((old, i) => (i === currentIndex ? a : old)));
+                // Persisted on every change, not only on save -- this is
+                // what survives a reload/outage before "Save answer" or
+                // "Save all" ever reaches the chain. Never depends on
+                // that network call succeeding first, per this feature's
+                // own requirement.
+                if (sessionPda && activeRoll !== null && questions) {
+                  saveExamAnswer(sessionPda, activeRoll, currentIndex, a, questions.length);
+                }
+              }}
             />
             <div className="row wrap exam-actions" style={{ marginTop: 12 }}>
               <button disabled={!canAnswer || busy} onClick={() => handleSave(currentIndex)}>

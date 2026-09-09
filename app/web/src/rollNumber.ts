@@ -174,6 +174,33 @@ export async function fetchRegistration(
   }
 }
 
+/**
+ * Same fetch as `fetchRegistration`, but tells "genuinely not registered"
+ * apart from "the fetch itself failed" instead of collapsing both into
+ * `null` -- Anchor's own `.fetch()` throws a plain `Error("Account does
+ * not exist or has no data ...")` for a real absence, which is a
+ * different failure than an RPC/network error (a different message, and
+ * typically a different Error subclass entirely, e.g. a fetch-level
+ * TypeError). Used only by TakeTest.tsx, whose reload/offline handling
+ * needs to distinguish "you aren't registered" (a real, actionable
+ * message) from "we can't tell right now, you might be offline" (retry
+ * once reconnected) -- `fetchRegistration`'s existing null-always
+ * contract is left untouched since ResultsPage.tsx/CertificatePage.tsx/
+ * resolveStudentLogin above all depend on it never rejecting.
+ */
+export async function fetchRegistrationOrThrow(
+  sessionPda: PublicKey,
+  rollNumber: number
+): Promise<StudentRegistrationAccount | null> {
+  try {
+    const acc = await readOnlyProgram.account.studentRegistration.fetch(rosterPda(sessionPda, rollNumber));
+    return acc as unknown as StudentRegistrationAccount;
+  } catch (err) {
+    if (err instanceof Error && /does not exist/i.test(err.message)) return null;
+    throw err;
+  }
+}
+
 /** Lists every student registered for a session, ordered by roll number. */
 export async function listRegistrations(sessionPda: PublicKey): Promise<StudentRegistrationAccount[]> {
   const accounts = await readOnlyProgram.account.studentRegistration.all([

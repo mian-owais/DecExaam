@@ -776,12 +776,27 @@
 
 .landing .landing-btn-primary,
 .landing .landing-btn-outline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 120px;
   padding: 12px 24px;
   font-size: var(--l-text-sm);
   transition: transform 0.18s var(--l-ease), box-shadow 0.18s var(--l-ease), border-color 0.18s var(--l-ease),
     background-color 0.18s var(--l-ease);
   position: relative;
   overflow: hidden;
+}
+
+/* Keyboard focus only (a mouse click never triggers :focus-visible) --
+   the same ring recipe .landing-cost-field's own inputs already use, so
+   every focusable control on this page shares one focus language rather
+   than falling back to each browser's own default (which varies, and on
+   some browsers is nearly invisible against this page's light bands). */
+.landing .landing-btn-primary:focus-visible,
+.landing .landing-btn-outline:focus-visible {
+  outline: 2px solid var(--l-accent);
+  outline-offset: 2px;
 }
 
 /*
@@ -800,7 +815,13 @@
 .landing .landing-btn-primary {
   background: var(--l-accent-gradient);
   color: var(--l-dark);
-  border: 1px solid transparent;
+  /* 2px, matching .landing-btn-outline's own border below -- a 1px vs 2px
+     mismatch here was the actual cause of Register (primary) and Login
+     (outline) rendering two pixels apart in height despite sharing every
+     other sizing property, since box-sizing doesn't reclaim border width
+     when neither button has an explicit height. Transparent, so it's
+     invisible at rest and only ever matters for this shared math. */
+  border: 2px solid transparent;
   font-size: var(--l-text-md);
   padding: 14px 28px;
   box-shadow: var(--l-shadow-cta);
@@ -817,10 +838,10 @@
 }
 
 .landing .landing-btn-outline {
-  /* inline-flex/align-items/text-decoration make this safe on an <a> too
+  /* display/align-items/justify-content now live on the shared rule
+     above (both button types need them equally) -- text-decoration is
+     the one still needed only here, to keep this safe on an <a> too
      (e.g. Guide.tsx's "Back to home"), not just its original <button> use. */
-  display: inline-flex;
-  align-items: center;
   text-decoration: none;
   background: transparent;
   color: var(--l-ink);
@@ -832,6 +853,11 @@
   background: var(--l-accent-lighter);
   border-color: #4f5bdb;
   box-shadow: var(--l-shadow-ring-hover);
+}
+
+.landing .landing-btn-outline:active {
+  background: var(--l-accent-lighter);
+  transform: translateY(1px);
 }
 
 /* --l-ink is a dark, near-black token meant for this page's light bands --
@@ -2083,7 +2109,21 @@
 
 .landing-role-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
+}
+
+/* Register and Login split the row evenly (equal width, not just equal
+   height) instead of each shrink-wrapping to its own label length --
+   "Register" and "Login" sit at noticeably different natural widths
+   otherwise, which read as uneven even once height matched. Wraps to a
+   stacked, still-centered pair on a card narrow enough that two
+   120px-minimum buttons plus the row's own gap can't fit side by side
+   (flex-wrap above already handles the mechanics; this just keeps them
+   balanced whichever way it lays out). */
+.landing-role-actions .landing-btn-primary,
+.landing-role-actions .landing-btn-outline {
+  flex: 1 1 0;
 }
 
 .landing-role-guide-link {

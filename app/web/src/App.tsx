@@ -1,5 +1,7 @@
 import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
+import { useWallet } from "@solana/wallet-adapter-react";
+import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
 import RouteFallback from "./components/RouteFallback";
 import { useRole } from "./role";
 import { useStudentAuth } from "./studentAuth";
@@ -95,14 +97,43 @@ function RequireCreator({ children }: { children: ReactNode }) {
  * specific button click.
  */
 function RequireApprovedCreator({ children }: { children: ReactNode }) {
+  const { publicKey } = useWallet();
   const { status, checking, error, checkStatus } = useCreatorAuth();
 
+  // Gated on publicKey, not just status/checking: checkStatus() ->
+  // ensureTeacherSession() throws synchronously ("connect a wallet
+  // first") when no wallet is connected yet, which used to fire on
+  // every mount/re-render regardless -- since checkStatus is a fresh
+  // closure every CreatorAuthProvider render, that turned into a tight
+  // retry loop that never left status===null, so the render below (see
+  // its own comment) spun on RouteFallback forever with no wallet-connect
+  // prompt ever shown. Also excludes `error`: once one attempt has
+  // failed for any reason, wait for the explicit retry on /login/creator
+  // (CreatorLogin.tsx's "Continue" button) instead of auto-retrying.
   useEffect(() => {
-    if (status === null && !checking) checkStatus().catch(() => {});
-  }, [status, checking, checkStatus]);
+    if (publicKey && status === null && !checking && !error) checkStatus().catch(() => {});
+  }, [publicKey, status, checking, error, checkStatus]);
 
+  if (!publicKey) {
+    return (
+      <section className="card">
+        <h2>Connect your wallet</h2>
+        <p className="hint">Connect the wallet you use to create tests to continue.</p>
+        <div className="row wrap" style={{ margin: "14px 0" }}>
+          <WalletMultiButton />
+        </div>
+      </section>
+    );
+  }
+  // `error` must be checked before `status === null` -- a failed
+  // checkStatus() (e.g. a declined signature) sets error but leaves
+  // status at null forever, since nothing else ever sets it. Checking
+  // status first made this branch dead code and rendered RouteFallback
+  // forever instead of bouncing to /login/creator, where CreatorLogin.tsx
+  // already surfaces the error and offers a retry.
+  if (error) return <Navigate to="/login/creator" replace />;
   if (status === null || checking) return <RouteFallback />;
-  if (error || status !== "approved") return <Navigate to="/login/creator" replace />;
+  if (status !== "approved") return <Navigate to="/login/creator" replace />;
   return <>{children}</>;
 }
 
