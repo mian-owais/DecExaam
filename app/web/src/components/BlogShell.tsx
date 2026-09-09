@@ -10,32 +10,34 @@ import "../pages/Login.css";
  * sidebar/topbar Layout, or PublicLayout's own bespoke minimal header,
  * neither of which this page needs).
  *
- * The nav sits in its own `.landing` div rather than wrapping `children`
- * too: `.landing-nav`'s colors resolve from custom properties (--l-dark,
- * --l-accent, ...) that only exist inside `.landing`'s own rule, but
- * `.landing` also sets `.landing a { color: inherit }`, which would
- * recolor every link in the post grid/markdown body if it wrapped the
- * blog content as well. `<main className="app">` reproduces the
- * max-width/padding that PublicLayout/Layout normally provide around
- * `.card` content, which this page no longer gets now that it's a
- * standalone route outside both.
+ * `children` sits INSIDE the same `.landing` div as the nav, not as a
+ * sibling after it -- `.landing` isn't just a color-token scope, it also
+ * sets `min-height: 100vh` and a `background`, meant to size the whole
+ * page. Splitting it off to wrap only the nav left that 100vh-tall,
+ * blog-colored background sitting empty above `.app`'s own separate box,
+ * which is exactly the large gap this was fixing. `.landing a { color:
+ * inherit }` doesn't fight the blog's own link colors either way:
+ * `.blog-index-card` already sets `color: inherit` itself, and
+ * `.blog-body-content a` sets an explicit color with higher specificity
+ * (two classes vs. `.landing a`'s one class + element), so it still wins.
+ * `<main className="app">` reproduces the max-width/padding that
+ * PublicLayout/Layout normally provide around `.card` content, which
+ * this page no longer gets now that it's a standalone route outside both.
  */
 export default function BlogShell({ children }: { children: ReactNode }) {
   return (
-    <>
-      <div className="landing">
-        <nav className="landing-nav">
-          <div className="landing-nav-inner">
-            <Link to="/login" className="landing-logo" style={{ textDecoration: "none" }}>
-              <span className="landing-logo-mark">D</span>DecExam
-            </Link>
-            <Link to="/login" className="landing-btn-outline landing-btn-sm">
-              Back to home
-            </Link>
-          </div>
-        </nav>
-      </div>
+    <div className="landing">
+      <nav className="landing-nav">
+        <div className="landing-nav-inner">
+          <Link to="/login" className="landing-logo" style={{ textDecoration: "none" }}>
+            <span className="landing-logo-mark">D</span>DecExam
+          </Link>
+          <Link to="/login" className="landing-btn-outline landing-btn-sm">
+            Back to home
+          </Link>
+        </div>
+      </nav>
       <main className="app">{children}</main>
-    </>
+    </div>
   );
 }
