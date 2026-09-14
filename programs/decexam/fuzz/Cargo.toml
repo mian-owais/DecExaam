@@ -1,0 +1,63 @@
+[package]
+name = "decexam-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+# The root Cargo.toml's `members = ["programs/*"]` glob is one level deep,
+# so it doesn't sweep this nested crate in -- but Cargo still auto-detects
+# the parent workspace file and refuses to build without either being
+# listed as a member or declaring itself independent. An empty [workspace]
+# table here does the latter, entirely within this directory: no edit to
+# the root Cargo.toml needed, and this crate's own (much heavier,
+# fuzzing-only) dependency tree never touches the real program's build.
+[workspace]
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+arbitrary = { version = "1", features = ["derive"] }
+anchor-lang = "1.1.2"
+borsh = "1"
+
+[dependencies.decexam]
+path = ".."
+
+# overflow-checks is the whole point of this workspace: TestSession::
+# space_for and friends do their arithmetic in plain usize/u8 with no
+# checked_add/checked_mul, and the root workspace's own [profile.release]
+# already turns overflow into a panic for exactly this reason -- mirrored
+# here since cargo-fuzz builds its own separate profile.
+[profile.release]
+debug-assertions = true
+overflow-checks = true
+
+[[bin]]
+name = "space_for_test_session"
+path = "fuzz_targets/space_for_test_session.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "space_for_student_registration"
+path = "fuzz_targets/space_for_student_registration.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "space_for_candidate_submission"
+path = "fuzz_targets/space_for_candidate_submission.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "answer_key_borsh_roundtrip"
+path = "fuzz_targets/answer_key_borsh_roundtrip.rs"
+test = false
+doc = false
+bench = false
