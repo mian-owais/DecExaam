@@ -16,6 +16,7 @@ import {
   deriveStudentKeypair,
   fetchRegistrationOrThrow,
   resolveStudentLogin,
+  rosterPda,
   type StudentRegistrationAccount,
 } from "../rollNumber";
 import { emptyRawAnswer, Question, RawAnswer } from "../questionTypes";
@@ -351,11 +352,11 @@ export default function TakeTest() {
   // clause re-establishes the same non-null narrowing locally instead.
   const handleSave = (index: number) =>
     runExclusive(async () => {
-      if (!answers || !program || !studentKeypair || !sessionPda) return;
+      if (!answers || !program || !studentKeypair || !sessionPda || activeRoll === null) return;
       const bytes = canonicalizeAnswer(answers[index]);
       await program.methods
         .submitAnswer(index, Buffer.from(bytes))
-        .accounts({ candidate: studentKeypair.publicKey, testSession: sessionPda })
+        .accounts({ registration: rosterPda(sessionPda, activeRoll) })
         .rpc();
       // Silent: this fires once per saved answer, up to once per question --
       // routine confirmation, not something worth interrupting the screen
@@ -392,7 +393,7 @@ export default function TakeTest() {
   // BY every exclusive operation below (handleSaveAll, attemptSubmit),
   // which already hold the mutex by the time they call it.
   const flushUnsavedAnswers = async (): Promise<number> => {
-    if (!program || !studentKeypair || !sessionPda) return 0;
+    if (!program || !studentKeypair || !sessionPda || activeRoll === null) return 0;
     const dirty = collectUnsavedAnswers();
     if (dirty.length === 0) return 0;
     const wallet = walletForStudent(studentKeypair);
@@ -400,7 +401,7 @@ export default function TakeTest() {
       dirty.map(({ index, bytes }) =>
         program.methods
           .submitAnswer(index, Buffer.from(bytes))
-          .accounts({ candidate: studentKeypair.publicKey, testSession: sessionPda })
+          .accounts({ registration: rosterPda(sessionPda, activeRoll) })
           .instruction()
       )
     );
@@ -459,7 +460,7 @@ export default function TakeTest() {
    *    pending marker is kept so the next reconnect tries again.
    */
   const attemptSubmit = async (reason: PendingSubmissionReason) => {
-    if (!program || !studentKeypair || !sessionPda) return;
+    if (!program || !studentKeypair || !sessionPda || activeRoll === null) return;
     // Wrap the store writes so the status UI's React state (pendingReason,
     // which the localStorage-backed store itself can't push updates for)
     // never drifts from what's actually persisted.
@@ -485,7 +486,7 @@ export default function TakeTest() {
     try {
       await program.methods
         .submitTest()
-        .accounts({ candidate: studentKeypair.publicKey, testSession: sessionPda })
+        .accounts({ registration: rosterPda(sessionPda, activeRoll) })
         .rpc();
       clearPending();
       clearExamAnswers(sessionPda);

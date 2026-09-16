@@ -8,7 +8,15 @@ pub mod state;
 use instructions::*;
 use state::QuestionAnswerKey;
 
-declare_id!("DExzNgkZctaxHEcCFL1haLD6QLR46pic38Uq3nwpcGJc");
+// v2. The previous deployment (DExzNgkZctaxHEcCFL1haLD6QLR46pic38Uq3nwpcGJc)
+// is left alone rather than upgraded in place: `StudentRegistration` gained
+// a `candidate` field, so every registration account written by v1 is both
+// undersized and laid out differently. Upgrading the old address would have
+// left those accounts un-deserializable while their parent sessions still
+// read fine -- a half-broken roster is worse than a clean break. Under a new
+// id the old accounts simply are not ours, and the client finds nothing
+// instead of finding something it cannot parse.
+declare_id!("HEWNPVrsErt39a1tumoF5uqC7NZ8qPiKWtnP2gkfT6q2");
 
 #[program]
 pub mod decexam {
@@ -109,6 +117,14 @@ pub mod decexam {
     /// so there is nothing left to release -- this is purely a time gate.
     pub fn end_test(ctx: Context<EndTest>) -> Result<()> {
         instructions::end_test::handler(ctx)
+    }
+
+    /// Permissionless: records that the reveal window closed with the
+    /// answer key still unrevealed. Takes no signer precisely so that the
+    /// authority whose silence it documents cannot suppress it. Not
+    /// terminal -- a late reveal is still accepted.
+    pub fn mark_reveal_missed(ctx: Context<MarkRevealMissed>) -> Result<()> {
+        instructions::mark_reveal_missed::handler(ctx)
     }
 
     /// Candidate submits (or changes) their answer for any question, in

@@ -39,6 +39,19 @@ pub struct AnswerKeyRevealed {
     pub revealed_at: i64,
 }
 
+/// The answer key was still unrevealed when the reveal window expired.
+/// This event, not `TestSession.status`, is the durable record: the status
+/// field is mutable and a later reveal moves it on to `Completed`, but the
+/// emitted log stays in the ledger permanently and is what `AuditLog`
+/// reconstructs from. Anyone can trigger it, so an authority cannot
+/// suppress evidence of their own silence.
+#[event]
+pub struct RevealMissed {
+    pub test_session: Pubkey,
+    pub deadline: i64,
+    pub marked_at: i64,
+}
+
 #[event]
 pub struct CertificateIssued {
     pub test_session: Pubkey,

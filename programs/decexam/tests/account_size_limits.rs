@@ -121,7 +121,7 @@ fn worst_case_candidate_submission_init_fits_cpi_realloc_limit() {
     );
 
     ctx.unlock_fully();
-    let candidate = ctx.new_candidate();
+    let candidate = ctx.registered_candidate();
     let res = ctx.submit_answer(&candidate, 0, vec![1u8; MAX_ANSWER_BYTES]);
     assert!(
         res.is_ok(),

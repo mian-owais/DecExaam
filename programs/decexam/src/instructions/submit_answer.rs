@@ -58,6 +58,22 @@ pub struct SubmitAnswer<'info> {
 
     pub test_session: Account<'info, TestSession>,
 
+    /// Proves this signer is the candidate registered for this session.
+    ///
+    /// No `seeds` constraint and no `roll_number` argument on purpose:
+    /// `Account<StudentRegistration>` already establishes that this
+    /// account is owned by this program and carries the right
+    /// discriminator, so it can only have been created by
+    /// `register_student`/`self_register_student`. The two `has_one`s then
+    /// pin it to exactly this (session, signer) pair. Re-deriving the PDA
+    /// would prove nothing further and would force a roll number into
+    /// every answer transaction.
+    #[account(
+        has_one = test_session @ DecExamError::RegistrationSessionMismatch,
+        has_one = candidate @ DecExamError::CandidateNotRegistered,
+    )]
+    pub registration: Account<'info, StudentRegistration>,
+
     // Sized to this session's actual question_count and answer_byte_cap,
     // not MAX_QUESTIONS/MAX_ANSWER_BYTES -- this account is paid for by the
     // student, so it's the single largest avoidable cost in the whole

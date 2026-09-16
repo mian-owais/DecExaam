@@ -1,6 +1,7 @@
 mod common;
 
 use decexam::state::{QuestionAnswerKey, TestStatus, MAX_QUESTIONS};
+use solana_keypair::Keypair;
 use solana_signer::Signer;
 
 /// Drives a full exam lifecycle end-to-end: multi-sig unlock, a candidate
@@ -30,7 +31,7 @@ fn full_exam_lifecycle_scores_correctly() {
     assert_eq!(session.status, TestStatus::Unlocked);
 
     // --- candidate answers out of order, then changes one answer ---
-    let candidate = ctx.new_candidate();
+    let candidate = ctx.registered_candidate();
     // answer_key_table: q0 accepts [1] or [9], q1 accepts [0], q2 accepts [3].
     let res = ctx.submit_answer(&candidate, 2, vec![3]); // correct
     assert!(res.is_ok(), "submit_answer(2) failed: {res:?}");
@@ -108,7 +109,7 @@ fn multi_chunk_reveal_scores_correctly() {
     let mut ctx = common::new_session(3, 2, 4, 60, 0);
     ctx.unlock_fully();
 
-    let candidate = ctx.new_candidate();
+    let candidate = ctx.registered_candidate();
     for q in 0..4u8 {
         let res = ctx.submit_answer(&candidate, q, ctx.answer_key_table[q as usize].accepted[0].clone());
         assert!(res.is_ok(), "submit_answer({q}) failed: {res:?}");
@@ -155,7 +156,7 @@ fn large_exam_at_max_questions_reveals_and_scores_correctly() {
     let mut ctx = common::new_session(3, 2, question_count, 60, 0);
     ctx.unlock_fully();
 
-    let candidate = ctx.new_candidate();
+    let candidate = ctx.registered_candidate();
     for q in 0..question_count {
         let res = ctx.submit_answer(&candidate, q, ctx.answer_key_table[q as usize].accepted[0].clone());
         assert!(res.is_ok(), "submit_answer({q}) failed: {res:?}");
@@ -231,10 +232,37 @@ fn register_student_funds_candidate_in_the_same_instruction() {
 #[test]
 fn self_register_student_succeeds() {
     let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    // Deliberately unregistered: self-registration is the thing under test.
     let candidate = ctx.new_candidate();
     let res = ctx.self_register_student_as(&candidate, 1, "Alice", "11111-1111111-1");
     assert!(res.is_ok(), "self_register_student failed: {res:?}");
     assert_eq!(ctx.registration(1).name, "Alice");
+    // The self-registering signer is the identity bound to the roll number.
+    assert_eq!(
+        ctx.registration(1).candidate,
+        candidate.pubkey(),
+        "self-registration must bind the signer as the candidate"
+    );
+}
+
+/// The authority-driven path must bind the same pubkey it funds -- if these
+/// diverged, the creator would pay to set up a student who then could not
+/// answer.
+#[test]
+fn register_student_binds_the_funded_candidate() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    let candidate = Keypair::new();
+    let authority = ctx.authority.insecure_clone();
+    let res = ctx.register_student_as_with_funding(
+        &authority,
+        7,
+        "Bob",
+        "22222-2222222-2",
+        candidate.pubkey(),
+        1_000_000,
+    );
+    assert!(res.is_ok(), "register_student failed: {res:?}");
+    assert_eq!(ctx.registration(7).candidate, candidate.pubkey());
 }
 
 /// The question-paper content key can only be revealed once the session is
@@ -258,17 +286,51 @@ fn content_key_reveals_after_unlock() {
 /// including `reveal_answer_key`, is the sole session authority's call and
 /// needs no `reveal_approvals` at all.
 #[test]
-fn reveal_answer_key_succeeds_without_reveal_approvals() {
+fn reveal_answer_key_succeeds_at_exactly_threshold_approvals() {
+    // threshold 2 of 3 signers: approve with exactly two, not all three,
+    // so this pins "threshold is enough" rather than "unanimity is
+    // required" -- the same distinction unlock_needs_only_threshold_not_all_signers
+    // draws for the unlock side.
     let mut ctx = common::new_session(3, 2, 1, 60, 0);
     ctx.unlock_fully();
-    let candidate = ctx.new_candidate();
+    let candidate = ctx.registered_candidate();
     ctx.submit_answer(&candidate, 0, vec![1]).unwrap();
     ctx.end_test_after_window();
 
-    // No approve_reveal calls at all.
-    let res = ctx.reveal_key();
-    assert!(res.is_ok(), "reveal_answer_key failed with zero reveal approvals: {res:?}");
+    ctx.approve_reveal(0).unwrap();
+    ctx.approve_reveal(1).unwrap();
+    assert_eq!(ctx.session().reveal_approvals.len(), 2);
+
+    let table = ctx.answer_key_table.clone();
+    let salt = ctx.salt;
+    let authority = ctx.authority.insecure_clone();
+    let res = ctx.reveal_key_chunk_no_approve_as(&authority, 0, table, salt);
+    assert!(res.is_ok(), "reveal at exactly threshold failed: {res:?}");
     assert!(ctx.session().key_revealed);
+}
+
+/// A late reveal is still accepted after the deadline has been recorded --
+/// the `RevealMissed` event is the permanent record, and refusing the key
+/// afterwards would strand every candidate unscored to punish one late
+/// authority. See `mark_reveal_missed.rs`.
+#[test]
+fn late_reveal_succeeds_after_reveal_missed() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    ctx.unlock_fully();
+    let candidate = ctx.registered_candidate();
+    ctx.submit_answer(&candidate, 0, vec![1]).unwrap();
+    ctx.end_test_after_window();
+
+    ctx.warp_past_reveal_deadline();
+    ctx.mark_reveal_missed().unwrap();
+    assert_eq!(ctx.session().status, TestStatus::RevealMissed);
+
+    // Approvals must still be castable from RevealMissed, or the late
+    // reveal this test asserts would be unreachable.
+    let res = ctx.reveal_key();
+    assert!(res.is_ok(), "late reveal after RevealMissed failed: {res:?}");
+    assert!(ctx.session().key_revealed);
+    assert_eq!(ctx.session().status, TestStatus::Completed);
 }
 
 /// Sanity check that `QuestionAnswerKey` accepts multiple variants and both
@@ -282,7 +344,7 @@ fn either_accepted_variant_scores_correct() {
     let mut ctx = common::new_session_with_answer_key(3, 2, 1, 60, 0, table);
 
     ctx.unlock_fully();
-    let candidate = ctx.new_candidate();
+    let candidate = ctx.registered_candidate();
     let res = ctx.submit_answer(&candidate, 0, b"color".to_vec());
     assert!(res.is_ok());
 

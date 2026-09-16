@@ -46,6 +46,16 @@ pub const MAX_STUDENT_NAME_LEN: usize = 64;
 /// Max bytes for a session's human-readable display name.
 pub const MAX_SESSION_NAME_LEN: usize = 80;
 
+/// How long after the exam window closes the authority has to reveal the
+/// answer key before anyone may record the miss on-chain.
+///
+/// Deliberately a program constant rather than a per-session field the
+/// authority chooses: the authority is precisely the party this deadline
+/// exists to constrain, so letting them set it would let them set it to a
+/// century. A fixed window is both a stronger guarantee and one less
+/// mutable byte in `TestSession`.
+pub const REVEAL_WINDOW_SECONDS: i64 = 72 * 60 * 60;
+
 #[account]
 #[derive(InitSpace)]
 pub struct TestSession {
@@ -143,6 +153,14 @@ pub struct TestSession {
     /// the single most sensitive action in the program, so it gets its own
     /// threshold-gated approval, checked against the same `signers`/
     /// `threshold` as unlock.
+    ///
+    /// Note what this does and does not buy: requiring approvals stops a
+    /// lone authority from revealing unilaterally, but it cannot compel
+    /// anyone to reveal at all -- withholding a secret is not something a
+    /// chain can prevent. `REVEAL_WINDOW_SECONDS` and `mark_reveal_missed`
+    /// cover that half, by making the silence permanent and public rather
+    /// than preventing it. On a single-signer session (`threshold == 1`)
+    /// this gate is consistency, not security.
     #[max_len(MAX_SIGNERS)]
     pub reveal_approvals: Vec<Pubkey>,
 
@@ -174,6 +192,13 @@ pub struct TestSession {
 }
 
 impl TestSession {
+    /// The instant after which `mark_reveal_missed` will accept a call, if
+    /// the answer key still has not been revealed. Derived, not stored --
+    /// see `REVEAL_WINDOW_SECONDS` for why it is not the authority's to set.
+    pub fn reveal_deadline(&self) -> i64 {
+        self.start_time + self.duration_seconds + REVEAL_WINDOW_SECONDS
+    }
+
     /// Exact rent-exempt space for a session with `num_signers` signers,
     /// `question_count` questions, and `answer_byte_cap` max bytes per
     /// answer, instead of `8 + TestSession::INIT_SPACE` (which reserves
@@ -245,25 +270,42 @@ pub enum TestStatus {
     Ended,
     /// Answer key revealed and verified; submissions can now be scored.
     Completed,
+    /// The reveal deadline passed with the answer key still unrevealed --
+    /// recorded by `mark_reveal_missed`, which anyone may call. Appended
+    /// last deliberately: Borsh serializes these by index, so inserting
+    /// mid-enum would silently reinterpret every stored status.
+    ///
+    /// Not a terminal state. A late reveal is still accepted (see
+    /// `reveal_answer_key`), because the durable artifact is the emitted
+    /// `RevealMissed` event, not this mutable field -- and refusing the
+    /// late key would punish every candidate for one authority's delay.
+    RevealMissed,
 }
 
 /// One per (test_session, roll_number), PDA-seeded on the roll number so
 /// `init` itself enforces "unique roll number" -- a second registration at
-/// the same number simply fails, no extra bookkeeping needed. Does *not*
-/// store the student's pubkey: the candidate's actual signing keypair is
-/// derived client-side, deterministically, from
-/// `sha256(test_session || roll_number)`, so the same roll number always
-/// reconstructs the same identity on any device with nothing to look up.
-/// This account exists purely as an authority-controlled allow-list --
-/// "is this roll number registered for this test" -- and for the display
-/// name. Note the resulting identity's only credential is the roll number
-/// itself; anyone who knows or guesses a registered roll number can act as
-/// that student. Fine for a classroom testing tool, not a substitute for
-/// real per-student authentication in a higher-stakes deployment.
+/// the same number simply fails, no extra bookkeeping needed.
+///
+/// This binds a roll number to a specific `candidate` pubkey, and
+/// `submit_answer`/`submit_test` will not accept a signature from anyone
+/// else. Earlier versions derived the candidate's keypair from
+/// `sha256(test_session || roll_number)` and stored no pubkey at all, which
+/// made the roll number itself the entire credential -- anyone who guessed
+/// a registered number could reconstruct that student's keypair and sit
+/// their exam. The roll number is now a lookup handle, not a secret.
 #[account]
 #[derive(InitSpace)]
 pub struct StudentRegistration {
     pub test_session: Pubkey,
+
+    /// The one key permitted to answer as this student. Supplied at
+    /// registration and never mutated afterwards: there is deliberately no
+    /// instruction that rewrites it, because a setter on this field would
+    /// hand whoever could call it the ability to take over a candidate --
+    /// the precise attack the field exists to close. Rebinding means
+    /// `remove_student` + register again, which is authority-gated and
+    /// leaves an audit trail.
+    pub candidate: Pubkey,
 
     pub roll_number: u32,
 
@@ -290,10 +332,11 @@ impl StudentRegistration {
     /// once per registered student by the creator, so this is a real, if
     /// modest, per-student saving. Checked against `8 +
     /// StudentRegistration::INIT_SPACE` at `name_len = MAX_STUDENT_NAME_LEN`
-    /// (145 bytes).
+    /// (177 bytes).
     pub fn space_for(name_len: usize) -> usize {
         8 // discriminator
             + 32 // test_session
+            + 32 // candidate
             + 4 // roll_number
             + (4 + name_len) // name
             + 32 // cnic_hash

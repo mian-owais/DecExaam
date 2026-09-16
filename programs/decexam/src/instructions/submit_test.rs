@@ -39,6 +39,17 @@ pub struct SubmitTest<'info> {
 
     pub test_session: Account<'info, TestSession>,
 
+    /// Same registration binding as `SubmitAnswer` -- see the reasoning
+    /// there for why this needs no `seeds` constraint. Required here too
+    /// because `submit_test` can create the submission account on its own
+    /// (an all-blank lock-in without ever calling `submit_answer`), so
+    /// leaving it unbound would reopen the same hole.
+    #[account(
+        has_one = test_session @ DecExamError::RegistrationSessionMismatch,
+        has_one = candidate @ DecExamError::CandidateNotRegistered,
+    )]
+    pub registration: Account<'info, StudentRegistration>,
+
     // Same dynamic sizing as SubmitAnswer -- see the comment there. A
     // candidate can call submit_test first (e.g. to lock in an all-blank
     // submission without ever answering), so this init_if_needed needs the
