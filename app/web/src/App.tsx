@@ -362,8 +362,20 @@ export default function App() {
           inside SolanaProviders -- it unconditionally calls
           useValidatorHealth(), which calls useConnection() and throws
           without a ConnectionProvider ancestor -- so this can't be lifted
-          all the way out to sit beside /login and /guide. */}
-      <Route element={<Layout />}>
+          all the way out to sit beside /login and /guide. Still wrapped in
+          CreatorAuthProvider, same as the block above: Layout's topbar
+          calls useCreatorAuth() unconditionally for its tier button, and
+          showCreatorChrome is always false for this route group anyway
+          (isContentRole), so this is purely to give that hook a provider
+          to read from -- it stays as inert here as everywhere else until
+          an actual creator page calls checkStatus(). */}
+      <Route
+        element={
+          <CreatorAuthProvider>
+            <Layout />
+          </CreatorAuthProvider>
+        }
+      >
         <Route
           path="/admin"
           element={

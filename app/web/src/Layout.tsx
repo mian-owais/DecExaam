@@ -13,6 +13,7 @@ import { useRole } from "./role";
 import { useStudentAuth } from "./studentAuth";
 import { useAutoRefresh } from "./useAutoRefresh";
 import RoleBadge from "./components/RoleBadge";
+import { useCreatorAuth } from "./creatorAuth";
 
 function SidebarLink({
   to,
@@ -50,6 +51,7 @@ export default function Layout() {
   const { pathname } = useLocation();
   const { role, setRole } = useRole();
   const { student, logout: studentLogout } = useStudentAuth();
+  const { status: creatorStatus, tier } = useCreatorAuth();
   const navigate = useNavigate();
   const currentSession = pda ?? loadRecentSession();
   const [navOpen, setNavOpen] = useState(false);
@@ -245,6 +247,23 @@ export default function Layout() {
           </button>
           {showCreatorChrome && (
             <div className="topbar-status-row">
+              {/* Only once an actual creator page has resolved a real
+                  status (RequireApprovedCreator, CreatorLogin.tsx) --
+                  CreatorAuthProvider is deliberately never auto-fetched on
+                  mount (see its own doc comment), so this stays blank
+                  rather than showing a misleading "Free" default before
+                  that's happened. Click target, not a live indicator, so
+                  it's a <button>, not the validator pill's <span>. */}
+              {creatorStatus === "approved" && (
+                <button
+                  type="button"
+                  className="pill pill-plan"
+                  onClick={() => navigate("/pricing")}
+                  title="View plans"
+                >
+                  Plan: {tier === "free" ? "Free" : "Extended"}
+                </button>
+              )}
               {/* "validator:" is dropped on narrow screens (see .pill-label
                   in App.css) -- the coloured pill already says what the
                   state is, and on a 375px topbar the prefix costs about a

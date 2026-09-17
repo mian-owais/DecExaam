@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import * as anchor from "@coral-xyz/anchor";
 import { PublicKey } from "@solana/web3.js";
 import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
@@ -18,7 +18,7 @@ import { upsertTestListing } from "../testListingApi";
 import { useEnsureTeacherSession } from "../teacherAuth";
 import { useCreatorAuth } from "../creatorAuth";
 import { recordTest } from "../creatorApi";
-import { FREE_MAX_TESTS, FREE_MAX_MCQS, FREE_MAX_STUDENTS, EXTENDED_MAX_MCQS } from "../pricingRules";
+import { FREE_MAX_TESTS, FREE_MAX_MCQS } from "../pricingRules";
 
 // Mirrors MAX_SESSION_NAME_LEN in programs/decexam/src/state.rs.
 const MAX_SESSION_NAME_LEN = 80;
@@ -347,27 +347,6 @@ export default function CreateSession() {
             </button>
           </div>
         </label>
-      </section>
-
-      <section className="card">
-        <h2>Your plan</h2>
-        {tier === "free" ? (
-          <p className="hint">
-            Free -- up to {FREE_MAX_MCQS} MCQs, up to {FREE_MAX_STUDENTS} students per test,{" "}
-            {freeTestsRemaining} of {FREE_MAX_TESTS} free tests left. Need more? <Link to="/pricing">See plans</Link>{" "}
-            or ask an admin to move your account to the Extended plan.
-          </p>
-        ) : (
-          <p className="hint">Extended -- up to {EXTENDED_MAX_MCQS} MCQs, any number of students.</p>
-        )}
-        {tier === "free" && (!freeFitsMcqCount || freeTestsRemaining <= 0) && (
-          <p className="hint error">
-            {!freeFitsMcqCount
-              ? `This test has ${drafts.length} questions, over the Free plan's ${FREE_MAX_MCQS}-MCQ limit.`
-              : "You've used all your free tests."}{" "}
-            <Link to="/pricing">View plans</Link> or ask an admin to upgrade your account.
-          </p>
-        )}
       </section>
 
       <section className="card">

@@ -771,6 +771,23 @@ samp {
   }
 }
 
+/* The topbar's creator-tier button (Layout.tsx) -- a plain click target,
+   not a live status indicator like the validator pill beside it, so it
+   drops that pill's pulsing dot and adds the affordances a <button>
+   needs that a <span> didn't. */
+.pill-plan {
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+.pill-plan::before {
+  display: none;
+}
+.pill-plan:hover {
+  color: var(--accent);
+  border-color: var(--accent-border);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pill.ok::before {
     animation: none;
