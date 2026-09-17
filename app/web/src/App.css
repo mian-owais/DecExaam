@@ -490,6 +490,15 @@ h1 a {
   align-items: center;
   gap: 8px;
 }
+
+/* Separates the validator status (now last in the row, on its own at the
+   right) from the plan badge/wallet cluster it used to sit between. */
+.topbar-divider {
+  width: 1px;
+  height: 24px;
+  background: var(--border);
+  flex-shrink: 0;
+}
 .topbar-status-row::-webkit-scrollbar {
   display: none;
 }

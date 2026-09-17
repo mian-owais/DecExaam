@@ -266,6 +266,13 @@ export default function Layout() {
                   <span className="plan-badge-label">{tier === "free" ? "Free" : "Extended"} Plan</span>
                 </button>
               )}
+              {showWallet && (
+                <div className="wallet-cluster">
+                  <WalletControl />
+                  <DevnetFaucetButton />
+                </div>
+              )}
+              <span className="topbar-divider" aria-hidden="true" />
               {/* The label is dropped on narrow screens (see
                   .validator-status-label in App.css) -- the dot already
                   says what the state is, and the title tooltip still
@@ -293,12 +300,6 @@ export default function Layout() {
                   {healthy === null ? "Checking..." : healthy ? "Validator Connected" : "Validator Unreachable"}
                 </span>
               </span>
-              {showWallet && (
-                <div className="wallet-cluster">
-                  <WalletControl />
-                  <DevnetFaucetButton />
-                </div>
-              )}
             </div>
           )}
           {!showCreatorChrome && (
