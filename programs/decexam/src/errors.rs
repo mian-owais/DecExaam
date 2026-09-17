@@ -60,4 +60,12 @@ pub enum DecExamError {
     RevealApprovalsNotMet,
     #[msg("Answer byte cap must be between 1 and the program maximum")]
     InvalidAnswerByteCap,
+    #[msg("The reveal deadline has not passed yet")]
+    RevealDeadlineNotPassed,
+    #[msg("This candidate is not registered for this test session")]
+    CandidateNotRegistered,
+    #[msg("That registration belongs to a different test session")]
+    RegistrationSessionMismatch,
+    #[msg("The session vault does not hold enough to cover this submission's rent -- ask the creator to fund it")]
+    VaultUnderfunded,
 }

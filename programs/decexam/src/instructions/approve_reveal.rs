@@ -4,18 +4,20 @@ use crate::errors::DecExamError;
 use crate::state::*;
 
 /// Any authorized signer records approval for revealing the answer key,
-/// once the exam has ended. Historical/optional: `reveal_answer_key` no
-/// longer requires any `reveal_approvals` threshold to succeed (multi-sig
-/// only ever gates `unlock_session` -- the session authority can reveal,
-/// score, and certify entirely on their own). Kept as a no-op-safe
-/// instruction rather than removed outright, since deleting it would be a
-/// breaking IDL change for no behavioral benefit.
+/// once the exam has ended. `reveal_answer_key` will not accept a single
+/// chunk until `threshold` of these have accumulated, so this is a real
+/// gate, not bookkeeping.
+///
+/// Also accepted in `RevealMissed`: if the deadline lapsed before enough
+/// signers approved, they must still be able to approve afterwards, or the
+/// late reveal `reveal_answer_key` deliberately allows would be
+/// unreachable and the key would be locked away permanently.
 pub fn handler(ctx: Context<ApproveReveal>) -> Result<()> {
     let test_session = &mut ctx.accounts.test_session;
     let signer_key = ctx.accounts.signer.key();
 
     require!(
-        test_session.status == TestStatus::Ended,
+        test_session.status == TestStatus::Ended || test_session.status == TestStatus::RevealMissed,
         DecExamError::TestNotEnded
     );
     require!(

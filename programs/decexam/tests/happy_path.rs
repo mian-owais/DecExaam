@@ -1,6 +1,7 @@
 mod common;
 
 use decexam::state::{QuestionAnswerKey, TestStatus, MAX_QUESTIONS};
+use solana_keypair::Keypair;
 use solana_signer::Signer;
 
 /// Drives a full exam lifecycle end-to-end: multi-sig unlock, a candidate
@@ -30,7 +31,7 @@ fn full_exam_lifecycle_scores_correctly() {
     assert_eq!(session.status, TestStatus::Unlocked);
 
     // --- candidate answers out of order, then changes one answer ---
-    let candidate = ctx.new_candidate();
+    let candidate = ctx.registered_candidate();
     // answer_key_table: q0 accepts [1] or [9], q1 accepts [0], q2 accepts [3].
     let res = ctx.submit_answer(&candidate, 2, vec![3]); // correct
     assert!(res.is_ok(), "submit_answer(2) failed: {res:?}");
@@ -108,7 +109,7 @@ fn multi_chunk_reveal_scores_correctly() {
     let mut ctx = common::new_session(3, 2, 4, 60, 0);
     ctx.unlock_fully();
 
-    let candidate = ctx.new_candidate();
+    let candidate = ctx.registered_candidate();
     for q in 0..4u8 {
         let res = ctx.submit_answer(&candidate, q, ctx.answer_key_table[q as usize].accepted[0].clone());
         assert!(res.is_ok(), "submit_answer({q}) failed: {res:?}");
@@ -155,7 +156,12 @@ fn large_exam_at_max_questions_reveals_and_scores_correctly() {
     let mut ctx = common::new_session(3, 2, question_count, 60, 0);
     ctx.unlock_fully();
 
-    let candidate = ctx.new_candidate();
+    let candidate = ctx.registered_candidate();
+    // registered_candidate()'s default vault top-up is sized for these
+    // tests' usual tiny question counts, not MAX_QUESTIONS's own
+    // CandidateSubmission rent -- top up further so the vault can afford
+    // to create this specific candidate's (much larger) submission.
+    ctx.fund_vault(30_000_000).unwrap();
     for q in 0..question_count {
         let res = ctx.submit_answer(&candidate, q, ctx.answer_key_table[q as usize].accepted[0].clone());
         assert!(res.is_ok(), "submit_answer({q}) failed: {res:?}");
@@ -231,10 +237,135 @@ fn register_student_funds_candidate_in_the_same_instruction() {
 #[test]
 fn self_register_student_succeeds() {
     let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    // Deliberately unregistered: self-registration is the thing under test.
     let candidate = ctx.new_candidate();
     let res = ctx.self_register_student_as(&candidate, 1, "Alice", "11111-1111111-1");
     assert!(res.is_ok(), "self_register_student failed: {res:?}");
     assert_eq!(ctx.registration(1).name, "Alice");
+    // The self-registering signer is the identity bound to the roll number.
+    assert_eq!(
+        ctx.registration(1).candidate,
+        candidate.pubkey(),
+        "self-registration must bind the signer as the candidate"
+    );
+}
+
+#[test]
+fn fund_vault_increases_balance() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    assert_eq!(ctx.vault_balance(), 0);
+    ctx.fund_vault(1_000_000).unwrap();
+    assert_eq!(ctx.vault_balance(), 1_000_000);
+    // Callable more than once -- each call adds, it doesn't replace.
+    ctx.fund_vault(500_000).unwrap();
+    assert_eq!(ctx.vault_balance(), 1_500_000);
+}
+
+#[test]
+fn withdraw_vault_surplus_drains_to_authority() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    ctx.fund_vault(2_000_000).unwrap();
+    let authority_before = ctx.balance(&ctx.authority.pubkey());
+
+    ctx.withdraw_vault_surplus().unwrap();
+
+    assert_eq!(ctx.vault_balance(), 0, "vault should be fully drained, not partially");
+    let authority_after = ctx.balance(&ctx.authority.pubkey());
+    // Received the 2,000,000 minus this withdrawal's own tx fee.
+    assert!(
+        authority_after > authority_before,
+        "authority balance should have increased: before={authority_before} after={authority_after}"
+    );
+}
+
+/// THE test that failed against both earlier vault designs -- see
+/// vault.rs's `load_or_init_submission` doc comment for why. A candidate
+/// funded with only enough to exist as a wallet (safely above Solana's
+/// own bare-account rent-exempt floor, ~890,880 lamports, but nowhere
+/// near what `CandidateSubmission`'s own rent costs) can still submit,
+/// because the vault -- not the candidate -- pays to create that account.
+#[test]
+fn submit_answer_succeeds_with_underfunded_candidate_when_vault_covers_rent() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    ctx.fund_vault(10_000_000).unwrap();
+    ctx.unlock_fully();
+
+    // Bypass registered_candidate()'s own funding so this candidate has
+    // exactly the small amount under test, not the helper's generous
+    // default -- register directly with a deliberately tiny fund_lamports.
+    let candidate = Keypair::new();
+    let authority = ctx.authority.insecure_clone();
+    let underfunded_amount = 1_000_000; // above the bare-account floor, well below real rent
+    ctx.register_student_as_with_funding(&authority, 1, "Underfunded Candidate", "cnic-uf", candidate.pubkey(), underfunded_amount)
+        .unwrap();
+    ctx.candidate_rolls.insert(candidate.pubkey(), 1);
+
+    let before = ctx.balance(&candidate.pubkey());
+    assert_eq!(before, underfunded_amount);
+    let vault_before = ctx.vault_balance();
+
+    let res = ctx.submit_answer(&candidate, 0, vec![1]);
+    assert!(res.is_ok(), "vault-funded submission should succeed despite tiny candidate balance: {res:?}");
+
+    let after = ctx.balance(&candidate.pubkey());
+    assert!(before - after < 20_000, "candidate should only have paid a transaction fee, not rent: paid={}", before - after);
+    assert!(ctx.vault_balance() < vault_before, "the vault, not the candidate, should have paid the rent");
+}
+
+/// Same proof via `submit_test`'s own first-call creation path (an
+/// all-blank lock-in without ever calling `submit_answer`).
+#[test]
+fn submit_test_succeeds_with_underfunded_candidate_when_vault_covers_rent() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    ctx.fund_vault(10_000_000).unwrap();
+    ctx.unlock_fully();
+
+    let candidate = Keypair::new();
+    let authority = ctx.authority.insecure_clone();
+    ctx.register_student_as_with_funding(&authority, 1, "Underfunded Candidate 2", "cnic-uf2", candidate.pubkey(), 1_000_000)
+        .unwrap();
+    ctx.candidate_rolls.insert(candidate.pubkey(), 1);
+
+    let vault_before = ctx.vault_balance();
+    let res = ctx.submit_test(&candidate);
+    assert!(res.is_ok(), "vault-funded submit_test should succeed despite tiny candidate balance: {res:?}");
+    assert!(ctx.vault_balance() < vault_before);
+}
+
+/// A candidate's *second* `submit_answer` doesn't touch the vault at all
+/// -- the account already exists, so `load_or_init_submission` takes the
+/// plain-deserialize branch, not the create-and-fund one.
+#[test]
+fn second_submit_answer_does_not_touch_vault() {
+    let mut ctx = common::new_session(3, 2, 2, 60, 0);
+    ctx.unlock_fully();
+    let candidate = ctx.registered_candidate();
+
+    ctx.submit_answer(&candidate, 0, vec![1]).unwrap();
+    let vault_after_first = ctx.vault_balance();
+
+    ctx.submit_answer(&candidate, 1, vec![1]).unwrap();
+    assert_eq!(ctx.vault_balance(), vault_after_first, "second submission must not touch the vault");
+}
+
+/// The authority-driven path must bind the same pubkey it funds -- if these
+/// diverged, the creator would pay to set up a student who then could not
+/// answer.
+#[test]
+fn register_student_binds_the_funded_candidate() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    let candidate = Keypair::new();
+    let authority = ctx.authority.insecure_clone();
+    let res = ctx.register_student_as_with_funding(
+        &authority,
+        7,
+        "Bob",
+        "22222-2222222-2",
+        candidate.pubkey(),
+        1_000_000,
+    );
+    assert!(res.is_ok(), "register_student failed: {res:?}");
+    assert_eq!(ctx.registration(7).candidate, candidate.pubkey());
 }
 
 /// The question-paper content key can only be revealed once the session is
@@ -258,17 +389,51 @@ fn content_key_reveals_after_unlock() {
 /// including `reveal_answer_key`, is the sole session authority's call and
 /// needs no `reveal_approvals` at all.
 #[test]
-fn reveal_answer_key_succeeds_without_reveal_approvals() {
+fn reveal_answer_key_succeeds_at_exactly_threshold_approvals() {
+    // threshold 2 of 3 signers: approve with exactly two, not all three,
+    // so this pins "threshold is enough" rather than "unanimity is
+    // required" -- the same distinction unlock_needs_only_threshold_not_all_signers
+    // draws for the unlock side.
     let mut ctx = common::new_session(3, 2, 1, 60, 0);
     ctx.unlock_fully();
-    let candidate = ctx.new_candidate();
+    let candidate = ctx.registered_candidate();
     ctx.submit_answer(&candidate, 0, vec![1]).unwrap();
     ctx.end_test_after_window();
 
-    // No approve_reveal calls at all.
-    let res = ctx.reveal_key();
-    assert!(res.is_ok(), "reveal_answer_key failed with zero reveal approvals: {res:?}");
+    ctx.approve_reveal(0).unwrap();
+    ctx.approve_reveal(1).unwrap();
+    assert_eq!(ctx.session().reveal_approvals.len(), 2);
+
+    let table = ctx.answer_key_table.clone();
+    let salt = ctx.salt;
+    let authority = ctx.authority.insecure_clone();
+    let res = ctx.reveal_key_chunk_no_approve_as(&authority, 0, table, salt);
+    assert!(res.is_ok(), "reveal at exactly threshold failed: {res:?}");
     assert!(ctx.session().key_revealed);
+}
+
+/// A late reveal is still accepted after the deadline has been recorded --
+/// the `RevealMissed` event is the permanent record, and refusing the key
+/// afterwards would strand every candidate unscored to punish one late
+/// authority. See `mark_reveal_missed.rs`.
+#[test]
+fn late_reveal_succeeds_after_reveal_missed() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    ctx.unlock_fully();
+    let candidate = ctx.registered_candidate();
+    ctx.submit_answer(&candidate, 0, vec![1]).unwrap();
+    ctx.end_test_after_window();
+
+    ctx.warp_past_reveal_deadline();
+    ctx.mark_reveal_missed().unwrap();
+    assert_eq!(ctx.session().status, TestStatus::RevealMissed);
+
+    // Approvals must still be castable from RevealMissed, or the late
+    // reveal this test asserts would be unreachable.
+    let res = ctx.reveal_key();
+    assert!(res.is_ok(), "late reveal after RevealMissed failed: {res:?}");
+    assert!(ctx.session().key_revealed);
+    assert_eq!(ctx.session().status, TestStatus::Completed);
 }
 
 /// Sanity check that `QuestionAnswerKey` accepts multiple variants and both
@@ -282,7 +447,7 @@ fn either_accepted_variant_scores_correct() {
     let mut ctx = common::new_session_with_answer_key(3, 2, 1, 60, 0, table);
 
     ctx.unlock_fully();
-    let candidate = ctx.new_candidate();
+    let candidate = ctx.registered_candidate();
     let res = ctx.submit_answer(&candidate, 0, b"color".to_vec());
     assert!(res.is_ok());
 

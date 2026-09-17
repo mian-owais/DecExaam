@@ -183,6 +183,44 @@ export const joinRequests = pgTable("join_requests", {
   rejectionReason: text("rejection_reason"),
 }, (t) => [uniqueIndex("join_requests_test_student_idx").on(t.testPda, t.studentId)]);
 
+/**
+ * One row per (student, test) -- the real, account-bound signing key that
+ * replaces the old `sha256(testSession || rollNumber)`-derived identity
+ * (rollNumber.ts's removed `deriveStudentKeypair`). The keypair itself is
+ * generated in the student's own browser at join-request time and never
+ * leaves it in plaintext: `encryptedSecret` is the 32-byte ed25519 seed
+ * sealed with AES-256-GCM under a key derived (PBKDF2) from a passphrase
+ * only the student holds. This server stores the envelope only -- never
+ * the passphrase, never a decrypted key -- so a database compromise alone
+ * cannot reconstruct anyone's exam identity, and there is deliberately no
+ * server-side recovery path (see examKeyVault.ts's own doc comment).
+ *
+ * `pubkey` is written into the on-chain `StudentRegistration.candidate`
+ * field at approval time (api/requests/prepare-register.ts), which is why
+ * it has to exist *before* a teacher approves -- generated when the
+ * student submits their join request, not after.
+ */
+export const studentExamKeys = pgTable("student_exam_keys", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  // CASCADE: same reasoning as joinRequests.studentId above -- this is
+  // personal key material with no other reader once the account is gone.
+  studentId: uuid("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
+  testPda: text("test_pda").notNull(),
+  pubkey: text("pubkey").notNull(),
+  // AES-256-GCM ciphertext (base64) of the 32-byte ed25519 seed.
+  encryptedSecret: text("encrypted_secret").notNull(),
+  // 12-byte AES-GCM nonce (base64) -- see examKeyVault.ts.
+  iv: text("iv").notNull(),
+  // 16-byte PBKDF2 salt (base64).
+  kdfSalt: text("kdf_salt").notNull(),
+  kdfIterations: integer("kdf_iterations").notNull(),
+  // Envelope format version -- lets a future KDF/cipher change (e.g.
+  // Argon2id) coexist with rows sealed under this one, distinguished by
+  // this column rather than by guessing from field shape.
+  version: integer("version").notNull().default(1),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [uniqueIndex("student_exam_keys_student_test_idx").on(t.studentId, t.testPda)]);
+
 export const auditLog = pgTable("audit_log", {
   id: uuid("id").primaryKey().defaultRandom(),
   actorType: text("actor_type").notNull(), // student | teacher | system

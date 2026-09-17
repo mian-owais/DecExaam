@@ -5,7 +5,7 @@ import { useAnchorWallet } from "@solana/wallet-adapter-react";
 import Modal from "./Modal";
 import Badge from "./Badge";
 import { describeError, programFor, sendBatch, type BatchProgress } from "../solana";
-import { deriveStudentKeypair, lookupRegistrationsByCnic } from "../rollNumber";
+import { lookupRegistrationsByCnic } from "../rollNumber";
 import { STUDENT_FUND_LAMPORTS } from "../fundingConfig";
 import { batchRegister, prepareRegister, type BatchRegisterResult } from "../testListingApi";
 import type { TeacherRequestRow } from "../testListingApi";
@@ -49,14 +49,18 @@ export default function BatchRegisterModal({ open, onClose, testPda, items, onRe
       const { items: prepared } = await prepareRegister(testPda, items.map((i) => i.id));
 
       const program = programFor(anchorWallet);
+      // `candidatePubkey` is the real, account-bound key the student
+      // generated and sealed in their own browser at join-request time
+      // (see examKeyVault.ts) -- prepare-register.ts already refuses to
+      // return an item with none on file, so every `p` here is guaranteed
+      // to have one.
       const instructions = await Promise.all(
-        prepared.map(async (p) => {
-          const { publicKey: candidate } = await deriveStudentKeypair(sessionPda, p.rollNumber);
-          return program.methods
+        prepared.map((p) =>
+          program.methods
             .registerStudent(p.rollNumber, p.fullName, p.cnicHash, new anchor.BN(STUDENT_FUND_LAMPORTS))
-            .accounts({ testSession: sessionPda, candidate })
-            .instruction();
-        })
+            .accounts({ testSession: sessionPda, candidate: new PublicKey(p.candidatePubkey) })
+            .instruction()
+        )
       );
 
       // sendBatch picks a plain blockhash or durable nonces based on how

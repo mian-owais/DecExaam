@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
+import bs58 from "bs58";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import AnswerInput from "../components/AnswerInput";
 import Badge from "../components/Badge";
@@ -12,12 +13,10 @@ import { decryptPaper } from "../paperCrypto";
 import { anchorErrorCode, describeError, sendInBatches, sha256, statusLabel } from "../solana";
 import { storage } from "../storage";
 import { ensureStudentFunded, programForStudent, sweepUnusedFunds, walletForStudent } from "../studentIdentity";
-import {
-  deriveStudentKeypair,
-  fetchRegistrationOrThrow,
-  resolveStudentLogin,
-  type StudentRegistrationAccount,
-} from "../rollNumber";
+import { fetchRegistrationOrThrow, resolveStudentLogin, rosterPda, type StudentRegistrationAccount } from "../rollNumber";
+import { fetchCurrentStudent } from "../studentApi";
+import { fetchMyExamKey, type ExamKeyEnvelopeInput } from "../testListingApi";
+import { unlockExamKey } from "../examKeyVault";
 import { emptyRawAnswer, Question, RawAnswer } from "../questionTypes";
 import { useOnlineStatus } from "../useOnlineStatus";
 import { clearExamAnswers, loadExamAnswers, saveExamAnswer } from "../examAnswerStore";
@@ -96,6 +95,28 @@ export default function TakeTest() {
   const onlineStatus = useOnlineStatus();
 
   /**
+   * A registered candidate's real signing key is never derivable from
+   * (sessionPda, rollNumber) any more -- see rollNumber.ts's removal of
+   * deriveStudentKeypair. There are exactly two ways a student can supply
+   * it once `registration` names their `candidate` pubkey:
+   *  - "passphrase": they have a student account and requested to join
+   *    (TestJoinConfirm.tsx) -- their key is on file, encrypted, at
+   *    /api/students/exam-key; unlock it with the passphrase they chose there.
+   *  - "paste": their teacher registered them directly (RegisterStudents.tsx)
+   *    and handed them a printed slip with the raw key -- there is nothing
+   *    on the server to unlock, so they paste it directly.
+   * "checking" covers the moment in between: has this browser got a student
+   * session at all, and if so, is there an envelope on file for this test.
+   */
+  const [identitySource, setIdentitySource] = useState<"checking" | "passphrase" | "paste">("checking");
+  const [envelope, setEnvelope] = useState<ExamKeyEnvelopeInput | null>(null);
+  const [envelopeStudentId, setEnvelopeStudentId] = useState<string | null>(null);
+  const [passphraseInput, setPassphraseInput] = useState("");
+  const [pastedKeyInput, setPastedKeyInput] = useState("");
+  const [identityError, setIdentityError] = useState<string | null>(null);
+  const [unlocking, setUnlocking] = useState(false);
+
+  /**
    * A student never learns their own roll number -- only their name and
    * CNIC, same as what the teacher registered them with. `resolveStudentLogin`
    * does the reverse lookup (CNIC -> roll number via `CnicMarker`) and the
@@ -138,11 +159,11 @@ export default function TakeTest() {
     let cancelled = false;
     setChecking(true);
     setRegistrationCheckFailed(false);
-    Promise.all([fetchRegistrationOrThrow(sessionPda, activeRoll), deriveStudentKeypair(sessionPda, activeRoll)])
-      .then(([reg, kp]) => {
+    fetchRegistrationOrThrow(sessionPda, activeRoll)
+      .then((reg) => {
         if (cancelled) return;
         setRegistration(reg);
-        setStudentKeypair(reg ? kp : null);
+        if (!reg) setStudentKeypair(null);
       })
       .catch(() => {
         // A thrown (not "does not exist") error here means the fetch
@@ -164,6 +185,78 @@ export default function TakeTest() {
     // failed check on page load while offline into an automatic retry
     // rather than a permanent false negative.
   }, [sessionPda, activeRoll, onlineStatus, log]);
+
+  // Once `registration` names this candidate's real pubkey, figure out
+  // which of the two unlock paths applies (see identitySource's own doc
+  // comment above) -- a student account signed into this browser with an
+  // envelope on file for this exact test unlocks by passphrase; anyone
+  // else (no account, or an account with nothing on file for this test --
+  // both true of every RegisterStudents.tsx-registered candidate) pastes
+  // the raw key their teacher printed for them instead.
+  useEffect(() => {
+    if (!sessionPda || !registration) return;
+    let cancelled = false;
+    setIdentitySource("checking");
+    setEnvelope(null);
+    setEnvelopeStudentId(null);
+    setIdentityError(null);
+    (async () => {
+      const student = await fetchCurrentStudent().catch(() => null);
+      if (cancelled) return;
+      if (student) {
+        try {
+          const env = await fetchMyExamKey(sessionPda.toBase58());
+          if (cancelled) return;
+          setEnvelope(env);
+          setEnvelopeStudentId(student.id);
+          setIdentitySource("passphrase");
+          return;
+        } catch {
+          // No envelope on file for this test under this account -- most
+          // likely this candidate was registered directly by their
+          // teacher, which never writes one. Fall through to paste.
+        }
+      }
+      if (!cancelled) setIdentitySource("paste");
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionPda, registration]);
+
+  const handleUnlockWithPassphrase = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!envelope || !envelopeStudentId || !sessionPda || !registration) return;
+    setUnlocking(true);
+    setIdentityError(null);
+    try {
+      const kp = await unlockExamKey(envelope, passphraseInput, envelopeStudentId, sessionPda.toBase58());
+      if (!kp.publicKey.equals(registration.candidate)) {
+        throw new Error("This exam key doesn't match your registration for this test -- contact your teacher.");
+      }
+      setStudentKeypair(kp);
+    } catch (err) {
+      setIdentityError(err instanceof Error ? err.message : "incorrect passphrase");
+    } finally {
+      setUnlocking(false);
+    }
+  };
+
+  const handleUnlockWithPastedKey = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!registration) return;
+    setIdentityError(null);
+    try {
+      const secret = bs58.decode(pastedKeyInput.trim());
+      const kp = Keypair.fromSecretKey(secret);
+      if (!kp.publicKey.equals(registration.candidate)) {
+        throw new Error("That exam key doesn't match your registration -- double check the slip your teacher gave you.");
+      }
+      setStudentKeypair(kp);
+    } catch (err) {
+      setIdentityError(err instanceof Error ? err.message : "that doesn't look like a valid exam key");
+    }
+  };
 
   const program = useMemo(() => (studentKeypair ? programForStudent(studentKeypair) : null), [studentKeypair]);
   const { session, submission, now } = useTestSessionState(sessionPda, studentKeypair?.publicKey ?? null);
@@ -351,11 +444,11 @@ export default function TakeTest() {
   // clause re-establishes the same non-null narrowing locally instead.
   const handleSave = (index: number) =>
     runExclusive(async () => {
-      if (!answers || !program || !studentKeypair || !sessionPda) return;
+      if (!answers || !program || !studentKeypair || !sessionPda || activeRoll === null) return;
       const bytes = canonicalizeAnswer(answers[index]);
       await program.methods
         .submitAnswer(index, Buffer.from(bytes))
-        .accounts({ candidate: studentKeypair.publicKey, testSession: sessionPda })
+        .accounts({ registration: rosterPda(sessionPda, activeRoll) })
         .rpc();
       // Silent: this fires once per saved answer, up to once per question --
       // routine confirmation, not something worth interrupting the screen
@@ -392,7 +485,7 @@ export default function TakeTest() {
   // BY every exclusive operation below (handleSaveAll, attemptSubmit),
   // which already hold the mutex by the time they call it.
   const flushUnsavedAnswers = async (): Promise<number> => {
-    if (!program || !studentKeypair || !sessionPda) return 0;
+    if (!program || !studentKeypair || !sessionPda || activeRoll === null) return 0;
     const dirty = collectUnsavedAnswers();
     if (dirty.length === 0) return 0;
     const wallet = walletForStudent(studentKeypair);
@@ -400,7 +493,7 @@ export default function TakeTest() {
       dirty.map(({ index, bytes }) =>
         program.methods
           .submitAnswer(index, Buffer.from(bytes))
-          .accounts({ candidate: studentKeypair.publicKey, testSession: sessionPda })
+          .accounts({ registration: rosterPda(sessionPda, activeRoll) })
           .instruction()
       )
     );
@@ -459,7 +552,7 @@ export default function TakeTest() {
    *    pending marker is kept so the next reconnect tries again.
    */
   const attemptSubmit = async (reason: PendingSubmissionReason) => {
-    if (!program || !studentKeypair || !sessionPda) return;
+    if (!program || !studentKeypair || !sessionPda || activeRoll === null) return;
     // Wrap the store writes so the status UI's React state (pendingReason,
     // which the localStorage-backed store itself can't push updates for)
     // never drifts from what's actually persisted.
@@ -485,7 +578,7 @@ export default function TakeTest() {
     try {
       await program.methods
         .submitTest()
-        .accounts({ candidate: studentKeypair.publicKey, testSession: sessionPda })
+        .accounts({ registration: rosterPda(sessionPda, activeRoll) })
         .rpc();
       clearPending();
       clearExamAnswers(sessionPda);
@@ -668,6 +761,87 @@ export default function TakeTest() {
   }
 
   if (activeRoll === null || !studentKeypair) {
+    // Registered, just not unlocked yet -- name/CNIC already resolved a
+    // roll number and confirmed it's on the roster; what's still missing
+    // is the actual signing key, which the login step never had (see
+    // identitySource's doc comment above).
+    if (registration) {
+      if (identitySource === "checking") {
+        return (
+          <section className="card">
+            <h2>Take test</h2>
+            <p className="hint">checking how to unlock your exam key...</p>
+          </section>
+        );
+      }
+      if (identitySource === "passphrase") {
+        return (
+          <section className="card">
+            <h2>Take test</h2>
+            <p className="hint">
+              Roll No. {activeRoll} ({registration.name}) -- enter the exam passphrase you set when you requested to
+              join this test.
+            </p>
+            <form onSubmit={handleUnlockWithPassphrase} noValidate>
+              <div className="row wrap">
+                <label className="sr-only" htmlFor="take-passphrase">
+                  Exam passphrase
+                </label>
+                <input
+                  id="take-passphrase"
+                  type="password"
+                  autoComplete="current-password"
+                  value={passphraseInput}
+                  onChange={(e) => setPassphraseInput(e.target.value)}
+                  placeholder="exam passphrase"
+                />
+                <button type="submit" disabled={unlocking}>
+                  {unlocking ? "Unlocking..." : "Unlock"}
+                </button>
+              </div>
+            </form>
+            {identityError && <p className="hint error">{identityError}</p>}
+          </section>
+        );
+      }
+      // identitySource === "paste": no student session on this browser, or
+      // none with an envelope on file for this test -- either genuinely
+      // registered directly by a teacher (RegisterStudents.tsx, nothing on
+      // the server to unlock, only the printed slip's raw key works), or a
+      // join-request student on a fresh device who just needs to log back
+      // in first. Both are offered, since this page can't tell which one
+      // it's looking at without asking.
+      return (
+        <section className="card">
+          <h2>Take test</h2>
+          <p className="hint">
+            Roll No. {activeRoll} ({registration.name}) -- enter the exam key from the slip your teacher gave you.
+          </p>
+          <form onSubmit={handleUnlockWithPastedKey} noValidate>
+            <div className="row wrap">
+              <label className="sr-only" htmlFor="take-exam-key">
+                Exam key
+              </label>
+              <input
+                id="take-exam-key"
+                autoComplete="off"
+                spellCheck={false}
+                value={pastedKeyInput}
+                onChange={(e) => setPastedKeyInput(e.target.value)}
+                placeholder="paste your exam key"
+                className="mono"
+              />
+              <button type="submit">Unlock</button>
+            </div>
+          </form>
+          {identityError && <p className="hint error">{identityError}</p>}
+          <p className="hint" style={{ marginTop: 12 }}>
+            Registered yourself with a student account instead? <Link to="/student/login">Log in</Link> and come back
+            to this page to unlock with your exam passphrase.
+          </p>
+        </section>
+      );
+    }
     return (
       <section className="card">
         <h2>Take test</h2>

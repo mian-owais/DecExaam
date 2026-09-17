@@ -58,6 +58,25 @@ fn approve_unlock_rejects_unauthorized_signer() {
 }
 
 #[test]
+fn fund_vault_rejects_unauthorized_signer() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    let outsider = ctx.new_candidate();
+    let res = ctx.fund_vault_as(&outsider, 1_000_000);
+    assert_error(res, DecExamError::UnauthorizedSigner);
+}
+
+#[test]
+fn withdraw_vault_surplus_rejects_unauthorized_signer() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    ctx.fund_vault(1_000_000).unwrap();
+    let outsider = ctx.new_candidate();
+    let res = ctx.withdraw_vault_surplus_as(&outsider);
+    assert_error(res, DecExamError::UnauthorizedSigner);
+    // Nothing should have moved.
+    assert_eq!(ctx.vault_balance(), 1_000_000);
+}
+
+#[test]
 fn approve_unlock_rejects_double_approval() {
     let mut ctx = common::new_session(3, 2, 1, 60, 0);
     let res = ctx.approve(0);
@@ -95,16 +114,31 @@ fn unlock_session_rejects_double_unlock() {
 #[test]
 fn submit_answer_rejects_before_unlock() {
     let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    let candidate = ctx.new_candidate();
+    let candidate = ctx.registered_candidate();
     let res = ctx.submit_answer(&candidate, 0, vec![1]);
     assert_error(res, DecExamError::SessionNotUnlocked);
+}
+
+#[test]
+fn submit_answer_rejects_when_vault_underfunded() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    ctx.unlock_fully();
+    let candidate = ctx.registered_candidate();
+    // registered_candidate() auto-tops-up the vault; drain it back out via
+    // the already-tested withdraw instruction so this test starts from a
+    // genuinely empty vault rather than duplicating registration logic.
+    ctx.withdraw_vault_surplus().unwrap();
+    assert_eq!(ctx.vault_balance(), 0);
+
+    let res = ctx.submit_answer(&candidate, 0, vec![1]);
+    assert_error(res, DecExamError::VaultUnderfunded);
 }
 
 #[test]
 fn submit_answer_rejects_out_of_range_question_index() {
     let mut ctx = common::new_session(3, 2, 1, 60, 0);
     ctx.unlock_fully();
-    let candidate = ctx.new_candidate();
+    let candidate = ctx.registered_candidate();
     let res = ctx.submit_answer(&candidate, 1, vec![0]); // only question 0 exists
     assert_error(res, DecExamError::WrongQuestionIndex);
 }
@@ -113,7 +147,7 @@ fn submit_answer_rejects_out_of_range_question_index() {
 fn submit_answer_rejects_answer_too_long() {
     let mut ctx = common::new_session(3, 2, 1, 60, 0);
     ctx.unlock_fully();
-    let candidate = ctx.new_candidate();
+    let candidate = ctx.registered_candidate();
     let res = ctx.submit_answer(&candidate, 0, vec![0u8; 25]); // MAX_ANSWER_BYTES = 24
     assert_error(res, DecExamError::AnswerTooLong);
 }
@@ -123,7 +157,7 @@ fn submit_answer_rejects_after_window_expires() {
     let mut ctx = common::new_session(3, 2, 1, 60, 0);
     ctx.unlock_fully();
     ctx.warp_seconds(61);
-    let candidate = ctx.new_candidate();
+    let candidate = ctx.registered_candidate();
     let res = ctx.submit_answer(&candidate, 0, vec![1]);
     assert_error(res, DecExamError::ExamWindowClosed);
 }
@@ -132,7 +166,7 @@ fn submit_answer_rejects_after_window_expires() {
 fn submit_answer_rejects_after_lock() {
     let mut ctx = common::new_session(3, 2, 2, 60, 0);
     ctx.unlock_fully();
-    let candidate = ctx.new_candidate();
+    let candidate = ctx.registered_candidate();
     ctx.submit_answer(&candidate, 0, vec![1]).unwrap();
     ctx.submit_test(&candidate).unwrap();
     let res = ctx.submit_answer(&candidate, 1, vec![0]);
@@ -143,7 +177,7 @@ fn submit_answer_rejects_after_lock() {
 fn submit_test_rejects_double_lock() {
     let mut ctx = common::new_session(3, 2, 1, 60, 0);
     ctx.unlock_fully();
-    let candidate = ctx.new_candidate();
+    let candidate = ctx.registered_candidate();
     ctx.submit_test(&candidate).unwrap();
     let res = ctx.submit_test(&candidate);
     assert_error(res, DecExamError::AlreadyLocked);
@@ -182,6 +216,129 @@ fn reveal_answer_key_rejects_non_authority() {
     let salt = ctx.salt;
     let res = ctx.reveal_key_chunk_as(&impostor, 0, table, salt);
     assert_error(res, DecExamError::UnauthorizedSigner);
+}
+
+/// The impersonation case this whole binding exists to close: before
+/// `StudentRegistration.candidate` existed, a candidate keypair was
+/// `sha256(test_session || roll_number)`, so anyone who guessed a roll
+/// number could reconstruct that student's key and answer as them. Now the
+/// attacker's own key does not match the roster entry they point at.
+#[test]
+fn submit_answer_rejects_another_students_registration() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    ctx.unlock_fully();
+    let victim = ctx.registered_candidate();
+    let attacker = ctx.new_candidate();
+
+    let victims_registration = ctx.registration_pda_for(&victim.pubkey());
+    let res = ctx.submit_answer_with_registration(&attacker, victims_registration, 0, vec![1]);
+    assert_error(res, DecExamError::CandidateNotRegistered);
+}
+
+#[test]
+fn submit_test_rejects_another_students_registration() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    ctx.unlock_fully();
+    let victim = ctx.registered_candidate();
+    let attacker = ctx.new_candidate();
+
+    let victims_registration = ctx.registration_pda_for(&victim.pubkey());
+    let res = ctx.submit_test_with_registration(&attacker, victims_registration);
+    assert_error(res, DecExamError::CandidateNotRegistered);
+}
+
+/// A registration is only valid for the session it was created under, so a
+/// roster entry borrowed from another exam cannot authorize a submission
+/// here even when the signer genuinely owns it.
+#[test]
+fn submit_answer_rejects_registration_from_another_session() {
+    let mut other = common::new_session(3, 2, 1, 60, 0);
+    let candidate = other.registered_candidate();
+    let foreign_registration = other.registration_pda_for(&candidate.pubkey());
+
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    ctx.unlock_fully();
+    // Fund the same key in this session's SVM so the failure is the
+    // constraint, not an unfunded fee payer.
+    ctx.svm.airdrop(&candidate.pubkey(), 10_000_000_000).unwrap();
+
+    let res = ctx.submit_answer_with_registration(&candidate, foreign_registration, 0, vec![1]);
+    // The foreign roster PDA does not exist in this SVM at all, so Anchor
+    // rejects it before any has_one runs -- the point being that a
+    // submission cannot be authorized by a registration this session does
+    // not itself contain.
+    assert!(res.is_err(), "foreign-session registration should not authorize a submission");
+}
+
+/// The inverse of what `happy_path` used to assert. That test was named
+/// `reveal_answer_key_succeeds_without_reveal_approvals` and commented "No
+/// approve_reveal calls at all", but it drove `reveal_key()`, whose helper
+/// silently casts threshold approvals first -- so it never exercised the
+/// zero-approval path it claimed to. This one uses the no-approve driver.
+#[test]
+fn reveal_answer_key_rejects_without_reveal_approvals() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    ctx.unlock_fully();
+    ctx.end_test_after_window();
+    assert!(ctx.session().reveal_approvals.is_empty());
+
+    let table = ctx.answer_key_table.clone();
+    let salt = ctx.salt;
+    let authority = ctx.authority.insecure_clone();
+    let res = ctx.reveal_key_chunk_no_approve_as(&authority, 0, table, salt);
+    assert_error(res, DecExamError::RevealApprovalsNotMet);
+}
+
+#[test]
+fn reveal_answer_key_rejects_below_threshold_approvals() {
+    // threshold is 2; approve with only one signer.
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    ctx.unlock_fully();
+    ctx.end_test_after_window();
+    ctx.approve_reveal(0).unwrap();
+    assert_eq!(ctx.session().reveal_approvals.len(), 1);
+
+    let table = ctx.answer_key_table.clone();
+    let salt = ctx.salt;
+    let authority = ctx.authority.insecure_clone();
+    let res = ctx.reveal_key_chunk_no_approve_as(&authority, 0, table, salt);
+    assert_error(res, DecExamError::RevealApprovalsNotMet);
+}
+
+#[test]
+fn mark_reveal_missed_rejects_before_deadline() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    ctx.unlock_fully();
+    ctx.end_test_after_window();
+    // Ended, but the reveal window has not elapsed.
+    let res = ctx.mark_reveal_missed();
+    assert_error(res, DecExamError::RevealDeadlineNotPassed);
+}
+
+#[test]
+fn mark_reveal_missed_rejects_before_test_ended() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    ctx.unlock_fully();
+    ctx.warp_past_reveal_deadline();
+    // Deadline has passed in wall-clock terms, but end_test was never
+    // called, so the session is still Unlocked.
+    let res = ctx.mark_reveal_missed();
+    assert_error(res, DecExamError::TestNotEnded);
+}
+
+#[test]
+fn mark_reveal_missed_rejects_once_key_revealed() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    ctx.unlock_fully();
+    ctx.end_test_after_window();
+    ctx.reveal_key().unwrap();
+    ctx.warp_past_reveal_deadline();
+
+    // A completed reveal moves the session to Completed, so the status
+    // guard is what rejects this -- there is no separate key_revealed
+    // check to trip.
+    let res = ctx.mark_reveal_missed();
+    assert_error(res, DecExamError::TestNotEnded);
 }
 
 #[test]
@@ -228,7 +385,7 @@ fn reveal_answer_key_rejects_chunk_overflow() {
 fn score_submission_rejects_before_key_revealed() {
     let mut ctx = common::new_session(3, 2, 1, 60, 0);
     ctx.unlock_fully();
-    let candidate = ctx.new_candidate();
+    let candidate = ctx.registered_candidate();
     ctx.submit_answer(&candidate, 0, vec![1]).unwrap();
 
     let res = ctx.score(&candidate.pubkey());
@@ -239,7 +396,7 @@ fn score_submission_rejects_before_key_revealed() {
 fn score_submission_rejects_double_scoring() {
     let mut ctx = common::new_session(3, 2, 1, 60, 0);
     ctx.unlock_fully();
-    let candidate = ctx.new_candidate();
+    let candidate = ctx.registered_candidate();
     ctx.submit_answer(&candidate, 0, vec![1]).unwrap();
     ctx.end_test_after_window();
     ctx.reveal_key().unwrap();
@@ -254,7 +411,7 @@ fn score_submission_rejects_double_scoring() {
 fn issue_certificate_rejects_before_scored() {
     let mut ctx = common::new_session(3, 2, 1, 60, 0);
     ctx.unlock_fully();
-    let candidate = ctx.new_candidate();
+    let candidate = ctx.registered_candidate();
     ctx.submit_answer(&candidate, 0, vec![1]).unwrap();
     ctx.end_test_after_window();
     ctx.reveal_key().unwrap();
@@ -267,7 +424,7 @@ fn issue_certificate_rejects_before_scored() {
 fn issue_certificate_rejects_non_authority() {
     let mut ctx = common::new_session(3, 2, 1, 60, 0);
     ctx.unlock_fully();
-    let candidate = ctx.new_candidate();
+    let candidate = ctx.registered_candidate();
     ctx.submit_answer(&candidate, 0, vec![1]).unwrap();
     ctx.end_test_after_window();
     ctx.reveal_key().unwrap();
@@ -282,7 +439,7 @@ fn issue_certificate_rejects_non_authority() {
 fn issue_certificate_rejects_double_issuance() {
     let mut ctx = common::new_session(3, 2, 1, 60, 0);
     ctx.unlock_fully();
-    let candidate = ctx.new_candidate();
+    let candidate = ctx.registered_candidate();
     ctx.submit_answer(&candidate, 0, vec![1]).unwrap();
     ctx.end_test_after_window();
     ctx.reveal_key().unwrap();
@@ -361,10 +518,10 @@ fn approve_reveal_rejects_double_approval() {
     assert_error(res, DecExamError::AlreadyApproved);
 }
 
-// reveal_answer_key no longer has a reveal_approvals threshold to reject on
-// (multi-sig only ever gates unlock_session) -- see
-// happy_path.rs::reveal_answer_key_succeeds_without_reveal_approvals for the
-// corresponding success-case coverage.
+// The reveal threshold's rejection cases live above
+// (reveal_answer_key_rejects_without_reveal_approvals and
+// _rejects_below_threshold_approvals); the matching success case is
+// happy_path.rs::reveal_answer_key_succeeds_at_exactly_threshold_approvals.
 
 #[test]
 fn initialize_rejects_invalid_threshold() {

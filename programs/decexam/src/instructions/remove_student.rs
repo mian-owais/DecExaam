@@ -12,6 +12,16 @@ use crate::state::*;
 /// again. Does not touch `CandidateSubmission`/`Certificate`; those are
 /// scoped to the exam itself and this instruction is about roster
 /// membership, not exam results.
+///
+/// Consequence worth knowing, now that `submit_answer`/`submit_test`
+/// require the registration account: removing a student mid-exam does not
+/// just free a roll number, it immediately stops them answering -- their
+/// next submission fails because the account no longer exists. Work
+/// already locked in still scores, since `score_submission` reads the
+/// submission and never the registration. That is the desired behaviour
+/// for the cases this instruction exists for, but it is a sharper effect
+/// than "tidy up the roster" implies, so do not call it on a live exam
+/// without meaning it.
 pub fn handler(ctx: Context<RemoveStudent>) -> Result<()> {
     // `close = authority` on `registration`/`cnic_marker` runs at the end of
     // the instruction (after this handler returns), so reading their data

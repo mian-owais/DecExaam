@@ -1,7 +1,7 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db } from "../_db.js";
-import { joinRequests, students, testListings } from "../../src/db/schema.js";
+import { joinRequests, studentExamKeys, students, testListings } from "../../src/db/schema.js";
 import { requireTeacherWallet } from "../_auth.js";
 import { decryptId, onChainCnicHash } from "../_crypto.js";
 import { fetchNextRollNumber } from "../_solana.js";
@@ -35,6 +35,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const [listing] = await database.select().from(testListings).where(eq(testListings.testPda, testPda)).limit(1);
   if (!listing || listing.createdByWallet !== wallet) return void res.status(403).json({ error: "you are not the creator of this test" });
 
+  // Left join, not inner: a request missing its exam-key row (should be
+  // impossible going forward -- api/tests/[pda]/requests.ts writes both
+  // atomically -- but a pre-existing row from before this table existed
+  // is a real possibility) must be reported explicitly below, not
+  // silently dropped from the result set the way an inner join would.
   const rows = await database
     .select({
       requestId: joinRequests.id,
@@ -43,9 +48,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       studentId: students.id,
       fullName: students.fullName,
       idNumberEncrypted: students.idNumberEncrypted,
+      candidatePubkey: studentExamKeys.pubkey,
     })
     .from(joinRequests)
     .innerJoin(students, eq(joinRequests.studentId, students.id))
+    .leftJoin(
+      studentExamKeys,
+      and(eq(studentExamKeys.studentId, joinRequests.studentId), eq(studentExamKeys.testPda, joinRequests.testPda))
+    )
     .where(inArray(joinRequests.id, requestIds));
 
   const byId = new Map(rows.map((r) => [r.requestId, r]));
@@ -57,6 +67,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return void res.status(409).json({ error: "one or more selected requests are no longer pending", requestIds: invalid });
   }
 
+  const missingKey = requestIds.filter((id) => !byId.get(id)!.candidatePubkey);
+  if (missingKey.length > 0) {
+    return void res.status(409).json({
+      error: "one or more selected students have no exam key on file -- ask them to re-submit their join request",
+      requestIds: missingKey,
+    });
+  }
+
   const startRoll = await fetchNextRollNumber(testPda);
   const items = requestIds.map((id, i) => {
     const r = byId.get(id)!;
@@ -66,6 +84,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       fullName: r.fullName,
       cnicHash: onChainCnicHash(decryptId(r.idNumberEncrypted)),
       rollNumber: startRoll + i,
+      candidatePubkey: r.candidatePubkey!,
     };
   });
 

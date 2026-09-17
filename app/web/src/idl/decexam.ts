@@ -5,7 +5,7 @@
  * IDL can be found at `target/idl/decexam.json`.
  */
 export type Decexam = {
-  "address": "DExzNgkZctaxHEcCFL1haLD6QLR46pic38Uq3nwpcGJc",
+  "address": "HEWNPVrsErt39a1tumoF5uqC7NZ8qPiKWtnP2gkfT6q2",
   "metadata": {
     "name": "decexam",
     "version": "0.1.0",
@@ -128,6 +128,75 @@ export type Decexam = {
         }
       ],
       "args": []
+    },
+    {
+      "name": "fundVault",
+      "docs": [
+        "Authority tops up this session's shared vault, which",
+        "`submit_answer`/`submit_test` draw on to reimburse candidates'",
+        "submission-account rent -- see vault.rs."
+      ],
+      "discriminator": [
+        26,
+        33,
+        207,
+        242,
+        119,
+        108,
+        134,
+        73
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "testSession"
+          ]
+        },
+        {
+          "name": "testSession"
+        },
+        {
+          "name": "vault",
+          "docs": [
+            "No `init` -- a transfer to a not-yet-existing address is a normal,",
+            "valid System Program operation and leaves it exactly like any",
+            "other system-owned account holding a balance. Nothing here needs",
+            "this account to already exist."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "testSession"
+              }
+            ]
+          }
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
     },
     {
       "name": "initializeTestSession",
@@ -330,6 +399,32 @@ export type Decexam = {
         {
           "name": "systemProgram",
           "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "markRevealMissed",
+      "docs": [
+        "Permissionless: records that the reveal window closed with the",
+        "answer key still unrevealed. Takes no signer precisely so that the",
+        "authority whose silence it documents cannot suppress it. Not",
+        "terminal -- a late reveal is still accepted."
+      ],
+      "discriminator": [
+        140,
+        82,
+        116,
+        67,
+        241,
+        105,
+        132,
+        103
+      ],
+      "accounts": [
+        {
+          "name": "testSession",
+          "writable": true
         }
       ],
       "args": []
@@ -799,13 +894,73 @@ export type Decexam = {
         {
           "name": "candidate",
           "writable": true,
-          "signer": true
+          "signer": true,
+          "relations": [
+            "registration"
+          ]
         },
         {
-          "name": "testSession"
+          "name": "testSession",
+          "relations": [
+            "registration"
+          ]
+        },
+        {
+          "name": "registration",
+          "docs": [
+            "Proves this signer is the candidate registered for this session.",
+            "",
+            "No `seeds` constraint and no `roll_number` argument on purpose:",
+            "`Account<StudentRegistration>` already establishes that this",
+            "account is owned by this program and carries the right",
+            "discriminator, so it can only have been created by",
+            "`register_student`/`self_register_student`. The two `has_one`s then",
+            "pin it to exactly this (session, signer) pair. Re-deriving the PDA",
+            "would prove nothing further and would force a roll number into",
+            "every answer transaction."
+          ]
+        },
+        {
+          "name": "vault",
+          "docs": [
+            "This session's shared funding vault -- see vault.rs. Pays for",
+            "`submission`'s rent via `load_or_init_submission`, not the",
+            "candidate: a candidate's own wallet only ever needs enough for",
+            "transaction fees, never the account rent, which is what actually",
+            "made a no-show's stuck funding large enough to matter."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "testSession"
+              }
+            ]
+          }
         },
         {
           "name": "submission",
+          "docs": [
+            "CandidateSubmission>`: this account may not exist yet on a",
+            "candidate's first answer, and Anchor would try to validate/",
+            "deserialize a typed account before the handler ever runs. `seeds`",
+            "+ `bump` here still verify the address and populate",
+            "`ctx.bumps.submission`; `load_or_init_submission` does the actual",
+            "existence check and, if needed, creation, checking the",
+            "discriminator itself on the already-exists path via",
+            "`CandidateSubmission::try_deserialize`."
+          ],
           "writable": true,
           "pda": {
             "seeds": [
@@ -871,13 +1026,60 @@ export type Decexam = {
         {
           "name": "candidate",
           "writable": true,
-          "signer": true
+          "signer": true,
+          "relations": [
+            "registration"
+          ]
         },
         {
-          "name": "testSession"
+          "name": "testSession",
+          "relations": [
+            "registration"
+          ]
+        },
+        {
+          "name": "registration",
+          "docs": [
+            "Same registration binding as `SubmitAnswer` -- see the reasoning",
+            "there for why this needs no `seeds` constraint. Required here too",
+            "because `submit_test` can create the submission account on its own",
+            "(an all-blank lock-in without ever calling `submit_answer`), so",
+            "leaving it unbound would reopen the same hole."
+          ]
+        },
+        {
+          "name": "vault",
+          "docs": [
+            "See `SubmitAnswer`'s identical field."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "testSession"
+              }
+            ]
+          }
         },
         {
           "name": "submission",
+          "docs": [
+            "be the very first call for a candidate (an all-blank lock-in), so",
+            "it needs the same possibly-not-yet-existing handling, and the same",
+            "discriminator check on the already-exists path inside",
+            "`load_or_init_submission`."
+          ],
           "writable": true,
           "pda": {
             "seeds": [
@@ -935,6 +1137,63 @@ export type Decexam = {
         {
           "name": "testSession",
           "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "withdrawVaultSurplus",
+      "docs": [
+        "Authority reclaims whatever is left in the vault -- surplus funding",
+        "and every no-show's unclaimed share, in one call."
+      ],
+      "discriminator": [
+        28,
+        173,
+        102,
+        36,
+        23,
+        216,
+        255,
+        34
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "testSession"
+          ]
+        },
+        {
+          "name": "testSession"
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "testSession"
+              }
+            ]
+          }
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
         }
       ],
       "args": []
@@ -1048,6 +1307,19 @@ export type Decexam = {
       ]
     },
     {
+      "name": "revealMissed",
+      "discriminator": [
+        68,
+        34,
+        124,
+        1,
+        108,
+        189,
+        243,
+        133
+      ]
+    },
+    {
       "name": "sessionClosed",
       "discriminator": [
         57,
@@ -1110,6 +1382,32 @@ export type Decexam = {
         1,
         78,
         242
+      ]
+    },
+    {
+      "name": "vaultFunded",
+      "discriminator": [
+        192,
+        119,
+        245,
+        193,
+        55,
+        223,
+        195,
+        50
+      ]
+    },
+    {
+      "name": "vaultWithdrawn",
+      "discriminator": [
+        238,
+        9,
+        219,
+        172,
+        188,
+        77,
+        72,
+        104
       ]
     }
   ],
@@ -1258,6 +1556,26 @@ export type Decexam = {
       "code": 6028,
       "name": "invalidAnswerByteCap",
       "msg": "Answer byte cap must be between 1 and the program maximum"
+    },
+    {
+      "code": 6029,
+      "name": "revealDeadlineNotPassed",
+      "msg": "The reveal deadline has not passed yet"
+    },
+    {
+      "code": 6030,
+      "name": "candidateNotRegistered",
+      "msg": "This candidate is not registered for this test session"
+    },
+    {
+      "code": 6031,
+      "name": "registrationSessionMismatch",
+      "msg": "That registration belongs to a different test session"
+    },
+    {
+      "code": 6032,
+      "name": "vaultUnderfunded",
+      "msg": "The session vault does not hold enough to cover this submission's rent -- ask the creator to fund it"
     }
   ],
   "types": [
@@ -1510,6 +1828,34 @@ export type Decexam = {
       }
     },
     {
+      "name": "revealMissed",
+      "docs": [
+        "The answer key was still unrevealed when the reveal window expired.",
+        "This event, not `TestSession.status`, is the durable record: the status",
+        "field is mutable and a later reveal moves it on to `Completed`, but the",
+        "emitted log stays in the ledger permanently and is what `AuditLog`",
+        "reconstructs from. Anyone can trigger it, so an authority cannot",
+        "suppress evidence of their own silence."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "testSession",
+            "type": "pubkey"
+          },
+          {
+            "name": "deadline",
+            "type": "i64"
+          },
+          {
+            "name": "markedAt",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
       "name": "sessionClosed",
       "type": {
         "kind": "struct",
@@ -1635,23 +1981,34 @@ export type Decexam = {
       "docs": [
         "One per (test_session, roll_number), PDA-seeded on the roll number so",
         "`init` itself enforces \"unique roll number\" -- a second registration at",
-        "the same number simply fails, no extra bookkeeping needed. Does *not*",
-        "store the student's pubkey: the candidate's actual signing keypair is",
-        "derived client-side, deterministically, from",
-        "`sha256(test_session || roll_number)`, so the same roll number always",
-        "reconstructs the same identity on any device with nothing to look up.",
-        "This account exists purely as an authority-controlled allow-list --",
-        "\"is this roll number registered for this test\" -- and for the display",
-        "name. Note the resulting identity's only credential is the roll number",
-        "itself; anyone who knows or guesses a registered roll number can act as",
-        "that student. Fine for a classroom testing tool, not a substitute for",
-        "real per-student authentication in a higher-stakes deployment."
+        "the same number simply fails, no extra bookkeeping needed.",
+        "",
+        "This binds a roll number to a specific `candidate` pubkey, and",
+        "`submit_answer`/`submit_test` will not accept a signature from anyone",
+        "else. Earlier versions derived the candidate's keypair from",
+        "`sha256(test_session || roll_number)` and stored no pubkey at all, which",
+        "made the roll number itself the entire credential -- anyone who guessed",
+        "a registered number could reconstruct that student's keypair and sit",
+        "their exam. The roll number is now a lookup handle, not a secret."
       ],
       "type": {
         "kind": "struct",
         "fields": [
           {
             "name": "testSession",
+            "type": "pubkey"
+          },
+          {
+            "name": "candidate",
+            "docs": [
+              "The one key permitted to answer as this student. Supplied at",
+              "registration and never mutated afterwards: there is deliberately no",
+              "instruction that rewrites it, because a setter on this field would",
+              "hand whoever could call it the ability to take over a candidate --",
+              "the precise attack the field exists to close. Rebinding means",
+              "`remove_student` + register again, which is authority-gated and",
+              "leaves an audit trail."
+            ],
             "type": "pubkey"
           },
           {
@@ -1904,7 +2261,15 @@ export type Decexam = {
               "unlock decision and can't be reused here) -- `reveal_answer_key` is",
               "the single most sensitive action in the program, so it gets its own",
               "threshold-gated approval, checked against the same `signers`/",
-              "`threshold` as unlock."
+              "`threshold` as unlock.",
+              "",
+              "Note what this does and does not buy: requiring approvals stops a",
+              "lone authority from revealing unilaterally, but it cannot compel",
+              "anyone to reveal at all -- withholding a secret is not something a",
+              "chain can prevent. `REVEAL_WINDOW_SECONDS` and `mark_reveal_missed`",
+              "cover that half, by making the silence permanent and public rather",
+              "than preventing it. On a single-signer session (`threshold == 1`)",
+              "this gate is consistency, not security."
             ],
             "type": {
               "vec": "pubkey"
@@ -1980,6 +2345,45 @@ export type Decexam = {
           },
           {
             "name": "completed"
+          },
+          {
+            "name": "revealMissed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "vaultFunded",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "testSession",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "newBalance",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "vaultWithdrawn",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "testSession",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
           }
         ]
       }
