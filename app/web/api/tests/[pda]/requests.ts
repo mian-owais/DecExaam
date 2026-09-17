@@ -1,7 +1,7 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { and, asc, desc, eq, ilike, or, sql } from "drizzle-orm";
 import { db } from "../../_db.js";
-import { auditLog, joinRequests, studentExamKeys, students, testListings, testUsage, type RequestStatus } from "../../../src/db/schema.js";
+import { auditLog, joinRequests, students, testListings, testUsage, type RequestStatus } from "../../../src/db/schema.js";
 import { requireStudent, requireTeacherWallet } from "../../_auth.js";
 import { decryptId, idLookupHash } from "../../_crypto.js";
 import { maskId } from "../../../src/idMask.js";
@@ -96,42 +96,9 @@ async function handleGet(req: VercelRequest, res: VercelResponse, pda: string) {
   res.status(200).json({ items, total: count, page, pageSize: PAGE_SIZE });
 }
 
-/** Shape-only check -- the server can't validate the encryption is
- *  well-formed (it never sees the passphrase or plaintext), so this just
- *  rejects an obviously-malformed body before it reaches the database. */
-type ExamKeyInput = {
-  pubkey: string;
-  encryptedSecret: string;
-  iv: string;
-  kdfSalt: string;
-  kdfIterations: number;
-  version: number;
-};
-function isExamKeyInput(v: unknown): v is ExamKeyInput {
-  if (!v || typeof v !== "object") return false;
-  const k = v as Record<string, unknown>;
-  return (
-    typeof k.pubkey === "string" && k.pubkey.length >= 32 && k.pubkey.length <= 44 &&
-    typeof k.encryptedSecret === "string" && k.encryptedSecret.length > 0 &&
-    typeof k.iv === "string" && k.iv.length > 0 &&
-    typeof k.kdfSalt === "string" && k.kdfSalt.length > 0 &&
-    typeof k.kdfIterations === "number" && k.kdfIterations > 0 &&
-    typeof k.version === "number"
-  );
-}
-
 async function handlePost(req: VercelRequest, res: VercelResponse, pda: string) {
   const studentId = requireStudent(req);
   if (!studentId) return void res.status(401).json({ error: "not signed in" });
-
-  // Required, not optional: the on-chain registration this request will
-  // eventually produce (api/requests/prepare-register.ts) needs a real
-  // candidate pubkey to bind, and there is no fallback identity anymore
-  // (see rollNumber.ts's removed deriveStudentKeypair).
-  const { examKey } = (req.body ?? {}) as { examKey?: unknown };
-  if (!isExamKeyInput(examKey)) {
-    return void res.status(400).json({ error: "a valid exam key envelope is required to join this test" });
-  }
 
   const database = db();
   const [listing] = await database.select().from(testListings).where(eq(testListings.testPda, pda)).limit(1);
@@ -175,25 +142,10 @@ async function handlePost(req: VercelRequest, res: VercelResponse, pda: string) 
   }
 
   try {
-    // Both rows are keyed on (testPda, studentId) and neither means
-    // anything without the other -- a join request with no exam key has
-    // no candidate pubkey to ever register on-chain, and an exam key with
-    // no join request is orphaned. db.batch() (see batch-register.ts's
-    // own use of it) submits both as one atomic unit, so a failure on
-    // either side leaves neither behind.
-    const [[created]] = await database.batch([
-      database.insert(joinRequests).values({ testPda: pda, studentId, status: "pending" }).returning({ id: joinRequests.id }),
-      database.insert(studentExamKeys).values({
-        studentId,
-        testPda: pda,
-        pubkey: examKey.pubkey,
-        encryptedSecret: examKey.encryptedSecret,
-        iv: examKey.iv,
-        kdfSalt: examKey.kdfSalt,
-        kdfIterations: examKey.kdfIterations,
-        version: examKey.version,
-      }),
-    ]);
+    const [created] = await database
+      .insert(joinRequests)
+      .values({ testPda: pda, studentId, status: "pending" })
+      .returning({ id: joinRequests.id });
 
     await database.insert(auditLog).values({
       actorType: "student", actorId: studentId, action: "request_submitted", testPda: pda, studentId,

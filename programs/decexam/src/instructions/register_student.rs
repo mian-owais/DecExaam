@@ -41,10 +41,6 @@ pub fn handler(
 
     let registration = &mut ctx.accounts.registration;
     registration.test_session = test_session.key();
-    // The account the authority funds below is also the identity bound to
-    // this roll number -- these must be the same key, or the student would
-    // be paid for and then unable to answer.
-    registration.candidate = ctx.accounts.candidate.key();
     registration.roll_number = roll_number;
     registration.name = name;
     registration.cnic_hash = cnic_hash;

@@ -7,7 +7,7 @@ import CopyableMono from "../components/CopyableMono";
 import { formatExamDateTime } from "../grading";
 import { useLog } from "../log";
 import { describeError, certificatePda, readOnlyProgram } from "../solana";
-import { fetchRegistration, listRegistrations, type StudentRegistrationAccount } from "../rollNumber";
+import { deriveStudentKeypair, fetchRegistration, listRegistrations, type StudentRegistrationAccount } from "../rollNumber";
 import {
   downloadBlob,
   embedCertificatePda,
@@ -67,16 +67,13 @@ export default function CertificatePage() {
     setChecked(false);
     if (!sessionPda || rollNumber === null) return;
     setResolving(true);
-    fetchRegistration(sessionPda, rollNumber)
-      .then(async (reg) => {
+    Promise.all([deriveStudentKeypair(sessionPda, rollNumber), fetchRegistration(sessionPda, rollNumber)])
+      .then(async ([kp, reg]) => {
+        setCandidatePubkey(kp.publicKey);
         setRegistration(reg);
-        if (!reg) {
-          setCandidatePubkey(null);
-          return;
-        }
-        setCandidatePubkey(reg.candidate);
+        if (!reg) return;
         try {
-          const acc = await readOnlyProgram.account.certificate.fetch(certificatePda(sessionPda, reg.candidate));
+          const acc = await readOnlyProgram.account.certificate.fetch(certificatePda(sessionPda, kp.publicKey));
           setCertificate(acc as unknown as CertificateAccount);
         } catch {
           setCertificate(null);
@@ -188,10 +185,13 @@ export default function CertificatePage() {
       }
       try {
         const roster = await listRegistrations(cert.testSession);
-        const match = roster.find((entry) => entry.candidate.equals(cert.candidate));
-        if (match) {
-          resolvedName = match.name;
-          resolvedRoll = match.rollNumber;
+        for (const entry of roster) {
+          const kp = await deriveStudentKeypair(cert.testSession, entry.rollNumber);
+          if (kp.publicKey.equals(cert.candidate)) {
+            resolvedName = entry.name;
+            resolvedRoll = entry.rollNumber;
+            break;
+          }
         }
       } catch {
         // Roster resolution is a bonus, not required for verification itself.

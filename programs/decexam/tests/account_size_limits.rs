@@ -121,12 +121,7 @@ fn worst_case_candidate_submission_init_fits_cpi_realloc_limit() {
     );
 
     ctx.unlock_fully();
-    let candidate = ctx.registered_candidate();
-    // registered_candidate()'s default vault top-up isn't sized for this
-    // test's own worst case (MAX_QUESTIONS questions at MAX_ANSWER_BYTES
-    // each) -- the vault, not the candidate, now pays this account's
-    // rent, so it needs enough for the true ceiling being tested here.
-    ctx.fund_vault(30_000_000).unwrap();
+    let candidate = ctx.new_candidate();
     let res = ctx.submit_answer(&candidate, 0, vec![1u8; MAX_ANSWER_BYTES]);
     assert!(
         res.is_ok(),

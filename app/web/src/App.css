@@ -5480,34 +5480,6 @@ a.next-test-link:hover .next-test-cta {
     display: grid;
   }
 
-  /* RegisterStudents.tsx's admit slips -- two per row, each self-contained
-     so a pair can be cut apart along the border without splitting a
-     student's own details across the cut. */
-  .exam-key-slips {
-    display: grid !important;
-    grid-template-columns: 1fr 1fr;
-    gap: 6mm;
-  }
-
-  .exam-key-slip {
-    border: 1px solid #000000;
-    border-radius: 0;
-    padding: 4mm;
-    break-inside: avoid;
-    color: #000000;
-    background: #ffffff;
-  }
-
-  .exam-key-slip h3 {
-    margin: 0 0 2mm;
-    font-size: 11pt;
-  }
-
-  .exam-key-slip p {
-    margin: 1mm 0;
-    font-size: 9pt;
-  }
-
   .shell,
   .shell-main,
   .public-shell {

@@ -106,22 +106,7 @@ export const fetchTestListing = (pda: string) => get<TestListing>(`/api/tests/${
 export const upsertTestListing = (pda: string, input: TestListingInput) =>
   send<{ ok: true }>(`/api/tests/${pda}/meta`, "POST", input);
 
-export type ExamKeyEnvelopeInput = {
-  pubkey: string;
-  encryptedSecret: string;
-  iv: string;
-  kdfSalt: string;
-  kdfIterations: number;
-  version: number;
-};
-/**
- * `examKey` carries the student's freshly-generated, passphrase-sealed
- * exam identity (see `examKeyVault.ts`) -- required, not optional, since
- * `prepare-register.ts` refuses to prepare a request with no key on file
- * (there would be no pubkey to write on-chain at approval time).
- */
-export const submitJoinRequest = (pda: string, examKey: ExamKeyEnvelopeInput) =>
-  send<{ id: string }>(`/api/tests/${pda}/requests`, "POST", { examKey });
+export const submitJoinRequest = (pda: string) => send<{ id: string }>(`/api/tests/${pda}/requests`, "POST");
 export const cancelJoinRequest = (id: string) => send<{ ok: true }>(`/api/requests/${id}/cancel`, "POST");
 export const rejectJoinRequest = (id: string, reason?: string) =>
   send<{ ok: true }>(`/api/requests/${id}/reject`, "POST", { reason });
@@ -140,15 +125,7 @@ export const batchRegister = (
   txSignature: string
 ) => send<{ results: BatchRegisterResult[] }>("/api/requests/batch-register", "POST", { testPda, items, txSignature });
 
-export type PreparedRegistration = {
-  requestId: string;
-  studentId: string;
-  fullName: string;
-  cnicHash: number[];
-  rollNumber: number;
-  /** The student's own account-bound exam key pubkey -- see examKeyVault.ts. */
-  candidatePubkey: string;
-};
+export type PreparedRegistration = { requestId: string; studentId: string; fullName: string; cnicHash: number[]; rollNumber: number };
 export const prepareRegister = (testPda: string, requestIds: string[]) =>
   send<{ items: PreparedRegistration[] }>("/api/requests/prepare-register", "POST", { testPda, requestIds });
 
@@ -164,9 +141,6 @@ export function fetchTeacherRequests(pda: string, query: TeacherRequestsQuery): 
 }
 
 export const fetchMyRequests = () => get<MyRequest[]>("/api/students/requests");
-/** The caller's own exam-key envelope for one test -- see examKeyVault.ts. */
-export const fetchMyExamKey = (testPda: string) =>
-  get<ExamKeyEnvelopeInput>(`/api/students/exam-key?testPda=${testPda}`);
 export const fetchNotifications = () => get<StudentNotification[]>("/api/students/notifications");
 export const markNotificationRead = (id: string) => send<{ ok: true }>(`/api/students/notifications?id=${id}`, "PATCH");
 export const fetchAuditLog = (pda: string, studentId?: string) =>

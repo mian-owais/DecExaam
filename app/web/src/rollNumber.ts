@@ -1,4 +1,4 @@
-import { PublicKey } from "@solana/web3.js";
+import { Keypair, PublicKey } from "@solana/web3.js";
 import { certificatePda, getAccountsInfoChunked, PROGRAM_ID, readOnlyProgram, submissionPda } from "./solana";
 import type { CandidateSubmissionAccount, CertificateAccount } from "./hooks";
 
@@ -7,8 +7,6 @@ export const MAX_STUDENT_NAME_LEN = 64;
 
 export type StudentRegistrationAccount = {
   testSession: PublicKey;
-  /** The one key permitted to answer as this student -- see the on-chain doc comment in state.rs. */
-  candidate: PublicKey;
   rollNumber: number;
   name: string;
   cnicHash: number[];
@@ -55,6 +53,26 @@ export function cnicMarkerPda(sessionPda: PublicKey, cnicHash: Uint8Array | numb
     [Buffer.from("cnic"), sessionPda.toBuffer(), Buffer.from(cnicHash)],
     PROGRAM_ID
   )[0];
+}
+
+/**
+ * Deterministically derives a student's signing identity from
+ * `sha256(sessionPda || rollNumber)` -- entering the same roll number
+ * always reconstructs the same keypair, on any device, with nothing to
+ * store client-side.
+ *
+ * Security note: the roll number is this identity's *only* credential.
+ * Anyone who knows or guesses a registered roll number can derive the same
+ * keypair and act as that student (submit answers, view their result).
+ * That's an accepted tradeoff for a classroom testing tool, matching what
+ * was asked (roll number alone, nothing else) -- a higher-stakes
+ * deployment would want a second secret (e.g. a PIN issued at
+ * registration) mixed into the derivation too.
+ */
+export async function deriveStudentKeypair(sessionPda: PublicKey, rollNumber: number): Promise<Keypair> {
+  const preimage = new Uint8Array([...sessionPda.toBytes(), ...rollNumberBytes(rollNumber)]);
+  const digest = await crypto.subtle.digest("SHA-256", preimage as BufferSource);
+  return Keypair.fromSeed(new Uint8Array(digest));
 }
 
 /**
@@ -193,7 +211,7 @@ export async function listRegistrations(sessionPda: PublicKey): Promise<StudentR
   );
 }
 
-export type StudentSessionMatch = { sessionPda: PublicKey; rollNumber: number; candidate: PublicKey };
+export type StudentSessionMatch = { sessionPda: PublicKey; rollNumber: number };
 
 /**
  * Finds every session a given name+CNIC is registered under, with no
@@ -219,60 +237,43 @@ export async function findStudentSessions(name: string, cnic: string): Promise<S
     const reg = account as unknown as StudentRegistrationAccount;
     if (reg.name.trim().toLowerCase() !== normalizedName) continue;
     if (reg.cnicHash.length !== cnicHash.length || !reg.cnicHash.every((b, i) => b === cnicHash[i])) continue;
-    matches.push({ sessionPda: reg.testSession, rollNumber: reg.rollNumber, candidate: reg.candidate });
+    matches.push({ sessionPda: reg.testSession, rollNumber: reg.rollNumber });
   }
   return matches;
 }
 
 export type CandidatePdas = { rollNumber: number; submission: PublicKey; certificate: PublicKey };
 
-/**
- * A (session, roll number) pair -- the minimal input needed to look up a
- * student's identity anywhere in the app. `candidate`, when the caller
- * already has it (e.g. from `listAllRegistrationRefs`'s roster scan, or a
- * roster entry already fetched in full), skips the lookup below entirely;
- * omit it when only the roll number is in hand (e.g. from a join-request
- * row or a name+CNIC match) and it will be fetched.
- */
-export type AttemptRef = { sessionPda: PublicKey; rollNumber: number; candidate?: PublicKey };
+/** A (session, roll number) pair -- the minimal input needed to derive a student's identity anywhere in the app. */
+export type AttemptRef = { sessionPda: PublicKey; rollNumber: number };
 export type AttemptPdas = AttemptRef & { candidate: PublicKey; submission: PublicKey; certificate: PublicKey };
 
 /**
- * Cross-session PDA derivation -- the one place a roll number gets turned
- * into submission/certificate addresses, so every caller in the app (a
- * single session's roster, or Home's cross-session history) shares the
- * exact same path.
+ * Cross-session PDA derivation -- the one place `deriveStudentKeypair` gets
+ * turned into submission/certificate addresses, so every caller in the app
+ * (a single session's roster, or Home's cross-session history) shares the
+ * exact same derivation path.
  *
- * A candidate's signing key is no longer a pure function of
- * `(session, rollNumber)` -- it is the `candidate` pubkey
- * `StudentRegistration` stores (see state.rs's own doc comment on why
- * that field exists and is never rewritten). When a caller doesn't
- * already have it, finding it costs one account fetch per ref; callers
- * that scan the roster anyway (`listAllRegistrationRefs`,
- * `deriveCandidatePdas` below) should always pass `candidate` through to
- * avoid paying that per-item.
- *
- * Yields to the event loop every 32 items on the fetch path -- Home's
- * cross-session view can run this over every attempt a creator or student
- * has ever had, and without yielding that freezes the tab instead of just
- * taking a moment.
+ * Yields to the event loop every 32 items. `deriveStudentKeypair` does a
+ * SHA-256 digest, an ed25519 keypair derivation, and two
+ * `findProgramAddressSync` calls per item -- cheap alone, but a few
+ * milliseconds each adds up: a single session's roster (the previous,
+ * `Promise.all`-based caller) tops out around a few hundred students, but
+ * Home's cross-session view can run this over every attempt a creator or
+ * student has ever had. Without yielding, that freezes the tab instead of
+ * just taking a moment.
  */
 export async function derivePdasFor(refs: AttemptRef[]): Promise<AttemptPdas[]> {
   const out: AttemptPdas[] = [];
   for (let i = 0; i < refs.length; i++) {
-    const { sessionPda, rollNumber, candidate: known } = refs[i];
-    let candidate = known;
-    if (!candidate) {
-      const reg = await fetchRegistration(sessionPda, rollNumber);
-      if (!reg) continue; // no longer registered -- nothing to report for this ref
-      candidate = reg.candidate;
-    }
+    const { sessionPda, rollNumber } = refs[i];
+    const kp = await deriveStudentKeypair(sessionPda, rollNumber);
     out.push({
       sessionPda,
       rollNumber,
-      candidate,
-      submission: submissionPda(sessionPda, candidate),
-      certificate: certificatePda(sessionPda, candidate),
+      candidate: kp.publicKey,
+      submission: submissionPda(sessionPda, kp.publicKey),
+      certificate: certificatePda(sessionPda, kp.publicKey),
     });
     if (i % 32 === 31) await new Promise((resolve) => setTimeout(resolve, 0));
   }
@@ -281,20 +282,16 @@ export async function derivePdasFor(refs: AttemptRef[]): Promise<AttemptPdas[]> 
 
 /**
  * Derives each registered student's submission/certificate PDA for a
- * session -- the PDA-derivation step shared by SessionDashboard's finalize
- * flow and the creator dashboard's aggregate stats, so neither duplicates
- * the other. A thin wrapper over `derivePdasFor` so there is exactly one
- * derivation path in the app, not two that could drift. The roster is
- * already fully fetched here, so `candidate` is passed straight through --
- * zero extra RPCs, unlike callers that only have a roll number.
+ * session -- the keypair-derivation step shared by SessionDashboard's
+ * finalize flow and the creator dashboard's aggregate stats, so neither
+ * duplicates the other. A thin wrapper over `derivePdasFor` so there is
+ * exactly one derivation path in the app, not two that could drift.
  */
 export async function deriveCandidatePdas(
   sessionPda: PublicKey,
   roster: StudentRegistrationAccount[]
 ): Promise<CandidatePdas[]> {
-  const pdas = await derivePdasFor(
-    roster.map((entry) => ({ sessionPda, rollNumber: entry.rollNumber, candidate: entry.candidate }))
-  );
+  const pdas = await derivePdasFor(roster.map((entry) => ({ sessionPda, rollNumber: entry.rollNumber })));
   return pdas.map(({ rollNumber, submission, certificate }) => ({ rollNumber, submission, certificate }));
 }
 

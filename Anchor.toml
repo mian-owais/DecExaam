@@ -8,10 +8,10 @@ resolution = true
 skip-lint = false
 
 [programs.localnet]
-decexam = "HEWNPVrsErt39a1tumoF5uqC7NZ8qPiKWtnP2gkfT6q2"
+decexam = "DExzNgkZctaxHEcCFL1haLD6QLR46pic38Uq3nwpcGJc"
 
 [programs.devnet]
-decexam = "HEWNPVrsErt39a1tumoF5uqC7NZ8qPiKWtnP2gkfT6q2"
+decexam = "DExzNgkZctaxHEcCFL1haLD6QLR46pic38Uq3nwpcGJc"
 
 [provider]
 cluster = "localnet"

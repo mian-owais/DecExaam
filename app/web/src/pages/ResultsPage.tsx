@@ -18,11 +18,13 @@ import { storage } from "../storage";
 import { downloadBlob } from "../certificateImage";
 import {
   cnicMarkerPda,
+  deriveStudentKeypair,
   fetchRegistration,
   listRegistrations,
   rosterPda,
   type StudentRegistrationAccount,
 } from "../rollNumber";
+import { reclaimNoShowFunds } from "../studentIdentity";
 import {
   DEFAULT_PASS_PERCENT,
   formatDuration,
@@ -135,10 +137,10 @@ export default function ResultsPage() {
     const roll = parseRoll(rollInput);
     if (!sessionPda || roll === null) return;
     setResolving(true);
-    fetchRegistration(sessionPda, roll)
-      .then((reg) => {
+    Promise.all([deriveStudentKeypair(sessionPda, roll), fetchRegistration(sessionPda, roll)])
+      .then(([kp, reg]) => {
+        setDerivedPubkey(kp.publicKey);
         setRegistration(reg);
-        setDerivedPubkey(reg?.candidate ?? null);
       })
       .catch((err) => log(`error: ${describeError(err)}`))
       .finally(() => setResolving(false));
@@ -251,12 +253,17 @@ export default function ResultsPage() {
     setClassResultsLoading(true);
     return listRegistrations(sessionPda)
       .then(async (roster) => {
-        const candidates = roster.map((entry) => ({
-          rollNumber: entry.rollNumber,
-          name: entry.name,
-          cnicHash: entry.cnicHash,
-          submission: submissionPda(sessionPda, entry.candidate),
-        }));
+        const candidates = await Promise.all(
+          roster.map(async (entry) => {
+            const kp = await deriveStudentKeypair(sessionPda, entry.rollNumber);
+            return {
+              rollNumber: entry.rollNumber,
+              name: entry.name,
+              cnicHash: entry.cnicHash,
+              submission: submissionPda(sessionPda, kp.publicKey),
+            };
+          })
+        );
         const submissions = await readOnlyProgram.account.candidateSubmission.fetchMultiple(
           candidates.map((c) => c.submission)
         );
@@ -295,23 +302,20 @@ export default function ResultsPage() {
   const [reclaimingRoll, setReclaimingRoll] = useState<number | null>(null);
 
   /**
-   * Removes a no-show's registration, freeing their roll number and CNIC
-   * to be registered again. `removeStudent` reclaims the rent locked in
-   * their `StudentRegistration`/`CnicMarker` accounts on its own.
+   * Removes a no-show's registration and recovers the SOL spent on them:
+   * the funding transferred into their exam wallet at registration time
+   * (the bulk of it, `STUDENT_FUND_LAMPORTS`), plus the tiny rent locked in
+   * their `StudentRegistration`/`CnicMarker` accounts, which `removeStudent`
+   * already reclaims on its own.
    *
-   * This can no longer also sweep back their exam-wallet funding
-   * (`STUDENT_FUND_LAMPORTS`, sent directly to `candidate` at registration
-   * time): that account is a real, account-bound keypair now (see
-   * studentIdentity.ts's module doc comment) -- for a join-request student
-   * it's sealed behind a passphrase only they know, and for a
-   * teacher-registered one it exists only on the printed slip handed to
-   * them, deliberately never persisted anywhere this app can read back.
-   * Neither is derivable the way the old roll-number-derived keypair was,
-   * so a no-show's funding is a small, known, accepted loss -- the same
-   * honestly-documented-tradeoff style as everywhere else in this model.
-   * The dominant cost per candidate (CandidateSubmission's rent) is
-   * unaffected: it's paid from the vault (fund_vault/withdraw_vault_surplus)
-   * and was never at risk of being stuck in the first place.
+   * Two independent operations, run in an order that fails safe: the fund
+   * recovery first, since it needs nothing this row will lose access to; if
+   * it fails, nothing else has changed and it's safe to just try again.
+   * `removeStudent` runs second and needs the creator's actual signature
+   * (on-chain `has_one = authority`) -- if *that* half fails after funds
+   * were already recovered, the roll number stays on the roster (still
+   * correctly showing "not scored yet") rather than silently vanishing
+   * along with money that didn't actually come back.
    */
   const handleReclaim = async (row: ClassResultRow) => {
     if (!sessionPda || !anchorWallet || !publicKey) {
@@ -320,30 +324,44 @@ export default function ResultsPage() {
     }
     if (
       !window.confirm(
-        `Remove roll number ${row.rollNumber} (${row.name})?\n\n` +
+        `Remove roll number ${row.rollNumber} (${row.name}) and recover their unused exam funds?\n\n` +
           `This is for no-shows only -- students who registered but never took the exam. It unregisters them ` +
-          `permanently (their roll number and CNIC become free to register again) and cannot be undone. Their ` +
-          `exam-wallet funding cannot be recovered this way -- see the printed slip (if they were registered ` +
-          `directly) for the only way to sweep it back yourself.`
+          `permanently (their roll number and CNIC become free to register again) and cannot be undone.`
       )
     ) {
       return;
     }
     setReclaimingRoll(row.rollNumber);
     try {
-      const program = programFor(anchorWallet);
-      await program.methods
-        .removeStudent(row.rollNumber)
-        .accountsPartial({
-          testSession: sessionPda,
-          registration: rosterPda(sessionPda, row.rollNumber),
-          cnicMarker: cnicMarkerPda(sessionPda, row.cnicHash),
-        })
-        .rpc();
-      log(`removed roll number ${row.rollNumber} (${row.name})`);
+      const recoveredLamports = await reclaimNoShowFunds(sessionPda, row.rollNumber, publicKey);
+      try {
+        const program = programFor(anchorWallet);
+        await program.methods
+          .removeStudent(row.rollNumber)
+          .accountsPartial({
+            testSession: sessionPda,
+            registration: rosterPda(sessionPda, row.rollNumber),
+            cnicMarker: cnicMarkerPda(sessionPda, row.cnicHash),
+          })
+          .rpc();
+        const recoveredSol = (recoveredLamports / 1_000_000_000).toFixed(4);
+        log(
+          recoveredLamports > 0
+            ? `removed roll number ${row.rollNumber} (${row.name}) and recovered ${recoveredSol} SOL`
+            : `removed roll number ${row.rollNumber} (${row.name}) -- no unused funds were left to recover`
+        );
+      } catch (err) {
+        // Funds already moved even though this half failed -- say so
+        // explicitly rather than leaving the creator to wonder whether the
+        // SOL actually came back.
+        log(
+          `error: recovered ${(recoveredLamports / 1_000_000_000).toFixed(4)} SOL from roll number ${row.rollNumber}, ` +
+            `but could not remove the registration itself: ${describeError(err)}. Their roll number is still on the roster.`
+        );
+      }
       refreshClassResults();
     } catch (err) {
-      log(`error: could not remove roll number ${row.rollNumber}: ${describeError(err)}`);
+      log(`error: could not recover roll number ${row.rollNumber}'s unused funds: ${describeError(err)}`);
     } finally {
       setReclaimingRoll(null);
     }

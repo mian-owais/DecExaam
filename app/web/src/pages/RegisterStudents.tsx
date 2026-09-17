@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import * as anchor from "@coral-xyz/anchor";
-import bs58 from "bs58";
-import { Keypair, PublicKey } from "@solana/web3.js";
+import { PublicKey } from "@solana/web3.js";
 import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
 import { useLog } from "../log";
 import { usePoll } from "../usePoll";
@@ -19,6 +18,7 @@ import {
 import type { TestSessionAccount } from "../hooks";
 import {
   cnicMarkerPda,
+  deriveStudentKeypair,
   hashCnic,
   listRegistrations,
   lookupRegistrationsByCnic,
@@ -34,19 +34,7 @@ import { loadAllCnics, saveCnic } from "../cnicStore";
 import { clearPendingBatch, loadPendingBatch, savePendingBatch, type PendingBatch } from "../pendingBatchStore";
 import { buildCsv, parseCsv } from "../csv";
 import { downloadBlob } from "../certificateImage";
-import { printResultSheet } from "../shareResults";
 import EmptyState from "../components/EmptyState";
-
-/**
- * One student's printable admit slip after a successful registration --
- * the raw exam key (see registerStudent's `candidate`) is generated fresh
- * in this browser for each student, right here, and is never sent
- * anywhere: not to the server, not even to the on-chain program (only its
- * *public* key is). Printing this slip is the only durable copy that will
- * ever exist -- losing it before it's printed/saved means the student has
- * to be registered again under a new roll number.
- */
-type PrintableSlip = { rollNumber: number; name: string; secretKeyBase58: string };
 
 type StudentEntry = { name: string; cnic: string };
 
@@ -188,7 +176,6 @@ export default function RegisterStudents() {
   const [progress, setProgress] = useState<RegisterProgress | null>(null);
   const [resumable, setResumable] = useState<PendingBatch | null>(null);
   const [session, setSession] = useState<TestSessionAccount | null>(null);
-  const [printableSlips, setPrintableSlips] = useState<PrintableSlip[] | null>(null);
 
   /** Awaitable roster refresh -- callers that must not re-enable the
    *  Register button until roll numbers are current need to await this. */
@@ -336,10 +323,6 @@ export default function RegisterStudents() {
     setResumable(null);
   };
 
-  const handlePrintSlips = () => {
-    printResultSheet(session?.name ? `${session.name}-exam-keys` : "exam-keys");
-  };
-
   const handleRegister = async () => {
     if (!anchorWallet || !publicKey) {
       log("error: connect a wallet first");
@@ -439,26 +422,21 @@ export default function RegisterStudents() {
 
       const startRoll = freshRoster.length > 0 ? Math.max(...freshRoster.map((r) => r.rollNumber)) + 1 : 1;
 
-      // Each student gets a real keypair generated right here, in this
-      // browser -- not derived from anything public (see rollNumber.ts's
-      // removed deriveStudentKeypair, and its own security note on why
-      // that was a guessable shared secret). Only the public key is ever
-      // sent anywhere (on-chain, as `candidate`); the secret key exists
-      // solely in this tab's memory until it's printed on that student's
-      // admit slip below, then it's gone. Registering also funds this
-      // fresh keypair from this connected wallet, in the SAME instruction
-      // (register_student's fund_lamports arg + candidate account -- folded
-      // in on-chain rather than sent as a second, separate transfer
-      // instruction, so a batch fits twice as many students per
-      // transaction). This is the only funding path -- there's no
-      // self-registration and no shared treasury/relay fallback.
-      const generatedKeys = pending.map(() => Keypair.generate());
+      // Registering also funds each student's derived exam keypair (see
+      // rollNumber.ts's deriveStudentKeypair/studentIdentity.ts) directly
+      // from this connected wallet, in the SAME instruction (register_student's
+      // fund_lamports arg + candidate account -- folded in on-chain rather
+      // than sent as a second, separate transfer instruction, so a batch
+      // fits twice as many students per transaction). This is the only
+      // funding path -- there's no self-registration and no shared
+      // treasury/relay fallback.
       const instructions = await Promise.all(
         pending.map(async (s, i) => {
           const rollNumber = startRoll + i;
+          const { publicKey: studentPubkey } = await deriveStudentKeypair(sessionPda, rollNumber);
           return program.methods
             .registerStudent(rollNumber, s.name, Array.from(s.cnicHash), new anchor.BN(STUDENT_FUND_LAMPORTS))
-            .accounts({ testSession: sessionPda, candidate: generatedKeys[i].publicKey })
+            .accounts({ testSession: sessionPda, candidate: studentPubkey })
             .instruction();
         })
       );
@@ -499,23 +477,6 @@ export default function RegisterStudents() {
         const roll = after[i].rollNumber;
         if (after[i].registered && roll !== null) saveCnic(sessionPda, roll, pending[i].cnic);
       }
-
-      // Slips only for students who actually landed -- a missed instruction
-      // never registered its generated keypair on-chain at all, so there's
-      // nothing to print for it (that student gets a brand-new keypair the
-      // next time this batch is retried). Keyed off `after[i].rollNumber`,
-      // not the `startRoll + i` this batch requested: another batch landing
-      // in between can shift what a given pending student actually ends up
-      // with, same reconciliation BatchRegisterModal.tsx already relies on.
-      const newSlips = pending
-        .map((s, i) => ({ s, i }))
-        .filter(({ i }) => after[i].registered)
-        .map(({ s, i }) => ({
-          rollNumber: after[i].rollNumber ?? startRoll + i,
-          name: s.name,
-          secretKeyBase58: bs58.encode(generatedKeys[i].secretKey),
-        }));
-      setPrintableSlips(newSlips.length > 0 ? newSlips : null);
 
       setStudents(missed.length > 0 ? missed.map((s) => ({ name: s.name, cnic: s.cnic })) : [EMPTY_ENTRY]);
       setEditingIndex(null);
@@ -608,28 +569,7 @@ export default function RegisterStudents() {
 
   return (
     <>
-      {printableSlips && (
-        <div className="print-only exam-key-slips">
-          {printableSlips.map((slip) => (
-            <div className="exam-key-slip" key={slip.rollNumber}>
-              <h3>{session?.name || "Exam"} -- admit slip</h3>
-              <p>
-                <strong>{slip.name}</strong>
-              </p>
-              <p>Roll number: {slip.rollNumber}</p>
-              <p className="mono" style={{ wordBreak: "break-all" }}>
-                Exam key: {slip.secretKeyBase58}
-              </p>
-              <p className="hint">
-                At exam time: go to the sign-in page, enter your name and CNIC, then paste the exam key above exactly
-                when asked. Keep this slip -- it cannot be recovered if lost.
-              </p>
-            </div>
-          ))}
-        </div>
-      )}
-
-      <section className="card print-hide">
+      <section className="card">
         <h2>Register students</h2>
 
         {!registrationOpen && (
@@ -689,29 +629,6 @@ export default function RegisterStudents() {
               </button>
               <button type="button" onClick={handleDiscardResume}>
                 Discard
-              </button>
-            </div>
-          </div>
-        )}
-
-        {printableSlips && (
-          <div className="batch-resume">
-            <div>
-              <strong>
-                {printableSlips.length} exam key{printableSlips.length === 1 ? "" : "s"} ready to print
-              </strong>
-              <p className="hint" style={{ margin: "4px 0 0" }}>
-                Generated in this browser and never saved anywhere -- not on our server, not on-chain. Print or save
-                as PDF now and cut the slips apart. Closing or refreshing this page loses them for good; a student
-                who loses their slip has to be registered again as a new roll number.
-              </p>
-            </div>
-            <div className="row" style={{ marginBottom: 0 }}>
-              <button type="button" onClick={handlePrintSlips}>
-                Print exam key slips
-              </button>
-              <button type="button" onClick={() => setPrintableSlips(null)}>
-                Dismiss
               </button>
             </div>
           </div>
@@ -795,7 +712,7 @@ export default function RegisterStudents() {
         </div>
       </section>
 
-      <section className="card print-hide">
+      <section className="card">
         <h2>Registered students ({roster.length})</h2>
         {roster.length === 0 ? (
           <EmptyState icon="users" title="No students registered yet" description="Register students above, or share the registration link with them." />
@@ -826,7 +743,7 @@ export default function RegisterStudents() {
         )}
       </section>
 
-      <section className="card print-hide">
+      <section className="card">
         <h2 style={{ color: "var(--danger)" }}>Danger zone</h2>
         <p className="hint">
           Close this test permanently if it was created by mistake or was only for testing. This deletes the

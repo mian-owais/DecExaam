@@ -30,9 +30,6 @@ pub fn handler(
 
     let registration = &mut ctx.accounts.registration;
     registration.test_session = test_session.key();
-    // Self-registration, so the signer paying for the account is by
-    // definition the candidate being registered.
-    registration.candidate = ctx.accounts.candidate.key();
     registration.roll_number = roll_number;
     registration.name = name;
     registration.cnic_hash = cnic_hash;
@@ -64,11 +61,7 @@ pub struct SelfRegisterStudent<'info> {
     #[account(
         init,
         payer = candidate,
-        // Exact-sized like register_student.rs, rather than reserving
-        // MAX_STUDENT_NAME_LEN for every self-registering student. The
-        // student pays for this account themselves here, so the saving
-        // lands on them.
-        space = StudentRegistration::space_for(name.len()),
+        space = 8 + StudentRegistration::INIT_SPACE,
         seeds = [b"roster", test_session.key().as_ref(), &roll_number.to_le_bytes()],
         bump
     )]

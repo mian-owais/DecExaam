@@ -37,13 +37,6 @@ pub struct TestCtx {
     pub answer_key_commitment: [u8; 32],
     pub content_key: [u8; 32],
     pub content_key_commitment: [u8; 32],
-    /// Roll number assigned to each candidate created by
-    /// `registered_candidate`. `submit_answer`/`submit_test` need it to
-    /// derive the roster PDA those instructions now require, and threading
-    /// a roll number through every call site would have been noise.
-    pub candidate_rolls: std::collections::HashMap<Pubkey, u32>,
-    /// Next roll number `registered_candidate` will hand out.
-    pub next_roll: u32,
 }
 
 fn fresh_svm() -> LiteSVM {
@@ -251,8 +244,6 @@ pub fn new_session_with_answer_key(
         answer_key_commitment,
         content_key,
         content_key_commitment,
-        candidate_rolls: std::collections::HashMap::new(),
-        next_roll: 1,
     }
 }
 
@@ -341,60 +332,6 @@ impl TestCtx {
         .0
     }
 
-    pub fn vault_pda(&self) -> Pubkey {
-        Pubkey::find_program_address(&[b"vault", self.test_session.as_ref()], &self.program_id).0
-    }
-
-    pub fn vault_balance(&self) -> u64 {
-        self.balance(&self.vault_pda())
-    }
-
-    pub fn balance(&self, pubkey: &Pubkey) -> u64 {
-        self.svm.get_balance(pubkey).unwrap_or(0)
-    }
-
-    pub fn fund_vault(&mut self, amount: u64) -> TransactionResult {
-        let authority = self.authority.insecure_clone();
-        self.fund_vault_as(&authority, amount)
-    }
-
-    /// Same as `fund_vault` but signed by an arbitrary keypair, for testing the authority check.
-    pub fn fund_vault_as(&mut self, signer: &Keypair, amount: u64) -> TransactionResult {
-        let ix = Instruction::new_with_bytes(
-            self.program_id,
-            &decexam::instruction::FundVault { amount }.data(),
-            decexam::accounts::FundVault {
-                authority: signer.pubkey(),
-                test_session: self.test_session,
-                vault: self.vault_pda(),
-                system_program: system_program::ID,
-            }
-            .to_account_metas(None),
-        );
-        send(&mut self.svm, signer, &[ix], &[])
-    }
-
-    pub fn withdraw_vault_surplus(&mut self) -> TransactionResult {
-        let authority = self.authority.insecure_clone();
-        self.withdraw_vault_surplus_as(&authority)
-    }
-
-    /// Same as `withdraw_vault_surplus` but signed by an arbitrary keypair, for testing the authority check.
-    pub fn withdraw_vault_surplus_as(&mut self, signer: &Keypair) -> TransactionResult {
-        let ix = Instruction::new_with_bytes(
-            self.program_id,
-            &decexam::instruction::WithdrawVaultSurplus {}.data(),
-            decexam::accounts::WithdrawVaultSurplus {
-                authority: signer.pubkey(),
-                test_session: self.test_session,
-                vault: self.vault_pda(),
-                system_program: system_program::ID,
-            }
-            .to_account_metas(None),
-        );
-        send(&mut self.svm, signer, &[ix], &[])
-    }
-
     pub fn submission(&self, candidate: &Pubkey) -> CandidateSubmission {
         let pda = self.submission_pda(candidate);
         let account = self.svm.get_account(&pda).unwrap();
@@ -403,65 +340,10 @@ impl TestCtx {
     }
 
     /// Creates and funds a new candidate keypair.
-    /// A funded keypair that is *not* on the roster. Correct for the
-    /// impostor/outsider cases; a candidate that needs to actually answer
-    /// wants `registered_candidate` instead, since `submit_answer` now
-    /// requires a registration bound to the signer.
     pub fn new_candidate(&mut self) -> Keypair {
         let kp = Keypair::new();
         self.svm.airdrop(&kp.pubkey(), 10_000_000_000).unwrap();
         kp
-    }
-
-    /// A funded keypair registered on the roster under an auto-assigned
-    /// roll number, with that keypair recorded as the registration's
-    /// `candidate`. This is the normal way to get a candidate who can
-    /// submit.
-    /// Registers a funded candidate AND tops up the session vault --
-    /// `submit_answer`/`submit_test` pay `CandidateSubmission`'s rent from
-    /// the vault directly (see vault.rs's `load_or_init_submission`), not
-    /// from the candidate's own wallet, so any test whose candidate will
-    /// actually submit needs the vault to hold enough. Mirrors what the
-    /// real registration flow will do: fund the vault as part of
-    /// registering, not leave it to chance. The top-up amount is generous
-    /// relative to these tests' tiny question counts, not tied to any
-    /// specific rent calculation.
-    pub fn registered_candidate(&mut self) -> Keypair {
-        let kp = self.new_candidate();
-        let roll = self.next_roll;
-        self.next_roll += 1;
-
-        let authority = self.authority.insecure_clone();
-        let res = self.register_student_as_with_funding(
-            &authority,
-            roll,
-            &format!("Candidate {roll}"),
-            &format!("cnic-{roll}"),
-            kp.pubkey(),
-            0,
-        );
-        assert!(res.is_ok(), "registering candidate {roll} failed: {res:?}");
-
-        let fund_res = self.fund_vault(5_000_000);
-        assert!(fund_res.is_ok(), "topping up vault for candidate {roll} failed: {fund_res:?}");
-
-        self.candidate_rolls.insert(kp.pubkey(), roll);
-        kp
-    }
-
-    /// Roster PDA for a candidate created by `registered_candidate`.
-    /// Panics rather than guessing if the candidate was never registered --
-    /// that mistake would otherwise surface as a confusing on-chain
-    /// deserialization failure several frames away.
-    pub fn registration_pda_for(&self, candidate: &Pubkey) -> Pubkey {
-        let roll = self.candidate_rolls.get(candidate).unwrap_or_else(|| {
-            panic!(
-                "candidate {candidate} was never registered -- use registered_candidate() \
-                 instead of new_candidate(), or call the *_with_registration variant to \
-                 pass a roster account explicitly"
-            )
-        });
-        self.roster_pda(*roll)
     }
 
     pub fn approve(&mut self, signer_idx: usize) -> TransactionResult {
@@ -696,20 +578,6 @@ impl TestCtx {
         question_index: u8,
         answer: Vec<u8>,
     ) -> TransactionResult {
-        let registration = self.registration_pda_for(&candidate.pubkey());
-        self.submit_answer_with_registration(candidate, registration, question_index, answer)
-    }
-
-    /// `submit_answer` with an explicitly chosen roster account, for the
-    /// negative tests that need to pass someone else's registration (or a
-    /// registration from another session).
-    pub fn submit_answer_with_registration(
-        &mut self,
-        candidate: &Keypair,
-        registration: Pubkey,
-        question_index: u8,
-        answer: Vec<u8>,
-    ) -> TransactionResult {
         let submission = self.submission_pda(&candidate.pubkey());
         let ix = Instruction::new_with_bytes(
             self.program_id,
@@ -721,8 +589,6 @@ impl TestCtx {
             decexam::accounts::SubmitAnswer {
                 candidate: candidate.pubkey(),
                 test_session: self.test_session,
-                registration,
-                vault: self.vault_pda(),
                 submission,
                 system_program: system_program::ID,
             }
@@ -732,16 +598,6 @@ impl TestCtx {
     }
 
     pub fn submit_test(&mut self, candidate: &Keypair) -> TransactionResult {
-        let registration = self.registration_pda_for(&candidate.pubkey());
-        self.submit_test_with_registration(candidate, registration)
-    }
-
-    /// See `submit_answer_with_registration`.
-    pub fn submit_test_with_registration(
-        &mut self,
-        candidate: &Keypair,
-        registration: Pubkey,
-    ) -> TransactionResult {
         let submission = self.submission_pda(&candidate.pubkey());
         let ix = Instruction::new_with_bytes(
             self.program_id,
@@ -749,8 +605,6 @@ impl TestCtx {
             decexam::accounts::SubmitTest {
                 candidate: candidate.pubkey(),
                 test_session: self.test_session,
-                registration,
-                vault: self.vault_pda(),
                 submission,
                 system_program: system_program::ID,
             }
@@ -791,11 +645,11 @@ impl TestCtx {
     }
 
     /// Same as `reveal_key_chunk` but signed by an arbitrary keypair, for
-    /// testing the authority check. The approvals cast first are a genuine
-    /// precondition: `reveal_answer_key` rejects every chunk until
-    /// `threshold` signers have approved, so a test that wants to exercise
-    /// anything *past* that gate has to clear it here. Use
-    /// `reveal_key_chunk_no_approve_as` to test the gate itself.
+    /// testing the authority check. `reveal_answer_key` itself no longer
+    /// requires any reveal approvals (multi-sig only gates
+    /// `unlock_session`), so the approvals cast here are purely incidental
+    /// coverage of `approve_reveal` alongside whatever this call's own test
+    /// cares about -- not a precondition for the reveal to succeed.
     pub fn reveal_key_chunk_as(
         &mut self,
         signer: &Keypair,
@@ -921,28 +775,5 @@ impl TestCtx {
         self.warp_seconds(self.duration_seconds + 1);
         let res = self.end_test();
         assert!(res.is_ok(), "end_test failed: {res:?}");
-    }
-
-    /// Signs with a freshly-funded stranger, never the authority. That is
-    /// the property under test: `mark_reveal_missed` exists so the party
-    /// whose silence it records cannot be the only one able to record it.
-    pub fn mark_reveal_missed(&mut self) -> TransactionResult {
-        let stranger = self.new_candidate();
-        let ix = Instruction::new_with_bytes(
-            self.program_id,
-            &decexam::instruction::MarkRevealMissed {}.data(),
-            decexam::accounts::MarkRevealMissed {
-                test_session: self.test_session,
-            }
-            .to_account_metas(None),
-        );
-        send(&mut self.svm, &stranger, &[ix], &[])
-    }
-
-    /// Moves the clock just past `REVEAL_WINDOW_SECONDS` after the exam
-    /// window closes. Assumes the caller has already ended the test, which
-    /// itself warps to the end of the window.
-    pub fn warp_past_reveal_deadline(&mut self) {
-        self.warp_seconds(decexam::state::REVEAL_WINDOW_SECONDS + 1);
     }
 }

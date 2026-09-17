@@ -6,21 +6,11 @@ use crate::events::AnswerKeyRevealed;
 use crate::state::*;
 
 /// Authority reveals the accepted-answer table in one or more chunks after
-/// the exam window has closed, once `threshold` signers have recorded
-/// approval via `approve_reveal`. Revealing the key is the most sensitive
-/// action in the program, so it is gated the same way opening the exam is
-/// (`unlock_session.rs`) rather than being the authority's alone.
-///
-/// The check runs on *every* chunk, not just the first. Approvals can only
-/// ever be added -- there is no revoke instruction -- so re-checking is
-/// idempotent, costs one comparison, and keeps the invariant readable at
-/// the point it is enforced instead of hiding it behind a first-chunk
-/// special case.
-///
-/// Accepted from `Ended` *or* `RevealMissed`: blowing the deadline is
-/// recorded (see `mark_reveal_missed`), not punished by refusing the key
-/// forever -- that would deny every candidate a score to penalize one late
-/// authority. Chunks must arrive strictly in order
+/// the exam window has closed. Multi-sig only ever gates `unlock_session`
+/// (see `unlock_session.rs`) -- every other action, including this one, is
+/// the sole session authority's call, so no `reveal_approvals` threshold is
+/// required here (`approve_reveal` still exists and is harmless to call,
+/// it just no longer gates anything). Chunks must arrive strictly in order
 /// (`start_index` must equal how many questions have been revealed so
 /// far). Once the table is complete, the program independently recomputes
 /// sha256(borsh(table) || salt) and rejects the reveal unless it matches
@@ -39,12 +29,8 @@ pub fn handler(
 ) -> Result<()> {
     let test_session = &mut ctx.accounts.test_session;
     require!(
-        test_session.status == TestStatus::Ended || test_session.status == TestStatus::RevealMissed,
+        test_session.status == TestStatus::Ended,
         DecExamError::TestNotEnded
-    );
-    require!(
-        (test_session.reveal_approvals.len() as u8) >= test_session.threshold,
-        DecExamError::RevealApprovalsNotMet
     );
     require!(
         start_index as usize == test_session.revealed_answer_key.len(),
