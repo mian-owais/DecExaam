@@ -1,0 +1,8 @@
+[fuzz.metrics]
+enabled = true
+
+
+[[fuzz.programs]]
+address = "DExzNgkZctaxHEcCFL1haLD6QLR46pic38Uq3nwpcGJc"
+program = "../target/deploy/decexam.so"
+ 
