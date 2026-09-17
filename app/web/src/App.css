@@ -491,18 +491,6 @@ h1 a {
   gap: 8px;
 }
 
-/* Separates the validator status from the plan badge/wallet cluster it
-   used to sit between, and -- via the auto margin, the same push-right
-   trick .notification-bell already uses -- pins both itself and the
-   validator status after it to the far right edge of the row instead of
-   just trailing immediately after the wallet cluster. */
-.topbar-divider {
-  width: 1px;
-  height: 24px;
-  background: var(--border);
-  flex-shrink: 0;
-  margin-left: auto;
-}
 .topbar-status-row::-webkit-scrollbar {
   display: none;
 }
@@ -963,6 +951,9 @@ samp {
   font-weight: 600;
   padding: 6px 10px;
   border-radius: var(--radius-sm);
+  /* Same push-right trick .notification-bell already uses -- pins this to
+     the row's far right edge instead of trailing the wallet cluster. */
+  margin-left: auto;
   background: var(--surface-2);
   border: 1px solid var(--border);
   color: var(--text-muted);

@@ -272,7 +272,6 @@ export default function Layout() {
                   <DevnetFaucetButton />
                 </div>
               )}
-              <span className="topbar-divider" aria-hidden="true" />
               {/* The label is dropped on narrow screens (see
                   .validator-status-label in App.css) -- the dot already
                   says what the state is, and the title tooltip still
