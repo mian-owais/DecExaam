@@ -78,6 +78,18 @@ pub struct SubmitAnswer<'info> {
     // not MAX_QUESTIONS/MAX_ANSWER_BYTES -- this account is paid for by the
     // student, so it's the single largest avoidable cost in the whole
     // program.
+    //
+    // NOT vault-funded: `payer = <vault PDA>` was tried and reverted --
+    // Anchor's `init`/`init_if_needed` codegen in this anchor-lang version
+    // always signs the create/transfer CPI with the *target* account's own
+    // seeds (`submission`'s), never the payer's, so when the payer is also
+    // a PDA there is no way to attach its required signature through this
+    // sugar. The runtime correctly rejects the result as PrivilegeEscalation.
+    // A working vault-funded design would need a hand-written CPI (raw
+    // `create_account` signed with the vault's own seeds, then manual field
+    // initialization) bypassing `init` entirely -- real scope, not attempted
+    // here. `fund_vault`/`withdraw_vault_surplus` remain as working,
+    // tested, standalone instructions for a future pass at that.
     #[account(
         init_if_needed,
         payer = candidate,

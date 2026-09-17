@@ -82,3 +82,16 @@ pub struct SessionClosed {
     pub authority: Pubkey,
     pub closed_at: i64,
 }
+
+#[event]
+pub struct VaultFunded {
+    pub test_session: Pubkey,
+    pub amount: u64,
+    pub new_balance: u64,
+}
+
+#[event]
+pub struct VaultWithdrawn {
+    pub test_session: Pubkey,
+    pub amount: u64,
+}

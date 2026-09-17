@@ -18,7 +18,6 @@ import { storage } from "../storage";
 import { downloadBlob } from "../certificateImage";
 import {
   cnicMarkerPda,
-  deriveStudentKeypair,
   fetchRegistration,
   listRegistrations,
   rosterPda,
@@ -137,10 +136,10 @@ export default function ResultsPage() {
     const roll = parseRoll(rollInput);
     if (!sessionPda || roll === null) return;
     setResolving(true);
-    Promise.all([deriveStudentKeypair(sessionPda, roll), fetchRegistration(sessionPda, roll)])
-      .then(([kp, reg]) => {
-        setDerivedPubkey(kp.publicKey);
+    fetchRegistration(sessionPda, roll)
+      .then((reg) => {
         setRegistration(reg);
+        setDerivedPubkey(reg?.candidate ?? null);
       })
       .catch((err) => log(`error: ${describeError(err)}`))
       .finally(() => setResolving(false));
@@ -253,17 +252,12 @@ export default function ResultsPage() {
     setClassResultsLoading(true);
     return listRegistrations(sessionPda)
       .then(async (roster) => {
-        const candidates = await Promise.all(
-          roster.map(async (entry) => {
-            const kp = await deriveStudentKeypair(sessionPda, entry.rollNumber);
-            return {
-              rollNumber: entry.rollNumber,
-              name: entry.name,
-              cnicHash: entry.cnicHash,
-              submission: submissionPda(sessionPda, kp.publicKey),
-            };
-          })
-        );
+        const candidates = roster.map((entry) => ({
+          rollNumber: entry.rollNumber,
+          name: entry.name,
+          cnicHash: entry.cnicHash,
+          submission: submissionPda(sessionPda, entry.candidate),
+        }));
         const submissions = await readOnlyProgram.account.candidateSubmission.fetchMultiple(
           candidates.map((c) => c.submission)
         );

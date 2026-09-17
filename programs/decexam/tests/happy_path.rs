@@ -245,6 +245,56 @@ fn self_register_student_succeeds() {
     );
 }
 
+#[test]
+fn fund_vault_increases_balance() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    assert_eq!(ctx.vault_balance(), 0);
+    ctx.fund_vault(1_000_000).unwrap();
+    assert_eq!(ctx.vault_balance(), 1_000_000);
+    // Callable more than once -- each call adds, it doesn't replace.
+    ctx.fund_vault(500_000).unwrap();
+    assert_eq!(ctx.vault_balance(), 1_500_000);
+}
+
+#[test]
+fn withdraw_vault_surplus_drains_to_authority() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    ctx.fund_vault(2_000_000).unwrap();
+    let authority_before = ctx.balance(&ctx.authority.pubkey());
+
+    ctx.withdraw_vault_surplus().unwrap();
+
+    assert_eq!(ctx.vault_balance(), 0, "vault should be fully drained, not partially");
+    let authority_after = ctx.balance(&ctx.authority.pubkey());
+    // Received the 2,000,000 minus this withdrawal's own tx fee.
+    assert!(
+        authority_after > authority_before,
+        "authority balance should have increased: before={authority_before} after={authority_after}"
+    );
+}
+
+/// Confirms `submit_answer` is genuinely independent of the vault:
+/// funding it changes nothing about what a candidate pays for their own
+/// `CandidateSubmission` rent. This is deliberate, not a gap -- see the
+/// long comment on `SubmitAnswer::submission` in submit_answer.rs for why
+/// a vault-funded submission path was attempted and reverted (Anchor's
+/// `init` codegen in this version cannot attach a second PDA's signature
+/// for a PDA payer). `fund_vault`/`withdraw_vault_surplus` remain correct,
+/// tested, standalone instructions for a future pass at that.
+#[test]
+fn funding_the_vault_does_not_affect_submission_cost() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    ctx.fund_vault(10_000_000).unwrap();
+    ctx.unlock_fully();
+    let candidate = ctx.registered_candidate();
+    let before = ctx.balance(&candidate.pubkey());
+    ctx.submit_answer(&candidate, 0, vec![1]).unwrap();
+    let after = ctx.balance(&candidate.pubkey());
+
+    assert!(before > after, "candidate should still pay their own rent + fee");
+    assert_eq!(ctx.vault_balance(), 10_000_000, "the vault must be untouched by submission");
+}
+
 /// The authority-driven path must bind the same pubkey it funds -- if these
 /// diverged, the creator would pay to set up a student who then could not
 /// answer.

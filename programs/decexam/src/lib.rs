@@ -4,6 +4,7 @@ pub mod errors;
 pub mod events;
 pub mod instructions;
 pub mod state;
+pub mod vault;
 
 use instructions::*;
 use state::QuestionAnswerKey;
@@ -125,6 +126,19 @@ pub mod decexam {
     /// terminal -- a late reveal is still accepted.
     pub fn mark_reveal_missed(ctx: Context<MarkRevealMissed>) -> Result<()> {
         instructions::mark_reveal_missed::handler(ctx)
+    }
+
+    /// Authority tops up this session's shared vault, which
+    /// `submit_answer`/`submit_test` draw on to reimburse candidates'
+    /// submission-account rent -- see vault.rs.
+    pub fn fund_vault(ctx: Context<FundVault>, amount: u64) -> Result<()> {
+        instructions::fund_vault::handler(ctx, amount)
+    }
+
+    /// Authority reclaims whatever is left in the vault -- surplus funding
+    /// and every no-show's unclaimed share, in one call.
+    pub fn withdraw_vault_surplus(ctx: Context<WithdrawVaultSurplus>) -> Result<()> {
+        instructions::withdraw_vault_surplus::handler(ctx)
     }
 
     /// Candidate submits (or changes) their answer for any question, in

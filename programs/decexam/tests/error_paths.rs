@@ -58,6 +58,25 @@ fn approve_unlock_rejects_unauthorized_signer() {
 }
 
 #[test]
+fn fund_vault_rejects_unauthorized_signer() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    let outsider = ctx.new_candidate();
+    let res = ctx.fund_vault_as(&outsider, 1_000_000);
+    assert_error(res, DecExamError::UnauthorizedSigner);
+}
+
+#[test]
+fn withdraw_vault_surplus_rejects_unauthorized_signer() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    ctx.fund_vault(1_000_000).unwrap();
+    let outsider = ctx.new_candidate();
+    let res = ctx.withdraw_vault_surplus_as(&outsider);
+    assert_error(res, DecExamError::UnauthorizedSigner);
+    // Nothing should have moved.
+    assert_eq!(ctx.vault_balance(), 1_000_000);
+}
+
+#[test]
 fn approve_unlock_rejects_double_approval() {
     let mut ctx = common::new_session(3, 2, 1, 60, 0);
     let res = ctx.approve(0);

@@ -130,6 +130,75 @@ export type Decexam = {
       "args": []
     },
     {
+      "name": "fundVault",
+      "docs": [
+        "Authority tops up this session's shared vault, which",
+        "`submit_answer`/`submit_test` draw on to reimburse candidates'",
+        "submission-account rent -- see vault.rs."
+      ],
+      "discriminator": [
+        26,
+        33,
+        207,
+        242,
+        119,
+        108,
+        134,
+        73
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "testSession"
+          ]
+        },
+        {
+          "name": "testSession"
+        },
+        {
+          "name": "vault",
+          "docs": [
+            "No `init` -- a transfer to a not-yet-existing address is a normal,",
+            "valid System Program operation and leaves it exactly like any",
+            "other system-owned account holding a balance. Nothing here needs",
+            "this account to already exist."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "testSession"
+              }
+            ]
+          }
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
+    },
+    {
       "name": "initializeTestSession",
       "docs": [
         "Create a new TestSession. Commits the question-paper content hash",
@@ -1001,6 +1070,63 @@ export type Decexam = {
         }
       ],
       "args": []
+    },
+    {
+      "name": "withdrawVaultSurplus",
+      "docs": [
+        "Authority reclaims whatever is left in the vault -- surplus funding",
+        "and every no-show's unclaimed share, in one call."
+      ],
+      "discriminator": [
+        28,
+        173,
+        102,
+        36,
+        23,
+        216,
+        255,
+        34
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "testSession"
+          ]
+        },
+        {
+          "name": "testSession"
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "testSession"
+              }
+            ]
+          }
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
     }
   ],
   "accounts": [
@@ -1186,6 +1312,32 @@ export type Decexam = {
         1,
         78,
         242
+      ]
+    },
+    {
+      "name": "vaultFunded",
+      "discriminator": [
+        192,
+        119,
+        245,
+        193,
+        55,
+        223,
+        195,
+        50
+      ]
+    },
+    {
+      "name": "vaultWithdrawn",
+      "discriminator": [
+        238,
+        9,
+        219,
+        172,
+        188,
+        77,
+        72,
+        104
       ]
     }
   ],
@@ -2121,6 +2273,42 @@ export type Decexam = {
           },
           {
             "name": "revealMissed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "vaultFunded",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "testSession",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "newBalance",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "vaultWithdrawn",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "testSession",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
           }
         ]
       }

@@ -54,6 +54,9 @@ pub struct SubmitTest<'info> {
     // candidate can call submit_test first (e.g. to lock in an all-blank
     // submission without ever answering), so this init_if_needed needs the
     // identical space expression.
+    //
+    // NOT vault-funded -- see SubmitAnswer's identical comment on why
+    // `payer = <vault PDA>` was tried and reverted.
     #[account(
         init_if_needed,
         payer = candidate,

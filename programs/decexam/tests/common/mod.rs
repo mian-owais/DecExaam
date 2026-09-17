@@ -341,6 +341,60 @@ impl TestCtx {
         .0
     }
 
+    pub fn vault_pda(&self) -> Pubkey {
+        Pubkey::find_program_address(&[b"vault", self.test_session.as_ref()], &self.program_id).0
+    }
+
+    pub fn vault_balance(&self) -> u64 {
+        self.balance(&self.vault_pda())
+    }
+
+    pub fn balance(&self, pubkey: &Pubkey) -> u64 {
+        self.svm.get_balance(pubkey).unwrap_or(0)
+    }
+
+    pub fn fund_vault(&mut self, amount: u64) -> TransactionResult {
+        let authority = self.authority.insecure_clone();
+        self.fund_vault_as(&authority, amount)
+    }
+
+    /// Same as `fund_vault` but signed by an arbitrary keypair, for testing the authority check.
+    pub fn fund_vault_as(&mut self, signer: &Keypair, amount: u64) -> TransactionResult {
+        let ix = Instruction::new_with_bytes(
+            self.program_id,
+            &decexam::instruction::FundVault { amount }.data(),
+            decexam::accounts::FundVault {
+                authority: signer.pubkey(),
+                test_session: self.test_session,
+                vault: self.vault_pda(),
+                system_program: system_program::ID,
+            }
+            .to_account_metas(None),
+        );
+        send(&mut self.svm, signer, &[ix], &[])
+    }
+
+    pub fn withdraw_vault_surplus(&mut self) -> TransactionResult {
+        let authority = self.authority.insecure_clone();
+        self.withdraw_vault_surplus_as(&authority)
+    }
+
+    /// Same as `withdraw_vault_surplus` but signed by an arbitrary keypair, for testing the authority check.
+    pub fn withdraw_vault_surplus_as(&mut self, signer: &Keypair) -> TransactionResult {
+        let ix = Instruction::new_with_bytes(
+            self.program_id,
+            &decexam::instruction::WithdrawVaultSurplus {}.data(),
+            decexam::accounts::WithdrawVaultSurplus {
+                authority: signer.pubkey(),
+                test_session: self.test_session,
+                vault: self.vault_pda(),
+                system_program: system_program::ID,
+            }
+            .to_account_metas(None),
+        );
+        send(&mut self.svm, signer, &[ix], &[])
+    }
+
     pub fn submission(&self, candidate: &Pubkey) -> CandidateSubmission {
         let pda = self.submission_pda(candidate);
         let account = self.svm.get_account(&pda).unwrap();

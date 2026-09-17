@@ -7,7 +7,7 @@ import CopyableMono from "../components/CopyableMono";
 import { formatExamDateTime } from "../grading";
 import { useLog } from "../log";
 import { describeError, certificatePda, readOnlyProgram } from "../solana";
-import { deriveStudentKeypair, fetchRegistration, listRegistrations, type StudentRegistrationAccount } from "../rollNumber";
+import { fetchRegistration, listRegistrations, type StudentRegistrationAccount } from "../rollNumber";
 import {
   downloadBlob,
   embedCertificatePda,
@@ -67,13 +67,16 @@ export default function CertificatePage() {
     setChecked(false);
     if (!sessionPda || rollNumber === null) return;
     setResolving(true);
-    Promise.all([deriveStudentKeypair(sessionPda, rollNumber), fetchRegistration(sessionPda, rollNumber)])
-      .then(async ([kp, reg]) => {
-        setCandidatePubkey(kp.publicKey);
+    fetchRegistration(sessionPda, rollNumber)
+      .then(async (reg) => {
         setRegistration(reg);
-        if (!reg) return;
+        if (!reg) {
+          setCandidatePubkey(null);
+          return;
+        }
+        setCandidatePubkey(reg.candidate);
         try {
-          const acc = await readOnlyProgram.account.certificate.fetch(certificatePda(sessionPda, kp.publicKey));
+          const acc = await readOnlyProgram.account.certificate.fetch(certificatePda(sessionPda, reg.candidate));
           setCertificate(acc as unknown as CertificateAccount);
         } catch {
           setCertificate(null);
@@ -185,13 +188,10 @@ export default function CertificatePage() {
       }
       try {
         const roster = await listRegistrations(cert.testSession);
-        for (const entry of roster) {
-          const kp = await deriveStudentKeypair(cert.testSession, entry.rollNumber);
-          if (kp.publicKey.equals(cert.candidate)) {
-            resolvedName = entry.name;
-            resolvedRoll = entry.rollNumber;
-            break;
-          }
+        const match = roster.find((entry) => entry.candidate.equals(cert.candidate));
+        if (match) {
+          resolvedName = match.name;
+          resolvedRoll = match.rollNumber;
         }
       } catch {
         // Roster resolution is a bonus, not required for verification itself.
