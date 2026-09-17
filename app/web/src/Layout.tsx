@@ -1,10 +1,10 @@
 import { Suspense, useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
-import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
 import Icon from "./components/Icon";
 import ErrorBoundary from "./components/ErrorBoundary";
 import RouteFallback from "./components/RouteFallback";
-import WalletCard from "./components/WalletCard";
+import WalletControl from "./components/WalletControl";
+import DevnetFaucetButton from "./components/DevnetFaucetButton";
 import NotificationBell from "./components/NotificationBell";
 import { useValidatorHealth } from "./hooks";
 import { useLog } from "./log";
@@ -257,25 +257,46 @@ export default function Layout() {
               {creatorStatus === "approved" && (
                 <button
                   type="button"
-                  className="pill pill-plan"
+                  className="plan-badge"
                   onClick={() => navigate("/pricing")}
                   title="View plans"
+                  aria-label={`${tier === "free" ? "Free" : "Extended"} plan -- view plans`}
                 >
-                  Plan: {tier === "free" ? "Free" : "Extended"}
+                  <Icon name="award" size={14} />
+                  <span className="plan-badge-label">{tier === "free" ? "Free" : "Extended"} Plan</span>
                 </button>
               )}
-              {/* "validator:" is dropped on narrow screens (see .pill-label
-                  in App.css) -- the coloured pill already says what the
-                  state is, and on a 375px topbar the prefix costs about a
-                  third of the row that the wallet button needs. */}
-              <span className={`pill ${healthy ? "ok" : "bad"}`}>
-                <span className="pill-label">validator: </span>
-                {healthy === null ? "checking..." : healthy ? "connected" : "unreachable"}
+              {/* The label is dropped on narrow screens (see
+                  .validator-status-label in App.css) -- the dot already
+                  says what the state is, and the title tooltip still
+                  explains it on hover regardless of width. A plain
+                  `title`, not InfoTooltip: that component's own trigger
+                  button loses its 16px sizing to this app's global
+                  `button[type="button"]` rule (higher specificity than a
+                  single class), which is fine tucked inside a padded
+                  form field but reads as a stray pill in a dense, compact
+                  status chip like this one. */}
+              <span
+                className={`validator-status ${healthy ? "ok" : healthy === null ? "checking" : "bad"}`}
+                role="status"
+                aria-label={healthy === null ? "Checking validator connection" : healthy ? "Validator connected" : "Validator unreachable"}
+                title={
+                  healthy === null
+                    ? "Checking the connection to the Solana RPC endpoint this app talks to..."
+                    : healthy
+                      ? "This app has a healthy connection to its configured Solana RPC endpoint."
+                      : "Couldn't reach the configured Solana RPC endpoint -- some actions may fail until it's back."
+                }
+              >
+                <span className="validator-status-dot" aria-hidden="true" />
+                <span className="validator-status-label" aria-hidden="true">
+                  {healthy === null ? "Checking..." : healthy ? "Validator Connected" : "Validator Unreachable"}
+                </span>
               </span>
               {showWallet && (
                 <div className="wallet-cluster">
-                  <WalletMultiButton />
-                  <WalletCard />
+                  <WalletControl />
+                  <DevnetFaucetButton />
                 </div>
               )}
             </div>

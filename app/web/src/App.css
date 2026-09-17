@@ -91,9 +91,9 @@
      an admin-console convention that keeps navigation visually distinct
      from the content it frames -- so it carries its own token set instead
      of inheriting the (now light) surface/text tokens above. Only the
-     `.sidebar` (left nav) rules below use these; `.sidebar-wallet`
-     (despite its name) lives in the topbar, not the nav rail, and uses
-     the regular tokens like everything else in the main content area. */
+     `.sidebar` (left nav) rules below use these; the topbar's own
+     wallet/validator/plan controls use the regular tokens like everything
+     else in the main content area. */
   --nav-bg: #121b2b;
   --nav-surface: #1e2d48;
   --nav-border: rgba(255, 255, 255, 0.08);
@@ -367,59 +367,6 @@ h1 a {
   border-color: var(--nav-text-muted);
 }
 
-/* Lives in the topbar now (top of the screen), not the bottom of a
-   sidebar -- opening downward (wallet-adapter-react-ui's default) is
-   correct here, nothing to flip. The mobile `position: fixed` override
-   further down still applies on top of this and is what actually keeps it
-   on-screen on narrow viewports. */
-
-.sidebar-wallet {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  flex-shrink: 0;
-}
-
-.sidebar-wallet-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 0.74rem;
-}
-
-.sidebar-wallet-row .mono {
-  font-size: 0.74rem;
-  color: var(--text-muted);
-}
-
-.sidebar-wallet-balance {
-  color: var(--text);
-  font-weight: 650;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.sidebar-wallet button[type="button"] {
-  white-space: nowrap;
-  font-size: 0.78rem;
-  padding: 7px 10px;
-}
-
-.sidebar-wallet a {
-  white-space: nowrap;
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: var(--accent-2);
-  text-decoration: none;
-}
-
-.sidebar-wallet a:hover {
-  text-decoration: underline;
-}
 
 .shell-main {
   flex: 1;
@@ -533,10 +480,11 @@ h1 a {
   scrollbar-width: none;
 }
 
-/* Groups the wallet-adapter connect button with the pubkey/balance/faucet
-   chip as one visual unit, distinct from the unrelated validator-health
-   pill beside it -- previously three separately-styled elements sitting
-   only a flex `gap` apart, with nothing marking which ones went together. */
+/* Groups WalletControl (identity + balance) with the devnet faucet
+   button as one visual unit, distinct from the unrelated validator-health
+   status beside it -- the faucet stays visibly secondary to the wallet
+   identity it sits next to (see .devnet-faucet-btn below), not equally
+   weighted with it. */
 .wallet-cluster {
   display: flex;
   align-items: center;
@@ -547,6 +495,230 @@ h1 a {
 }
 .topbar-status-row > * {
   flex-shrink: 0;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Wallet control (Layout.tsx / WalletControl.tsx)                       */
+/* ---------------------------------------------------------------------- */
+
+.wallet-control {
+  position: relative;
+}
+
+.wallet-control-connect,
+.wallet-control-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 0.8rem;
+  font-weight: 600;
+  box-shadow: none;
+  transition: border-color 0.18s var(--ease), background 0.18s var(--ease), transform 0.18s var(--ease);
+}
+
+.wallet-control-connect:hover:not(:disabled),
+.wallet-control-trigger:hover {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  filter: none;
+  transform: none;
+}
+
+.wallet-control-trigger:focus-visible,
+.wallet-control-connect:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.wallet-control-trigger:active {
+  transform: translateY(1px);
+}
+
+.wallet-control-icon {
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.wallet-control-address {
+  color: var(--text);
+  font-size: 0.78rem;
+}
+
+.wallet-control-divider {
+  width: 1px;
+  height: 14px;
+  background: var(--border);
+  flex-shrink: 0;
+}
+
+/* Secondary to the wallet identity beside it, per the address/balance
+   weighting the design calls for -- muted color, tabular figures so the
+   number doesn't visibly shift width as it refreshes. */
+.wallet-control-sol-icon {
+  color: var(--text-faint);
+  flex-shrink: 0;
+}
+
+.wallet-control-balance {
+  color: var(--text-muted);
+  font-weight: 600;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.wallet-control-chevron {
+  color: var(--text-faint);
+  flex-shrink: 0;
+  transform: rotate(90deg);
+  transition: transform 0.18s var(--ease);
+}
+
+.wallet-control-trigger[aria-expanded="true"] .wallet-control-chevron {
+  transform: rotate(-90deg);
+}
+
+.wallet-control-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+}
+
+.wallet-control-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 41;
+  width: 300px;
+  max-width: calc(100vw - 32px);
+  padding: 14px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wallet-control-panel-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.wallet-control-panel-label {
+  font-size: 0.7rem;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-faint);
+}
+
+.wallet-control-full-address {
+  font-size: 0.78rem;
+  color: var(--text);
+  word-break: break-all;
+}
+
+.wallet-control-network {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.wallet-control-panel-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+.wallet-control-panel-actions button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  box-shadow: none;
+}
+
+.wallet-control-panel-actions button:hover {
+  background: var(--surface-hover);
+  filter: none;
+  transform: none;
+}
+
+@media (max-width: 640px) {
+  .wallet-control-panel {
+    position: fixed;
+    top: 60px;
+    left: 16px;
+    right: 16px;
+    width: auto;
+  }
+}
+
+/* ---------------------------------------------------------------------- */
+/* Devnet faucet button (Layout.tsx / DevnetFaucetButton.tsx)            */
+/* ---------------------------------------------------------------------- */
+
+/* Deliberately the least visually prominent control in the row -- an
+   occasional, devnet-only convenience action, not something to weight
+   equally against the wallet identity or plan badge beside it. */
+.devnet-faucet-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  border: 1px dashed var(--border);
+  color: var(--text-muted);
+  font-size: 0.76rem;
+  font-weight: 600;
+  text-decoration: none;
+  box-shadow: none;
+  white-space: nowrap;
+  transition: border-color 0.18s var(--ease), color 0.18s var(--ease), background 0.18s var(--ease);
+}
+
+.devnet-faucet-btn:hover {
+  color: var(--accent-2);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  filter: none;
+  transform: none;
+}
+
+.devnet-faucet-btn:active {
+  transform: translateY(1px);
+}
+
+.devnet-faucet-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.devnet-faucet-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 .sidebar-backdrop {
@@ -731,37 +903,6 @@ samp {
 /* Pills & badges                                                         */
 /* ---------------------------------------------------------------------- */
 
-.pill {
-  font-size: 0.76rem;
-  font-weight: 600;
-  padding: 6px 12px;
-  border-radius: 999px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.pill::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--text-faint);
-}
-
-.pill.ok {
-  background: var(--success-soft);
-  color: var(--success);
-  border-color: var(--success-border);
-}
-.pill.ok::before {
-  background: var(--success);
-  box-shadow: 0 0 8px var(--success);
-  animation: pill-pulse 2s ease-in-out infinite;
-}
-
 @keyframes pill-pulse {
   0%, 100% {
     box-shadow: 0 0 0 0 var(--success-border);
@@ -771,36 +912,81 @@ samp {
   }
 }
 
-/* The topbar's creator-tier button (Layout.tsx) -- a plain click target,
-   not a live status indicator like the validator pill beside it, so it
-   drops that pill's pulsing dot and adds the affordances a <button>
-   needs that a <span> didn't. */
-.pill-plan {
+/* Compact and understated -- an account fact to glance at (Layout.tsx),
+   not a call to action competing with the wallet control beside it.
+   Deliberately not a full pill: smaller radius, no leading status dot
+   (that convention is reserved for the validator's *live* status next to
+   it), just an icon + label that happens to be clickable. */
+.plan-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.76rem;
+  font-weight: 650;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent-2);
+  border: 1px solid var(--accent-border);
   cursor: pointer;
-  font: inherit;
-  color: inherit;
+  transition: border-color 0.18s var(--ease), transform 0.18s var(--ease);
 }
-.pill-plan::before {
-  display: none;
+.plan-badge:hover,
+.plan-badge:focus-visible {
+  border-color: var(--accent);
+  transform: translateY(-1px);
 }
-.pill-plan:hover {
-  color: var(--accent);
-  border-color: var(--accent-border);
+
+/* The validator health indicator -- a live status, so unlike .plan-badge
+   it keeps a small colored dot (pulsing only while healthy, the one
+   state worth drawing the eye to). The label collapses on narrow screens
+   (see .validator-status-label below); the dot and the info tooltip
+   beside it never do, so the state is always legible at a glance. */
+.validator-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.validator-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--text-faint);
+  flex-shrink: 0;
+}
+
+.validator-status.ok {
+  color: var(--success);
+  background: var(--success-soft);
+  border-color: var(--success-border);
+}
+.validator-status.ok .validator-status-dot {
+  background: var(--success);
+  box-shadow: 0 0 6px var(--success);
+  animation: pill-pulse 2s ease-in-out infinite;
+}
+
+.validator-status.bad {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+}
+.validator-status.bad .validator-status-dot {
+  background: var(--danger);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pill.ok::before {
+  .validator-status.ok .validator-status-dot {
     animation: none;
   }
-}
-
-.pill.bad {
-  background: var(--danger-soft);
-  color: var(--danger);
-  border-color: var(--danger-border);
-}
-.pill.bad::before {
-  background: var(--danger);
 }
 
 .badge {
@@ -1539,15 +1725,31 @@ td a:hover {
     justify-content: flex-end;
   }
 
-  .pill-label {
+  /* Collapse secondary text at phone widths -- the wallet icon/address,
+     the validator dot, and the plan icon stay (plus the info tooltip,
+     which still explains the validator state regardless), everything
+     else is reachable from the wallet dropdown or a tooltip instead of
+     permanently taking up header width it doesn't have on a phone. */
+  .plan-badge-label,
+  .validator-status-label,
+  .wallet-control-divider,
+  .wallet-control-sol-icon,
+  .wallet-control-balance,
+  .devnet-faucet-btn-label {
     display: none;
   }
 
-  /* The faucet link and balance are reference information, not actions
-     taken from a phone; the connect/disconnect button is the part that
-     has to be reachable. */
-  .sidebar-wallet {
-    display: none;
+  .plan-badge,
+  .devnet-faucet-btn {
+    padding: 0;
+    width: 34px;
+    justify-content: center;
+  }
+
+  .wallet-control-address {
+    max-width: 84px;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }
 
