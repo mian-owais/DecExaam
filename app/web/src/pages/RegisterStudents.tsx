@@ -576,12 +576,6 @@ export default function RegisterStudents() {
           <div className="registration-closed" role="status">
             <strong>Registration is closed for this test.</strong>
             <p className="hint" style={{ margin: "4px 0 0" }}>
-              Its status is <span className="mono">{statusLabel(session?.status)}</span>, and the on-chain program
-              only accepts registrations while a test is <span className="mono">created</span> or{" "}
-              <span className="mono">unlocked</span>. A test's status only ever moves forward, so this roster is
-              final -- register these students on a new test instead.
-            </p>
-            <p className="hint" style={{ margin: "4px 0 0" }}>
               <Link to="/">Back to your tests</Link>
             </p>
           </div>
