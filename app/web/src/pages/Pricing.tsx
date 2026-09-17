@@ -1,18 +1,7 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import Icon from "../components/Icon";
-import {
-  deriveTier,
-  FREE_MAX_TESTS,
-  FREE_MAX_MCQS,
-  FREE_MAX_STUDENTS,
-  STANDARD_MAX_MCQS,
-  STANDARD_PRICE,
-  EXTENDED_MAX_MCQS,
-  EXTENDED_PRICE,
-  MAX_SUPPORTED_MCQS,
-  type PaidTierName,
-} from "../pricingRules";
+import { FREE_MAX_TESTS, FREE_MAX_MCQS, FREE_MAX_STUDENTS, EXTENDED_MAX_MCQS, EXTENDED_PRICE, MAX_SUPPORTED_MCQS } from "../pricingRules";
 import "./Login.css";
 import "./Pricing.css";
 
@@ -28,53 +17,37 @@ type Plan = {
   features: string[];
 };
 
-// The two PAID tiers, sourced from pricingRules.ts's numbers -- the
-// calculator below and these cards can never quietly drift apart on what
-// "Standard" or "Extended" actually means, and neither can CreateSession.tsx's
-// tier selector or the backend's own re-validation, since all four read
-// the same constants. Free isn't a `Plan` here: it has no useCreatorAuth()-
-// backed personalization on this page (see the Free card below for why),
-// so it's simple enough to stay its own block of static JSX.
-const PLANS: Record<PaidTierName, Plan> = {
-  standard: {
-    name: "Standard",
-    tone: "success",
-    maxMcqs: STANDARD_MAX_MCQS,
-    price: STANDARD_PRICE,
-    icon: "file",
-    blurb: "The right fit for a quiz, weekly test, or a single-chapter assessment.",
-    features: [
-      `Up to ${STANDARD_MAX_MCQS} multiple-choice or true/false questions`,
-      "Any number of students",
-      "Encrypted question paper, unlockable only on schedule",
-      "Automatic scoring and certificates",
-      "Full on-chain audit trail, independently verifiable",
-    ],
-  },
-  extended: {
-    name: "Extended",
-    tone: "accent",
-    maxMcqs: EXTENDED_MAX_MCQS,
-    price: EXTENDED_PRICE,
-    icon: "layers",
-    blurb: "Built for a comprehensive midterm, final, or board-style examination.",
-    features: [
-      `Up to ${EXTENDED_MAX_MCQS} multiple-choice or true/false questions`,
-      "Any number of students",
-      "Everything Standard includes",
-      "Same on-chain guarantees at double the question capacity",
-    ],
-  },
+// The one paid tier, sourced from pricingRules.ts's numbers -- this card
+// and the estimator below can never quietly drift apart on what
+// "Extended" means, and neither can the backend's own enforcement, since
+// both read the same constants. Free isn't a `Plan` here: it has no
+// useCreatorAuth()-backed personalization on this page (see the Free card
+// below for why), so it's simple enough to stay its own block of static
+// JSX. Extended is admin-assigned (AdminCreators.tsx), not self-serve --
+// this page is informational, not a checkout.
+const EXTENDED_PLAN: Plan = {
+  name: "Extended",
+  tone: "accent",
+  maxMcqs: EXTENDED_MAX_MCQS,
+  price: EXTENDED_PRICE,
+  icon: "layers",
+  blurb: "Built for a comprehensive midterm, final, or board-style examination.",
+  features: [
+    `Up to ${EXTENDED_MAX_MCQS} multiple-choice or true/false questions`,
+    "Any number of students",
+    "Encrypted question paper, unlockable only on schedule",
+    "Automatic scoring and certificates",
+    "Full on-chain audit trail, independently verifiable",
+  ],
 };
-const PAID_PLAN_LIST: Plan[] = [PLANS.standard, PLANS.extended];
 
 // Worked examples, spelled out exactly as pricing pages should be --
-// derived from PLANS rather than hand-typed, so the arithmetic can never
-// silently disagree with the prices above it.
+// derived from EXTENDED_PLAN rather than hand-typed, so the arithmetic
+// can never silently disagree with the price above it.
 const EXAMPLES: { students: number; plan: Plan }[] = [
-  { students: 20, plan: PLANS.standard },
-  { students: 50, plan: PLANS.standard },
-  { students: 100, plan: PLANS.extended },
+  { students: 20, plan: EXTENDED_PLAN },
+  { students: 50, plan: EXTENDED_PLAN },
+  { students: 100, plan: EXTENDED_PLAN },
 ];
 
 const MAX_STUDENTS = 100000;
@@ -87,7 +60,7 @@ type CalcResult =
   | { ok: true; plan: Plan; students: number; mcqs: number; total: number }
   | { ok: false; message: string };
 
-/** The one place the calculator turns a question count into a plan -- reads deriveTier()/priceForTier() from pricingRules.ts rather than re-encoding the 1-60/61-120/>120 rule locally. Paid tiers only: Free isn't something a raw MCQ count alone implies, it's an explicit choice made on the test-creation screen once a quota exists to check against. */
+/** Estimates the cost of Extended for a given student/question count -- there's only one paid plan now, so this is a straight students × EXTENDED_PRICE estimate, not a plan-picker. This is informational only: Extended is admin-assigned (AdminCreators.tsx), so this never actually starts a purchase. */
 function calculatePrice(studentsRaw: string, mcqsRaw: string): CalcResult | null {
   if (!studentsRaw.trim() && !mcqsRaw.trim()) return null; // untouched -- show the empty state, not an error
 
@@ -103,15 +76,14 @@ function calculatePrice(studentsRaw: string, mcqsRaw: string): CalcResult | null
   if (!mcqsRaw.trim() || !Number.isFinite(mcqs) || !Number.isInteger(mcqs) || mcqs < 1) {
     return { ok: false, message: `Enter the number of questions your test has (1-${MAX_SUPPORTED_MCQS}).` };
   }
-  const tierName = deriveTier(mcqs);
-  if (!tierName) {
+  if (mcqs > MAX_SUPPORTED_MCQS) {
     return {
       ok: false,
       message: `${mcqs} questions isn't supported under the current pricing model -- the ceiling is ${MAX_SUPPORTED_MCQS} MCQs per test. Split it into two tests, or contact us about a custom plan.`,
     };
   }
 
-  const plan = PLANS[tierName];
+  const plan = EXTENDED_PLAN;
   return { ok: true, plan, students, mcqs, total: plan.price * students };
 }
 
@@ -208,39 +180,38 @@ export default function Pricing() {
               </Link>
             </div>
 
-            {PAID_PLAN_LIST.map((plan) => (
-              <div key={plan.name} className={`landing-grid-card landing-grid-card-${plan.tone} pricing-card`}>
-                <span className={`landing-grid-card-icon landing-grid-card-icon-${plan.tone}`}>
-                  <Icon name={plan.icon} size={22} />
-                </span>
-                <h3 className="landing-grid-card-title">{plan.name}</h3>
-                <p className="landing-grid-card-body pricing-card-blurb">{plan.blurb}</p>
+            <div className={`landing-grid-card landing-grid-card-${EXTENDED_PLAN.tone} pricing-card`}>
+              <span className={`landing-grid-card-icon landing-grid-card-icon-${EXTENDED_PLAN.tone}`}>
+                <Icon name={EXTENDED_PLAN.icon} size={22} />
+              </span>
+              <h3 className="landing-grid-card-title">{EXTENDED_PLAN.name}</h3>
+              <p className="landing-grid-card-body pricing-card-blurb">{EXTENDED_PLAN.blurb}</p>
 
-                <div className="pricing-card-price">
-                  <span className="pricing-card-price-amount">{formatRs(plan.price)}</span>
-                  <span className="pricing-card-price-unit">/ student</span>
-                </div>
-                <p className="pricing-card-cap">Up to {plan.maxMcqs} MCQs per test</p>
-
-                <ul className="pricing-card-features">
-                  {plan.features.map((f) => (
-                    <li key={f}>
-                      <Icon name="check" size={15} />
-                      <span>{f}</span>
-                    </li>
-                  ))}
-                </ul>
-
-                <Link to="/create" className="landing-btn-primary pricing-card-cta">
-                  Create a test
-                </Link>
+              <div className="pricing-card-price">
+                <span className="pricing-card-price-amount">{formatRs(EXTENDED_PLAN.price)}</span>
+                <span className="pricing-card-price-unit">/ student</span>
               </div>
-            ))}
+              <p className="pricing-card-cap">Up to {EXTENDED_PLAN.maxMcqs} MCQs per test</p>
+
+              <ul className="pricing-card-features">
+                {EXTENDED_PLAN.features.map((f) => (
+                  <li key={f}>
+                    <Icon name="check" size={15} />
+                    <span>{f}</span>
+                  </li>
+                ))}
+              </ul>
+
+              <p className="pricing-card-cta hint" style={{ margin: 0 }}>
+                Ask an admin to enable Extended for your account.
+              </p>
+            </div>
           </div>
           <p className="pricing-per-test-note">
-            <Icon name="info" size={14} /> Paid plans are priced per student, per test -- register 20 students and
-            pay for 20, register 200 and pay for 200. Nothing else to configure, and no charge for tests students
-            don't sit. The Free plan never charges anything at all.
+            <Icon name="info" size={14} /> The Extended plan is priced per student, per test -- register 20 students
+            and pay for 20, register 200 and pay for 200. Nothing else to configure, and no charge for tests students
+            don't sit. The Free plan never charges anything at all. Extended is enabled per account by an admin, not
+            self-serve.
           </p>
         </div>
       </div>
@@ -271,9 +242,9 @@ export default function Pricing() {
           <span className="landing-section-eyebrow">
             <Icon name="bar" size={14} /> Calculator
           </span>
-          <h2 className="landing-section-title">Calculate your cost</h2>
+          <h2 className="landing-section-title">Estimate the cost of Extended</h2>
           <p className="landing-section-desc">
-            Enter your test's details below to see exactly what you'll pay -- updates as you type, no surprises.
+            Enter your test's details below to see what Extended would cost -- updates as you type, no surprises.
           </p>
 
           <div className="pricing-calc">
@@ -302,7 +273,7 @@ export default function Pricing() {
                   value={mcqsInput}
                   onChange={(e) => setMcqsInput(e.target.value)}
                 />
-                <span className="pricing-calc-hint">1-60 = Standard &middot; 61-120 = Extended &middot; over 120 isn't supported yet</span>
+                <span className="pricing-calc-hint">up to {MAX_SUPPORTED_MCQS} = Extended &middot; over {MAX_SUPPORTED_MCQS} isn't supported yet</span>
               </div>
             </div>
 
@@ -324,9 +295,7 @@ export default function Pricing() {
                   <p className="pricing-calc-result-formula">
                     {result.students} student{result.students === 1 ? "" : "s"} &times; {formatRs(result.plan.price)} = {formatRs(result.total)}
                   </p>
-                  <Link to="/create" className="landing-btn-primary pricing-calc-cta">
-                    Create this test
-                  </Link>
+                  <p className="hint" style={{ margin: 0 }}>Ask an admin to enable Extended for your account.</p>
                 </>
               )}
             </div>

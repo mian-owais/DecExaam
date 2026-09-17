@@ -415,7 +415,7 @@ export default function RegisterStudents() {
       if (usage?.maxStudents != null && freshRoster.length + pending.length > usage.maxStudents) {
         const room = Math.max(0, usage.maxStudents - freshRoster.length);
         log(
-          `error: this test is on the Free plan, capped at ${usage.maxStudents} students -- ${freshRoster.length} already registered, room for ${room} more. Upgrade to Standard or Extended to register more.`
+          `error: this test is on the Free plan, capped at ${usage.maxStudents} students -- ${freshRoster.length} already registered, room for ${room} more. Ask an admin to move this account to the Extended plan to register more.`
         );
         return;
       }

@@ -3,10 +3,10 @@ import type { Tier } from "./pricingRules";
 
 export type CreatorStatus = "unauthenticated" | "none" | "pending" | "approved" | "rejected" | "removed";
 
-// freeTestsUsed is meaningful only once approved (0 otherwise, since
-// there's no creators row to read a real count from) -- always present
-// so callers never need an extra null-check just to show a count.
-export type CreatorStatusResult = { status: CreatorStatus; rejectionReason?: string | null; freeTestsUsed: number };
+// freeTestsUsed/tier are meaningful only once approved ("free"/0 otherwise,
+// since there's no creators row to read a real value from) -- always
+// present so callers never need an extra null-check just to show them.
+export type CreatorStatusResult = { status: CreatorStatus; rejectionReason?: string | null; freeTestsUsed: number; tier: Tier };
 
 export type TestUsage = { testPda: string; createdByWallet: string; tier: Tier; mcqCount: number; maxStudents: number | null; createdAt: string };
 
@@ -58,8 +58,8 @@ export function fetchCreatorStatus(): Promise<CreatorStatusResult> {
   return fetch("/api/auth/creator-status", { credentials: "include" }).then((r) => asJson(r));
 }
 
-/** Mandatory bookkeeping call, one per test, every tier -- see api/auth/[action].ts's handleRecordTest for exactly what this does and why ordering matters. Requires an established teacher-wallet session. */
-export function recordTest(input: { testPda: string; mcqCount: number; tier: Tier }): Promise<TestUsage> {
+/** Mandatory bookkeeping call, one per test -- see api/auth/[action].ts's handleRecordTest for exactly what this does and why ordering matters. Requires an established teacher-wallet session. No `tier` here: the server looks up the caller's own creators.tier rather than trusting a client-supplied label. */
+export function recordTest(input: { testPda: string; mcqCount: number }): Promise<TestUsage> {
   return fetch("/api/auth/record-test", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

@@ -379,9 +379,9 @@ async function handleCreatorStatus(req: VercelRequest, res: VercelResponse) {
   // "proven, but no profile on file", which call for different UI.
   if (!wallet) return void res.status(200).json({ status: "unauthenticated" });
 
-  const [row] = await db().select({ status: creators.status, rejectionReason: creators.rejectionReason, freeTestsUsed: creators.freeTestsUsed }).from(creators).where(eq(creators.wallet, wallet)).limit(1);
-  if (!row) return void res.status(200).json({ status: "none", freeTestsUsed: 0 });
-  res.status(200).json({ status: row.status, rejectionReason: row.rejectionReason, freeTestsUsed: row.freeTestsUsed });
+  const [row] = await db().select({ status: creators.status, rejectionReason: creators.rejectionReason, freeTestsUsed: creators.freeTestsUsed, tier: creators.tier }).from(creators).where(eq(creators.wallet, wallet)).limit(1);
+  if (!row) return void res.status(200).json({ status: "none", freeTestsUsed: 0, tier: "free" });
+  res.status(200).json({ status: row.status, rejectionReason: row.rejectionReason, freeTestsUsed: row.freeTestsUsed, tier: row.tier });
 }
 
 async function handleListCreators(req: VercelRequest, res: VercelResponse) {
@@ -416,6 +416,7 @@ async function handleListCreators(req: VercelRequest, res: VercelResponse) {
       requestedAt: creators.requestedAt,
       decidedAt: creators.decidedAt,
       rejectionReason: creators.rejectionReason,
+      tier: creators.tier,
     })
     .from(creators)
     .$dynamic();
@@ -467,16 +468,48 @@ async function handleCreatorDecision(req: VercelRequest, res: VercelResponse, ta
   res.status(200).json({ id: creatorId, status: targetStatus });
 }
 
-const TIERS: Tier[] = ["free", "standard", "extended"];
+const TIERS: Tier[] = ["free", "extended"];
+
+/**
+ * Admin-only: moves a creator's account between Free and Extended. This
+ * is the only way a creator's tier ever changes -- there is no self-serve
+ * upgrade path, and CreateSession.tsx has no picker of its own anymore.
+ * Doesn't touch already-recorded testUsage rows -- those are a snapshot
+ * of the tier a given test was created under, not a live pointer back
+ * here, so changing a creator's tier only affects tests they create from
+ * now on.
+ */
+async function handleSetCreatorTier(req: VercelRequest, res: VercelResponse) {
+  const caller = await requireAccountRole(req);
+  if (!caller) return void res.status(401).json({ error: "not signed in" });
+  if (caller.role !== "admin") return void res.status(403).json({ error: "admin access required" });
+
+  const { creatorId, tier } = (req.body ?? {}) as { creatorId?: string; tier?: Tier };
+  if (!creatorId) return void res.status(400).json({ error: "creatorId is required" });
+  if (!tier || !TIERS.includes(tier)) return void res.status(400).json({ error: "invalid tier" });
+
+  const database = db();
+  const [target] = await database.select({ id: creators.id }).from(creators).where(eq(creators.id, creatorId)).limit(1);
+  if (!target) return void res.status(404).json({ error: "no such creator" });
+
+  await database.update(creators).set({ tier }).where(eq(creators.id, creatorId));
+  res.status(200).json({ id: creatorId, tier });
+}
 
 /**
  * Mandatory bookkeeping for every test, paid or free -- called once from
  * CreateSession.tsx right after its on-chain initializeTestSession call
- * succeeds, regardless of which tier was picked. testListings (the
- * public-listing table) is NOT this record: a creator can skip listing
- * their test entirely and it still works via direct on-chain
- * registration, so it can't be what quota tracking or the free-tier
- * student cap hang off. This can.
+ * succeeds. testListings (the public-listing table) is NOT this record: a
+ * creator can skip listing their test entirely and it still works via
+ * direct on-chain registration, so it can't be what quota tracking or the
+ * free-tier student cap hang off. This can.
+ *
+ * The tier is looked up here from the caller's own `creators.tier` --
+ * never accepted from the client. There is no picker in CreateSession.tsx
+ * anymore for a manipulated frontend to lie about in the first place, but
+ * this would still be the wrong place to trust a client-supplied label
+ * even if there were: tier is an account-level fact an admin sets
+ * (AdminCreators.tsx), not something a request body gets to assert.
  *
  * Ordering matters here more than it looks: the testUsage row is
  * inserted FIRST, and the free-tier credit is only consumed AFTER that
@@ -498,17 +531,16 @@ async function handleRecordTest(req: VercelRequest, res: VercelResponse) {
   const wallet = requireTeacherWallet(req);
   if (!wallet) return void res.status(401).json({ error: "not signed in as a teacher" });
 
-  const { testPda, mcqCount, tier } = (req.body ?? {}) as { testPda?: string; mcqCount?: number; tier?: Tier };
+  const { testPda, mcqCount } = (req.body ?? {}) as { testPda?: string; mcqCount?: number };
   if (!testPda || typeof testPda !== "string") return void res.status(400).json({ error: "testPda is required" });
-  if (!tier || !TIERS.includes(tier)) return void res.status(400).json({ error: "invalid tier" });
   if (typeof mcqCount !== "number" || !Number.isInteger(mcqCount) || mcqCount < 1) {
     return void res.status(400).json({ error: "mcqCount must be a positive integer" });
   }
-  // Never trust the client's tier label alone -- re-derive against the
-  // one shared rule set (src/pricingRules.ts) a manipulated frontend
-  // could otherwise bypass by just claiming "free" for a 90-question test.
+
+  const [creatorRow] = await db().select({ tier: creators.tier }).from(creators).where(eq(creators.wallet, wallet)).limit(1);
+  const tier: Tier = creatorRow?.tier ?? "free";
   if (!mcqCountFitsTier(tier, mcqCount)) {
-    return void res.status(400).json({ error: `${mcqCount} questions doesn't fit the ${tier} tier` });
+    return void res.status(400).json({ error: `${mcqCount} questions doesn't fit your account's ${tier} plan` });
   }
 
   const onChainAuthority = await fetchTestSessionAuthority(testPda);
@@ -600,6 +632,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (action === "creator-approve" && req.method === "POST") return handleCreatorDecision(req, res, "approved");
   if (action === "creator-reject" && req.method === "POST") return handleCreatorDecision(req, res, "rejected");
   if (action === "creator-remove" && req.method === "POST") return handleCreatorDecision(req, res, "removed");
+  if (action === "creator-set-tier" && req.method === "POST") return handleSetCreatorTier(req, res);
   if (action === "record-test" && req.method === "POST") return handleRecordTest(req, res);
   if (action === "test-usage" && req.method === "GET") return handleTestUsage(req, res);
 

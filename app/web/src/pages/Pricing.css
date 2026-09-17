@@ -11,15 +11,13 @@
   margin-bottom: 16px;
 }
 
-/* Standard and Extended stay flat and equally-weighted -- there's no
-   natural "most popular" between them (a 30-question quiz and a
-   90-question final are just different tests, not a nudge toward
-   upselling), so their only differentiation is the existing icon-tone/
-   top-border system Root causes/Security already established. Free is
-   the one deliberate exception: listed first and given its own tone
-   (amber/warning, otherwise unused among these three cards) specifically
-   because it IS meant to draw the eye first, as the entry point before
-   either paid tier. */
+/* Free and Extended stay flat and equally-weighted -- there's no
+   natural "most popular" between them, so their only differentiation is
+   the existing icon-tone/top-border system Root causes/Security already
+   established. Free is the one deliberate exception: listed first and
+   given its own tone (amber/warning, otherwise unused between these two
+   cards) specifically because it IS meant to draw the eye first, as the
+   entry point before Extended (which is admin-assigned, not self-serve). */
 .pricing-card {
   min-height: 0;
 }

@@ -18,15 +18,7 @@ import { upsertTestListing } from "../testListingApi";
 import { useEnsureTeacherSession } from "../teacherAuth";
 import { useCreatorAuth } from "../creatorAuth";
 import { recordTest } from "../creatorApi";
-import {
-  FREE_MAX_TESTS,
-  FREE_MAX_MCQS,
-  FREE_MAX_STUDENTS,
-  STANDARD_MAX_MCQS,
-  STANDARD_PRICE,
-  EXTENDED_PRICE,
-  type Tier,
-} from "../pricingRules";
+import { FREE_MAX_TESTS, FREE_MAX_MCQS, FREE_MAX_STUDENTS, EXTENDED_MAX_MCQS } from "../pricingRules";
 
 // Mirrors MAX_SESSION_NAME_LEN in programs/decexam/src/state.rs.
 const MAX_SESSION_NAME_LEN = 80;
@@ -101,16 +93,12 @@ export default function CreateSession() {
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const ensureTeacherSession = useEnsureTeacherSession();
   // RequireApprovedCreator (App.tsx) has already run checkStatus() before
-  // this component ever mounts -- freeTestsUsed is already in context by
-  // the time this renders, no extra fetch or signature prompt needed
-  // just to read it here.
-  const { freeTestsUsed, checkStatus } = useCreatorAuth();
-  // Free first: the friendliest default for a test that currently fits
-  // it. An explicit, sticky choice, not silently re-derived as drafts
-  // change -- if it stops fitting (see freeFitsMcqCount below), the
-  // selector shows why rather than quietly switching the choice under
-  // the creator without them noticing a free credit was or wasn't spent.
-  const [tier, setTier] = useState<Tier>("free");
+  // this component ever mounts -- freeTestsUsed/tier are already in
+  // context by the time this renders, no extra fetch or signature prompt
+  // needed just to read them here. tier is admin-assigned (AdminCreators.tsx)
+  // -- there's no picker here anymore, just enforcement of whatever the
+  // account already has.
+  const { tier, freeTestsUsed, checkStatus } = useCreatorAuth();
 
   // Discovery metadata for the self-service student dashboard -- none of
   // this exists on-chain (TestSession has no description/seats field), so
@@ -131,12 +119,10 @@ export default function CreateSession() {
   const startDateValid = !!startDate && !Number.isNaN(startDate.getTime());
 
   // MAX_QUESTIONS (120) already caps every test regardless of tier, so
-  // Extended never has a count-based disabled state -- only Free and
-  // Standard can stop fitting the current draft list.
+  // Extended never has its own count-based check below -- only Free can
+  // stop fitting the current draft list.
   const freeFitsMcqCount = drafts.length <= FREE_MAX_MCQS;
   const freeTestsRemaining = Math.max(0, FREE_MAX_TESTS - freeTestsUsed);
-  const freeAvailable = freeFitsMcqCount && freeTestsRemaining > 0;
-  const standardFitsMcqCount = drafts.length <= STANDARD_MAX_MCQS;
 
   const updateDraft = (i: number, draft: Draft) =>
     setDrafts((ds) => ds.map((d, di) => (di === i ? draft : d)));
@@ -170,12 +156,16 @@ export default function CreateSession() {
 
       // Checked here, before a wallet signature is ever prompted for --
       // a doomed free-tier submission should fail instantly, not after
-      // someone's already approved a transaction for it.
+      // someone's already approved a transaction for it. Extended has no
+      // separate check: MAX_QUESTIONS === EXTENDED_MAX_MCQS, already
+      // enforced above.
       if (tier === "free") {
-        if (!freeFitsMcqCount) throw new Error(`Free tier supports up to ${FREE_MAX_MCQS} MCQs -- this test has ${drafts.length}. Pick Standard or Extended, or remove some questions.`);
-        if (freeTestsRemaining <= 0) throw new Error("You have used all 4 free tests. Upgrade to Standard or Extended to continue creating tests.");
-      } else if (tier === "standard" && !standardFitsMcqCount) {
-        throw new Error(`Standard supports up to ${STANDARD_MAX_MCQS} MCQs -- this test has ${drafts.length}. Pick Extended instead.`);
+        if (!freeFitsMcqCount) {
+          throw new Error(`Your plan (Free) supports up to ${FREE_MAX_MCQS} MCQs -- this test has ${drafts.length}. Remove some questions, or ask an admin to move your account to the Extended plan.`);
+        }
+        if (freeTestsRemaining <= 0) {
+          throw new Error(`You've used all ${FREE_MAX_TESTS} free tests. Ask an admin to move your account to the Extended plan to keep creating tests.`);
+        }
       }
 
       const program = programFor(anchorWallet);
@@ -253,7 +243,7 @@ export default function CreateSession() {
       // either way -- failing here has nothing productive left to block.
       try {
         await ensureTeacherSession();
-        await recordTest({ testPda: pda.toBase58(), mcqCount: drafts.length, tier });
+        await recordTest({ testPda: pda.toBase58(), mcqCount: drafts.length });
         if (tier === "free") await checkStatus().catch(() => {});
       } catch (err) {
         log(`error: test created, but recording its pricing tier failed -- ${describeError(err)}`);
@@ -360,50 +350,22 @@ export default function CreateSession() {
       </section>
 
       <section className="card">
-        <h2>Pricing tier</h2>
-        <p className="hint">
-          Enforced on this test's question count now, and on its student count once you start registering --
-          see each option below for its own limits.
-        </p>
-        <div className="reg-form-grid">
-          <label className="reg-field" style={{ opacity: freeAvailable ? 1 : 0.6 }}>
-            <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <input type="radio" name="tier" checked={tier === "free"} disabled={!freeAvailable} onChange={() => setTier("free")} />
-              Free -- Rs. 0
-            </span>
-            <span className="hint">
-              Up to {FREE_MAX_MCQS} MCQs &middot; up to {FREE_MAX_STUDENTS} students
-              {!freeFitsMcqCount
-                ? ` -- doesn't fit this test's ${drafts.length} questions`
-                : freeTestsRemaining <= 0
-                  ? " -- you've used all 4 free tests"
-                  : ` -- ${freeTestsRemaining} of ${FREE_MAX_TESTS} free tests remaining`}
-            </span>
-          </label>
-          <label className="reg-field" style={{ opacity: standardFitsMcqCount ? 1 : 0.6 }}>
-            <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <input type="radio" name="tier" checked={tier === "standard"} disabled={!standardFitsMcqCount} onChange={() => setTier("standard")} />
-              Standard -- Rs. {STANDARD_PRICE} / student
-            </span>
-            <span className="hint">
-              Up to {STANDARD_MAX_MCQS} MCQs &middot; any number of students
-              {!standardFitsMcqCount && ` -- doesn't fit this test's ${drafts.length} questions`}
-            </span>
-          </label>
-          <label className="reg-field">
-            <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <input type="radio" name="tier" checked={tier === "extended"} onChange={() => setTier("extended")} />
-              Extended -- Rs. {EXTENDED_PRICE} / student
-            </span>
-            <span className="hint">Up to {MAX_QUESTIONS} MCQs &middot; any number of students</span>
-          </label>
-        </div>
-        {tier === "free" && !freeAvailable && (
+        <h2>Your plan</h2>
+        {tier === "free" ? (
+          <p className="hint">
+            Free -- up to {FREE_MAX_MCQS} MCQs, up to {FREE_MAX_STUDENTS} students per test,{" "}
+            {freeTestsRemaining} of {FREE_MAX_TESTS} free tests left. Need more? <Link to="/pricing">See plans</Link>{" "}
+            or ask an admin to move your account to the Extended plan.
+          </p>
+        ) : (
+          <p className="hint">Extended -- up to {EXTENDED_MAX_MCQS} MCQs, any number of students.</p>
+        )}
+        {tier === "free" && (!freeFitsMcqCount || freeTestsRemaining <= 0) && (
           <p className="hint error">
             {!freeFitsMcqCount
-              ? `Free tier supports up to ${FREE_MAX_MCQS} MCQs. Pick Standard or Extended above, or remove some questions.`
-              : "You have used all 4 free tests."}{" "}
-            <Link to="/pricing">View paid plans</Link>.
+              ? `This test has ${drafts.length} questions, over the Free plan's ${FREE_MAX_MCQS}-MCQ limit.`
+              : "You've used all your free tests."}{" "}
+            <Link to="/pricing">View plans</Link> or ask an admin to upgrade your account.
           </p>
         )}
       </section>

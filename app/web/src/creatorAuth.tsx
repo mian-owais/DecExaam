@@ -1,12 +1,15 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { useEnsureTeacherSession } from "./teacherAuth";
 import { fetchCreatorStatus, type CreatorStatus } from "./creatorApi";
+import type { Tier } from "./pricingRules";
 
 type CreatorAuthValue = {
   // null = not checked yet this session, distinct from any real status.
   status: CreatorStatus | null;
   rejectionReason: string | null;
   freeTestsUsed: number;
+  // Admin-assigned (see AdminCreators.tsx) -- defaults to "free" until checkStatus() resolves.
+  tier: Tier;
   checking: boolean;
   error: string | null;
   checkStatus: () => Promise<CreatorStatus>;
@@ -30,6 +33,7 @@ export function CreatorAuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<CreatorStatus | null>(null);
   const [rejectionReason, setRejectionReason] = useState<string | null>(null);
   const [freeTestsUsed, setFreeTestsUsed] = useState(0);
+  const [tier, setTier] = useState<Tier>("free");
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -46,6 +50,7 @@ export function CreatorAuthProvider({ children }: { children: ReactNode }) {
       setStatus(result.status);
       setRejectionReason(result.rejectionReason ?? null);
       setFreeTestsUsed(result.freeTestsUsed);
+      setTier(result.tier);
       return result.status;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -57,7 +62,7 @@ export function CreatorAuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <CreatorAuthContext.Provider value={{ status, rejectionReason, freeTestsUsed, checking, error, checkStatus }}>
+    <CreatorAuthContext.Provider value={{ status, rejectionReason, freeTestsUsed, tier, checking, error, checkStatus }}>
       {children}
     </CreatorAuthContext.Provider>
   );

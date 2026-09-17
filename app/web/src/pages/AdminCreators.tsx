@@ -6,8 +6,9 @@ import Skeleton from "../components/Skeleton";
 import ConfirmModal from "../components/ConfirmModal";
 import { useLog } from "../log";
 import { describeError } from "../errors";
-import { approveCreator, fetchCreatorRequests, rejectCreator, removeCreator, type CreatorFilters, type CreatorRequest } from "../adminApi";
+import { approveCreator, fetchCreatorRequests, rejectCreator, removeCreator, setCreatorTier, type CreatorFilters, type CreatorRequest } from "../adminApi";
 import type { CreatorStatus } from "../creatorApi";
+import type { Tier } from "../pricingRules";
 
 type PendingAction = { request: CreatorRequest; kind: "approve" | "reject" | "remove" };
 
@@ -31,6 +32,7 @@ export default function AdminCreators() {
   const [pending, setPending] = useState<PendingAction | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [tierBusyId, setTierBusyId] = useState<string | null>(null);
 
   const refresh = useCallback(() => {
     fetchCreatorRequests({ q: q.trim() || undefined, status: status || undefined })
@@ -67,6 +69,19 @@ export default function AdminCreators() {
       log(`error: ${describeError(err)}`);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleTierChange = async (request: CreatorRequest, tier: Tier) => {
+    setTierBusyId(request.id);
+    try {
+      await setCreatorTier(request.id, tier);
+      log(`${request.fullName || "This wallet"} is now on the ${tier === "free" ? "Free" : "Extended"} plan`);
+      refresh();
+    } catch (err) {
+      log(`error: ${describeError(err)}`);
+    } finally {
+      setTierBusyId(null);
     }
   };
 
@@ -110,6 +125,7 @@ export default function AdminCreators() {
                   <th>Email</th>
                   <th>Institution</th>
                   <th>Status</th>
+                  <th>Tier</th>
                   <th className="no-print">
                     <span className="sr-only-th">Actions</span>
                   </th>
@@ -129,6 +145,20 @@ export default function AdminCreators() {
                     <td data-label="Status">
                       <CreatorStatusBadge status={request.status} />
                       {request.rejectionReason && <p className="hint">{request.rejectionReason}</p>}
+                    </td>
+                    <td data-label="Tier">
+                      {request.status === "approved" ? (
+                        <select
+                          value={request.tier}
+                          disabled={tierBusyId === request.id}
+                          onChange={(e) => handleTierChange(request, e.target.value as Tier)}
+                        >
+                          <option value="free">Free</option>
+                          <option value="extended">Extended</option>
+                        </select>
+                      ) : (
+                        <span className="hint">--</span>
+                      )}
                     </td>
                     <td className="no-print">
                       {request.status === "pending" && (

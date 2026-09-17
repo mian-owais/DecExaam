@@ -104,6 +104,11 @@ export const creators = pgTable("creators", {
   // reset. Consumed atomically in api/auth/[action].ts's handleRecordTest
   // -- see testUsage below for the record this actually counts against.
   freeTestsUsed: integer("free_tests_used").notNull().default(0),
+  // Admin-assigned, not chosen by the creator -- there is no picker for
+  // this anywhere in the app (see AdminCreators.tsx). Every creator
+  // starts at "free", including ones already approved before this column
+  // existed -- an admin has to explicitly move anyone up to "extended".
+  tier: text("tier").$type<Tier>().notNull().default("free"),
 }, (t) => [
   uniqueIndex("creators_wallet_idx").on(t.wallet),
   uniqueIndex("creators_id_hash_idx").on(t.idNumberHash),

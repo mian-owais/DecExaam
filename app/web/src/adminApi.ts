@@ -1,5 +1,6 @@
 import type { AccountRole } from "./studentApi";
 import type { CreatorStatus } from "./creatorApi";
+import type { Tier } from "./pricingRules";
 
 export type ManagedUser = {
   id: string;
@@ -72,6 +73,7 @@ export type CreatorRequest = {
   requestedAt: string;
   decidedAt: string | null;
   rejectionReason: string | null;
+  tier: Tier;
 };
 
 export type CreatorFilters = { q?: string; status?: CreatorStatus | "" };
@@ -92,3 +94,7 @@ export const rejectCreator = (creatorId: string, reason?: string) =>
 
 export const removeCreator = (creatorId: string, reason?: string) =>
   send<{ id: string; status: CreatorStatus }>("/api/auth/creator-remove", "POST", { creatorId, reason });
+
+/** Admin-only. See api/auth/[action].ts's handleSetCreatorTier -- the only way a creator's tier ever changes. */
+export const setCreatorTier = (creatorId: string, tier: Tier) =>
+  send<{ id: string; tier: Tier }>("/api/auth/creator-set-tier", "POST", { creatorId, tier });
