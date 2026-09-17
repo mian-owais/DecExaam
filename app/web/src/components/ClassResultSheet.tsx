@@ -496,7 +496,7 @@ export default function ClassResultSheet({
                                   disabled={reclaimingRoll !== null}
                                   onClick={() => onReclaim(row)}
                                 >
-                                  {reclaimingRoll === row.rollNumber ? "Removing..." : "Remove & recover"}
+                                  {reclaimingRoll === row.rollNumber ? "Removing..." : "Remove no-show"}
                                 </button>
                               )}
                             </div>

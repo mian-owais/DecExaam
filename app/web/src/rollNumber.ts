@@ -1,4 +1,4 @@
-import { Keypair, PublicKey } from "@solana/web3.js";
+import { PublicKey } from "@solana/web3.js";
 import { certificatePda, getAccountsInfoChunked, PROGRAM_ID, readOnlyProgram, submissionPda } from "./solana";
 import type { CandidateSubmissionAccount, CertificateAccount } from "./hooks";
 
@@ -55,26 +55,6 @@ export function cnicMarkerPda(sessionPda: PublicKey, cnicHash: Uint8Array | numb
     [Buffer.from("cnic"), sessionPda.toBuffer(), Buffer.from(cnicHash)],
     PROGRAM_ID
   )[0];
-}
-
-/**
- * Deterministically derives a student's signing identity from
- * `sha256(sessionPda || rollNumber)` -- entering the same roll number
- * always reconstructs the same keypair, on any device, with nothing to
- * store client-side.
- *
- * Security note: the roll number is this identity's *only* credential.
- * Anyone who knows or guesses a registered roll number can derive the same
- * keypair and act as that student (submit answers, view their result).
- * That's an accepted tradeoff for a classroom testing tool, matching what
- * was asked (roll number alone, nothing else) -- a higher-stakes
- * deployment would want a second secret (e.g. a PIN issued at
- * registration) mixed into the derivation too.
- */
-export async function deriveStudentKeypair(sessionPda: PublicKey, rollNumber: number): Promise<Keypair> {
-  const preimage = new Uint8Array([...sessionPda.toBytes(), ...rollNumberBytes(rollNumber)]);
-  const digest = await crypto.subtle.digest("SHA-256", preimage as BufferSource);
-  return Keypair.fromSeed(new Uint8Array(digest));
 }
 
 /**

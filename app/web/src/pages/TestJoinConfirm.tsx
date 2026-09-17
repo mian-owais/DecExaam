@@ -4,10 +4,14 @@ import { PublicKey } from "@solana/web3.js";
 import { readOnlyProgram } from "../solana";
 import { fetchTestListing, submitJoinRequest, type TestListing } from "../testListingApi";
 import { useStudentAuth } from "../studentAuth";
+import { createExamKeyEnvelope } from "../examKeyVault";
 import { KeyValueList, KeyValueRow } from "../components/KeyValue";
 import { ID_TYPE_LABEL } from "../idFormat";
+import Icon from "../components/Icon";
 import Skeleton from "../components/Skeleton";
 import Stepper, { type Step } from "../components/Stepper";
+
+const MIN_PASSPHRASE_LENGTH = 8;
 
 const APPLICATION_STEPS: Step[] = [
   { key: "request", label: "Request" },
@@ -24,6 +28,9 @@ export default function TestJoinConfirm() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [passphrase, setPassphrase] = useState("");
+  const [confirmPassphrase, setConfirmPassphrase] = useState("");
+  const [showPassphrase, setShowPassphrase] = useState(false);
 
   useEffect(() => {
     if (!pda) return;
@@ -59,10 +66,22 @@ export default function TestJoinConfirm() {
   if (!student) return null;
 
   const handleSubmit = async () => {
-    setSubmitting(true);
     setError(null);
+    if (passphrase.length < MIN_PASSPHRASE_LENGTH) {
+      setError(`Choose an exam passphrase of at least ${MIN_PASSPHRASE_LENGTH} characters.`);
+      return;
+    }
+    if (passphrase !== confirmPassphrase) {
+      setError("Passphrases don't match.");
+      return;
+    }
+    setSubmitting(true);
     try {
-      await submitJoinRequest(pda);
+      // Generated and sealed entirely in this browser -- only the
+      // encrypted envelope (never the passphrase, never the raw key)
+      // reaches submitJoinRequest below. See examKeyVault.ts.
+      const { envelope } = await createExamKeyEnvelope(passphrase, student.id, pda);
+      await submitJoinRequest(pda, envelope);
       navigate("/student/dashboard");
     } catch (err) {
       setError(err instanceof Error ? err.message : "request failed");
@@ -101,6 +120,48 @@ export default function TestJoinConfirm() {
             <KeyValueRow label="Email">{student.email}</KeyValueRow>
             <KeyValueRow label="Phone">{student.mobile}</KeyValueRow>
           </KeyValueList>
+
+          <p style={{ fontWeight: 700, fontSize: "0.85rem", margin: "16px 0 4px" }}>Set your exam passphrase</p>
+          <p className="hint" style={{ marginBottom: 10 }}>
+            This is separate from your account password -- it protects the signing key you'll use to answer this
+            specific exam. It's created and sealed in your browser right now; DecExam never sees it, and there is no
+            way to recover it if you forget it. Write it down somewhere safe.
+          </p>
+          <div className="reg-form-grid" style={{ gridTemplateColumns: "1fr" }}>
+            <div className="reg-field">
+              <label htmlFor="exam-passphrase">Exam passphrase</label>
+              <div className="password-field">
+                <input
+                  id="exam-passphrase"
+                  type={showPassphrase ? "text" : "password"}
+                  autoComplete="new-password"
+                  value={passphrase}
+                  disabled={submitting}
+                  onChange={(e) => setPassphrase(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="password-toggle"
+                  onClick={() => setShowPassphrase((v) => !v)}
+                  aria-label={showPassphrase ? "Hide passphrase" : "Show passphrase"}
+                  tabIndex={-1}
+                >
+                  <Icon name={showPassphrase ? "eyeOff" : "eye"} size={16} />
+                </button>
+              </div>
+            </div>
+            <div className="reg-field">
+              <label htmlFor="exam-passphrase-confirm">Confirm passphrase</label>
+              <input
+                id="exam-passphrase-confirm"
+                type={showPassphrase ? "text" : "password"}
+                autoComplete="new-password"
+                value={confirmPassphrase}
+                disabled={submitting}
+                onChange={(e) => setConfirmPassphrase(e.target.value)}
+              />
+            </div>
+          </div>
         </div>
 
         <div className="test-detail-sidebar">
