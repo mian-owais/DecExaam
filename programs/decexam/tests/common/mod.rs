@@ -417,6 +417,15 @@ impl TestCtx {
     /// roll number, with that keypair recorded as the registration's
     /// `candidate`. This is the normal way to get a candidate who can
     /// submit.
+    /// Registers a funded candidate AND tops up the session vault --
+    /// `submit_answer`/`submit_test` pay `CandidateSubmission`'s rent from
+    /// the vault directly (see vault.rs's `load_or_init_submission`), not
+    /// from the candidate's own wallet, so any test whose candidate will
+    /// actually submit needs the vault to hold enough. Mirrors what the
+    /// real registration flow will do: fund the vault as part of
+    /// registering, not leave it to chance. The top-up amount is generous
+    /// relative to these tests' tiny question counts, not tied to any
+    /// specific rent calculation.
     pub fn registered_candidate(&mut self) -> Keypair {
         let kp = self.new_candidate();
         let roll = self.next_roll;
@@ -432,6 +441,9 @@ impl TestCtx {
             0,
         );
         assert!(res.is_ok(), "registering candidate {roll} failed: {res:?}");
+
+        let fund_res = self.fund_vault(5_000_000);
+        assert!(fund_res.is_ok(), "topping up vault for candidate {roll} failed: {fund_res:?}");
 
         self.candidate_rolls.insert(kp.pubkey(), roll);
         kp
@@ -710,6 +722,7 @@ impl TestCtx {
                 candidate: candidate.pubkey(),
                 test_session: self.test_session,
                 registration,
+                vault: self.vault_pda(),
                 submission,
                 system_program: system_program::ID,
             }
@@ -737,6 +750,7 @@ impl TestCtx {
                 candidate: candidate.pubkey(),
                 test_session: self.test_session,
                 registration,
+                vault: self.vault_pda(),
                 submission,
                 system_program: system_program::ID,
             }

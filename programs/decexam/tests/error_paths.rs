@@ -120,6 +120,21 @@ fn submit_answer_rejects_before_unlock() {
 }
 
 #[test]
+fn submit_answer_rejects_when_vault_underfunded() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    ctx.unlock_fully();
+    let candidate = ctx.registered_candidate();
+    // registered_candidate() auto-tops-up the vault; drain it back out via
+    // the already-tested withdraw instruction so this test starts from a
+    // genuinely empty vault rather than duplicating registration logic.
+    ctx.withdraw_vault_surplus().unwrap();
+    assert_eq!(ctx.vault_balance(), 0);
+
+    let res = ctx.submit_answer(&candidate, 0, vec![1]);
+    assert_error(res, DecExamError::VaultUnderfunded);
+}
+
+#[test]
 fn submit_answer_rejects_out_of_range_question_index() {
     let mut ctx = common::new_session(3, 2, 1, 60, 0);
     ctx.unlock_fully();

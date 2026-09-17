@@ -157,6 +157,11 @@ fn large_exam_at_max_questions_reveals_and_scores_correctly() {
     ctx.unlock_fully();
 
     let candidate = ctx.registered_candidate();
+    // registered_candidate()'s default vault top-up is sized for these
+    // tests' usual tiny question counts, not MAX_QUESTIONS's own
+    // CandidateSubmission rent -- top up further so the vault can afford
+    // to create this specific candidate's (much larger) submission.
+    ctx.fund_vault(30_000_000).unwrap();
     for q in 0..question_count {
         let res = ctx.submit_answer(&candidate, q, ctx.answer_key_table[q as usize].accepted[0].clone());
         assert!(res.is_ok(), "submit_answer({q}) failed: {res:?}");
@@ -273,26 +278,74 @@ fn withdraw_vault_surplus_drains_to_authority() {
     );
 }
 
-/// Confirms `submit_answer` is genuinely independent of the vault:
-/// funding it changes nothing about what a candidate pays for their own
-/// `CandidateSubmission` rent. This is deliberate, not a gap -- see the
-/// long comment on `SubmitAnswer::submission` in submit_answer.rs for why
-/// a vault-funded submission path was attempted and reverted (Anchor's
-/// `init` codegen in this version cannot attach a second PDA's signature
-/// for a PDA payer). `fund_vault`/`withdraw_vault_surplus` remain correct,
-/// tested, standalone instructions for a future pass at that.
+/// THE test that failed against both earlier vault designs -- see
+/// vault.rs's `load_or_init_submission` doc comment for why. A candidate
+/// funded with only enough to exist as a wallet (safely above Solana's
+/// own bare-account rent-exempt floor, ~890,880 lamports, but nowhere
+/// near what `CandidateSubmission`'s own rent costs) can still submit,
+/// because the vault -- not the candidate -- pays to create that account.
 #[test]
-fn funding_the_vault_does_not_affect_submission_cost() {
+fn submit_answer_succeeds_with_underfunded_candidate_when_vault_covers_rent() {
     let mut ctx = common::new_session(3, 2, 1, 60, 0);
     ctx.fund_vault(10_000_000).unwrap();
     ctx.unlock_fully();
-    let candidate = ctx.registered_candidate();
-    let before = ctx.balance(&candidate.pubkey());
-    ctx.submit_answer(&candidate, 0, vec![1]).unwrap();
-    let after = ctx.balance(&candidate.pubkey());
 
-    assert!(before > after, "candidate should still pay their own rent + fee");
-    assert_eq!(ctx.vault_balance(), 10_000_000, "the vault must be untouched by submission");
+    // Bypass registered_candidate()'s own funding so this candidate has
+    // exactly the small amount under test, not the helper's generous
+    // default -- register directly with a deliberately tiny fund_lamports.
+    let candidate = Keypair::new();
+    let authority = ctx.authority.insecure_clone();
+    let underfunded_amount = 1_000_000; // above the bare-account floor, well below real rent
+    ctx.register_student_as_with_funding(&authority, 1, "Underfunded Candidate", "cnic-uf", candidate.pubkey(), underfunded_amount)
+        .unwrap();
+    ctx.candidate_rolls.insert(candidate.pubkey(), 1);
+
+    let before = ctx.balance(&candidate.pubkey());
+    assert_eq!(before, underfunded_amount);
+    let vault_before = ctx.vault_balance();
+
+    let res = ctx.submit_answer(&candidate, 0, vec![1]);
+    assert!(res.is_ok(), "vault-funded submission should succeed despite tiny candidate balance: {res:?}");
+
+    let after = ctx.balance(&candidate.pubkey());
+    assert!(before - after < 20_000, "candidate should only have paid a transaction fee, not rent: paid={}", before - after);
+    assert!(ctx.vault_balance() < vault_before, "the vault, not the candidate, should have paid the rent");
+}
+
+/// Same proof via `submit_test`'s own first-call creation path (an
+/// all-blank lock-in without ever calling `submit_answer`).
+#[test]
+fn submit_test_succeeds_with_underfunded_candidate_when_vault_covers_rent() {
+    let mut ctx = common::new_session(3, 2, 1, 60, 0);
+    ctx.fund_vault(10_000_000).unwrap();
+    ctx.unlock_fully();
+
+    let candidate = Keypair::new();
+    let authority = ctx.authority.insecure_clone();
+    ctx.register_student_as_with_funding(&authority, 1, "Underfunded Candidate 2", "cnic-uf2", candidate.pubkey(), 1_000_000)
+        .unwrap();
+    ctx.candidate_rolls.insert(candidate.pubkey(), 1);
+
+    let vault_before = ctx.vault_balance();
+    let res = ctx.submit_test(&candidate);
+    assert!(res.is_ok(), "vault-funded submit_test should succeed despite tiny candidate balance: {res:?}");
+    assert!(ctx.vault_balance() < vault_before);
+}
+
+/// A candidate's *second* `submit_answer` doesn't touch the vault at all
+/// -- the account already exists, so `load_or_init_submission` takes the
+/// plain-deserialize branch, not the create-and-fund one.
+#[test]
+fn second_submit_answer_does_not_touch_vault() {
+    let mut ctx = common::new_session(3, 2, 2, 60, 0);
+    ctx.unlock_fully();
+    let candidate = ctx.registered_candidate();
+
+    ctx.submit_answer(&candidate, 0, vec![1]).unwrap();
+    let vault_after_first = ctx.vault_balance();
+
+    ctx.submit_answer(&candidate, 1, vec![1]).unwrap();
+    assert_eq!(ctx.vault_balance(), vault_after_first, "second submission must not touch the vault");
 }
 
 /// The authority-driven path must bind the same pubkey it funds -- if these

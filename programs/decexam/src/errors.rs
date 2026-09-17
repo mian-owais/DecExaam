@@ -66,4 +66,6 @@ pub enum DecExamError {
     CandidateNotRegistered,
     #[msg("That registration belongs to a different test session")]
     RegistrationSessionMismatch,
+    #[msg("The session vault does not hold enough to cover this submission's rent -- ask the creator to fund it")]
+    VaultUnderfunded,
 }

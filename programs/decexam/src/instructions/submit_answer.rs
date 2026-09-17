@@ -2,13 +2,17 @@ use anchor_lang::prelude::*;
 
 use crate::errors::DecExamError;
 use crate::state::*;
+use crate::vault::{load_or_init_submission, write_submission, VAULT_SEED};
 
 /// Candidate submits (or changes) their answer for any question, in any
 /// order -- there is no "current question" anymore; every question is
 /// available for the whole exam window. The submission account is created
-/// lazily on first answer (PDA per candidate per test session). Answers
-/// are upserted by index and timestamped by the on-chain clock for later
-/// audit against camera/invigilation footage.
+/// lazily on first answer (PDA per candidate per test session), funded by
+/// the session vault rather than the candidate -- see vault.rs's
+/// `load_or_init_submission` for why that needs a hand-written CPI and
+/// can't use Anchor's `init`/`init_if_needed` sugar. Answers are upserted
+/// by index and timestamped by the on-chain clock for later audit against
+/// camera/invigilation footage.
 pub fn handler(ctx: Context<SubmitAnswer>, question_index: u8, answer: Vec<u8>) -> Result<()> {
     let test_session = &ctx.accounts.test_session;
     require!(
@@ -31,23 +35,25 @@ pub fn handler(ctx: Context<SubmitAnswer>, question_index: u8, answer: Vec<u8>) 
     // `timestamps` field doc comment on CandidateSubmission.
     let elapsed = (now - test_session.start_time).max(0) as u32;
 
-    let submission = &mut ctx.accounts.submission;
-    if submission.candidate == Pubkey::default() {
-        submission.candidate = ctx.accounts.candidate.key();
-        submission.test_session = test_session.key();
-        submission.answers = vec![Vec::new(); test_session.question_count as usize];
-        submission.timestamps = vec![0; test_session.question_count as usize];
-        submission.locked = false;
-        submission.score = 0;
-        submission.scored = false;
-        submission.bump = ctx.bumps.submission;
-    }
+    let mut submission = load_or_init_submission(
+        &ctx.accounts.submission.to_account_info(),
+        &ctx.accounts.vault.to_account_info(),
+        &ctx.accounts.system_program.to_account_info(),
+        ctx.program_id,
+        &test_session.key(),
+        &ctx.accounts.candidate.key(),
+        ctx.bumps.vault,
+        ctx.bumps.submission,
+        test_session.question_count,
+        test_session.answer_byte_cap,
+    )?;
     require!(!submission.locked, DecExamError::SubmissionLocked);
 
     let idx = question_index as usize;
     submission.answers[idx] = answer;
     submission.timestamps[idx] = elapsed;
-    Ok(())
+
+    write_submission(&ctx.accounts.submission.to_account_info(), &submission)
 }
 
 #[derive(Accounts)]
@@ -74,30 +80,33 @@ pub struct SubmitAnswer<'info> {
     )]
     pub registration: Account<'info, StudentRegistration>,
 
-    // Sized to this session's actual question_count and answer_byte_cap,
-    // not MAX_QUESTIONS/MAX_ANSWER_BYTES -- this account is paid for by the
-    // student, so it's the single largest avoidable cost in the whole
-    // program.
-    //
-    // NOT vault-funded: `payer = <vault PDA>` was tried and reverted --
-    // Anchor's `init`/`init_if_needed` codegen in this anchor-lang version
-    // always signs the create/transfer CPI with the *target* account's own
-    // seeds (`submission`'s), never the payer's, so when the payer is also
-    // a PDA there is no way to attach its required signature through this
-    // sugar. The runtime correctly rejects the result as PrivilegeEscalation.
-    // A working vault-funded design would need a hand-written CPI (raw
-    // `create_account` signed with the vault's own seeds, then manual field
-    // initialization) bypassing `init` entirely -- real scope, not attempted
-    // here. `fund_vault`/`withdraw_vault_surplus` remain as working,
-    // tested, standalone instructions for a future pass at that.
+    /// This session's shared funding vault -- see vault.rs. Pays for
+    /// `submission`'s rent via `load_or_init_submission`, not the
+    /// candidate: a candidate's own wallet only ever needs enough for
+    /// transaction fees, never the account rent, which is what actually
+    /// made a no-show's stuck funding large enough to matter.
     #[account(
-        init_if_needed,
-        payer = candidate,
-        space = CandidateSubmission::space_for(test_session.question_count, test_session.answer_byte_cap),
+        mut,
+        seeds = [VAULT_SEED, test_session.key().as_ref()],
+        bump
+    )]
+    pub vault: SystemAccount<'info>,
+
+    /// CHECK: deliberately `UncheckedAccount`, not `Account<'info,
+    /// CandidateSubmission>`: this account may not exist yet on a
+    /// candidate's first answer, and Anchor would try to validate/
+    /// deserialize a typed account before the handler ever runs. `seeds`
+    /// + `bump` here still verify the address and populate
+    /// `ctx.bumps.submission`; `load_or_init_submission` does the actual
+    /// existence check and, if needed, creation, checking the
+    /// discriminator itself on the already-exists path via
+    /// `CandidateSubmission::try_deserialize`.
+    #[account(
+        mut,
         seeds = [b"submission", test_session.key().as_ref(), candidate.key().as_ref()],
         bump
     )]
-    pub submission: Account<'info, CandidateSubmission>,
+    pub submission: UncheckedAccount<'info>,
 
     pub system_program: Program<'info, System>,
 }

@@ -921,7 +921,46 @@ export type Decexam = {
           ]
         },
         {
+          "name": "vault",
+          "docs": [
+            "This session's shared funding vault -- see vault.rs. Pays for",
+            "`submission`'s rent via `load_or_init_submission`, not the",
+            "candidate: a candidate's own wallet only ever needs enough for",
+            "transaction fees, never the account rent, which is what actually",
+            "made a no-show's stuck funding large enough to matter."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "testSession"
+              }
+            ]
+          }
+        },
+        {
           "name": "submission",
+          "docs": [
+            "CandidateSubmission>`: this account may not exist yet on a",
+            "candidate's first answer, and Anchor would try to validate/",
+            "deserialize a typed account before the handler ever runs. `seeds`",
+            "+ `bump` here still verify the address and populate",
+            "`ctx.bumps.submission`; `load_or_init_submission` does the actual",
+            "existence check and, if needed, creation, checking the",
+            "discriminator itself on the already-exists path via",
+            "`CandidateSubmission::try_deserialize`."
+          ],
           "writable": true,
           "pda": {
             "seeds": [
@@ -1009,7 +1048,38 @@ export type Decexam = {
           ]
         },
         {
+          "name": "vault",
+          "docs": [
+            "See `SubmitAnswer`'s identical field."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "testSession"
+              }
+            ]
+          }
+        },
+        {
           "name": "submission",
+          "docs": [
+            "be the very first call for a candidate (an all-blank lock-in), so",
+            "it needs the same possibly-not-yet-existing handling, and the same",
+            "discriminator check on the already-exists path inside",
+            "`load_or_init_submission`."
+          ],
           "writable": true,
           "pda": {
             "seeds": [
@@ -1501,6 +1571,11 @@ export type Decexam = {
       "code": 6031,
       "name": "registrationSessionMismatch",
       "msg": "That registration belongs to a different test session"
+    },
+    {
+      "code": 6032,
+      "name": "vaultUnderfunded",
+      "msg": "The session vault does not hold enough to cover this submission's rent -- ask the creator to fund it"
     }
   ],
   "types": [
