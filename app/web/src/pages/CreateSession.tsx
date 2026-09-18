@@ -282,7 +282,6 @@ export default function CreateSession() {
     <>
       <section className="card">
         <h2>Create test</h2>
-        <p className="hint">Your connected wallet becomes the authority once this succeeds.</p>
         <label>
           Test name
           <input
@@ -292,7 +291,6 @@ export default function CreateSession() {
             maxLength={MAX_SESSION_NAME_LEN}
           />
         </label>
-        <p className="hint">Shown to students picking a test to join, instead of a raw pubkey.</p>
         <label>
           Signer pubkeys (space/comma/newline separated)
           <textarea
