@@ -13,6 +13,9 @@ import EmptyState from "../components/EmptyState";
 import Skeleton from "../components/Skeleton";
 import { TileButton, TileGrid, TileLink } from "../components/Tile";
 import { useCreatorAuth } from "../creatorAuth";
+import { useEnsureTeacherSession } from "../teacherAuth";
+import { fetchCreatorBrand, updateCreatorBrand } from "../creatorApi";
+import { uploadBrandLogo, brandLogoUrl, MAX_LOGO_BYTES } from "../brandLogo";
 import { useLog } from "../log";
 import { fetchSessionRosterStats, type SessionRosterStats } from "../rollNumber";
 import { cached, invalidate } from "../chainCache";
@@ -81,6 +84,150 @@ function CreateTestCta({ variant }: { variant: "tile" | "text" }) {
     <TileLink to="/create" icon="plus" title="Create a new test" description="Author questions, schedule the exam window, and set signers." />
   ) : (
     <Link to="/create">Create a test</Link>
+  );
+}
+
+/**
+ * Sets or changes this wallet's white-label brand (name + logo), applied
+ * to every test it creates (ClassResultSheet.tsx, certificateImage.ts).
+ * Deliberately separate from CreatorRegister.tsx's one-time Branding
+ * section: that form's write path (handleCreatorRegister) only ever
+ * accepts a profile while status is pending/rejected/removed, so an
+ * already-approved creator -- and every grandfathered wallet, approved
+ * with a fully null profile from the start -- would otherwise have no
+ * way to ever set a brand at all. This card is that way, via
+ * api/auth/[action].ts's creator-update-brand action, which has no such
+ * status restriction.
+ */
+function BrandingCard() {
+  const { publicKey } = useWallet();
+  const ensureTeacherSession = useEnsureTeacherSession();
+  const { log } = useLog();
+  const [brandName, setBrandName] = useState("");
+  const [brandLogoUri, setBrandLogoUri] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [logoUploading, setLogoUploading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setLoaded(false);
+    if (!publicKey) return;
+    let cancelled = false;
+    fetchCreatorBrand(publicKey.toBase58())
+      .then((brand) => {
+        if (cancelled) return;
+        setBrandName(brand.brandName ?? "");
+        setBrandLogoUri(brand.brandLogoUri);
+      })
+      .catch(() => {
+        // No brand on file yet, or the lookup failed -- the form just
+        // starts blank either way.
+      })
+      .finally(() => {
+        if (!cancelled) setLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [publicKey]);
+
+  const handleLogoChange = async (file: File | null) => {
+    if (!file) return;
+    setLogoUploading(true);
+    setError(null);
+    try {
+      await ensureTeacherSession();
+      const { uri } = await uploadBrandLogo(file);
+      setBrandLogoUri(uri);
+    } catch (err) {
+      setError(describeError(err));
+    } finally {
+      setLogoUploading(false);
+    }
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      await ensureTeacherSession();
+      await updateCreatorBrand({ brandName: brandName.trim() || undefined, brandLogoUri: brandLogoUri ?? undefined });
+      log("Branding saved.");
+    } catch (err) {
+      setError(describeError(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (!publicKey) return null;
+
+  return (
+    <section className="card">
+      <h2>Branding</h2>
+      <p className="hint">
+        Shown on class result sheets and student certificates for every test this wallet creates. Leave blank to use
+        DecExam's own branding.
+      </p>
+      {!loaded ? (
+        <Skeleton height={80} />
+      ) : (
+        <>
+          <div className="reg-form-grid">
+            <div className="reg-field">
+              <label htmlFor="creator-brand-name">Brand / company name</label>
+              <input
+                id="creator-brand-name"
+                maxLength={64}
+                value={brandName}
+                onChange={(e) => setBrandName(e.target.value)}
+              />
+            </div>
+            <div className="reg-field">
+              <label htmlFor="creator-brand-logo">Logo</label>
+              <input
+                id="creator-brand-logo"
+                type="file"
+                className="file-input"
+                accept="image/png,image/jpeg,image/webp"
+                disabled={logoUploading}
+                onChange={(e) => handleLogoChange(e.target.files?.[0] ?? null)}
+              />
+              {logoUploading && <p className="hint">Uploading…</p>}
+              {brandLogoUri && (
+                <div className="brand-logo-previews">
+                  <div className="brand-logo-preview-chip brand-logo-preview-chip--dark">
+                    <img src={brandLogoUrl(brandLogoUri) ?? undefined} alt="" />
+                    <span className="brand-logo-preview-caption">On certificates</span>
+                  </div>
+                  <div className="brand-logo-preview-chip brand-logo-preview-chip--light">
+                    <img src={brandLogoUrl(brandLogoUri) ?? undefined} alt="" />
+                    <span className="brand-logo-preview-caption">On result sheets</span>
+                  </div>
+                </div>
+              )}
+              {brandLogoUri && (
+                <button type="button" className="btn-danger-ghost" onClick={() => setBrandLogoUri(null)}>
+                  Remove logo
+                </button>
+              )}
+              <p className="hint">PNG, JPEG, or WebP, up to {Math.round(MAX_LOGO_BYTES / (1024 * 1024))}MB.</p>
+            </div>
+          </div>
+          {error && (
+            <p className="hint error" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="row wrap">
+            <button type="button" disabled={saving || logoUploading} onClick={handleSave}>
+              {saving ? "Saving..." : "Save branding"}
+            </button>
+          </div>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -266,6 +413,8 @@ export default function CreatorDashboard() {
           </div>
         )}
       </section>
+
+      <BrandingCard />
 
       <section className="card">
         <h2>Quick actions</h2>

@@ -14,7 +14,11 @@ import {
   extractCertificatePda,
   renderCertificateJpeg,
   renderCertificatePng,
+  type CertificateImageData,
 } from "../certificateImage";
+import { fetchCreatorBrand, type CreatorBrand } from "../creatorApi";
+import { brandLogoUrl } from "../brandLogo";
+import { cached } from "../chainCache";
 import type { CertificateAccount } from "../hooks";
 
 type VerifyState =
@@ -29,6 +33,7 @@ type VerifyState =
       resolvedName: string | null;
       resolvedRoll: number | null;
       resolvedTestName: string | null;
+      resolvedBrandName: string | null;
     };
 
 function parseRoll(value: string): number | null {
@@ -56,6 +61,7 @@ export default function CertificatePage() {
   const [candidatePubkey, setCandidatePubkey] = useState<PublicKey | null>(null);
   const [certificate, setCertificate] = useState<CertificateAccount | null>(null);
   const [testName, setTestName] = useState<string | null>(null);
+  const [creatorWallet, setCreatorWallet] = useState<string | null>(null);
   const [checked, setChecked] = useState(false);
   const [downloading, setDownloading] = useState<"png" | "jpeg" | null>(null);
   const [verify, setVerify] = useState<VerifyState>({ status: "idle" });
@@ -98,13 +104,19 @@ export default function CertificatePage() {
    */
   useEffect(() => {
     setTestName(null);
+    setCreatorWallet(null);
     if (!sessionPda) return;
     let cancelled = false;
     readOnlyProgram.account.testSession
       .fetch(sessionPda)
       .then((acc) => {
-        const name = (acc as unknown as { name?: string }).name?.trim();
+        const typed = acc as unknown as { name?: string; authority?: PublicKey };
+        const name = typed.name?.trim();
         if (!cancelled && name) setTestName(name);
+        // The creator's wallet -- what handleDownload looks the brand up
+        // by (fetchCreatorBrand keys on it). Previously discarded here
+        // entirely; now captured the same best-effort way testName is.
+        if (!cancelled && typed.authority) setCreatorWallet(typed.authority.toBase58());
       })
       .catch(() => {
         // Closed or unreadable session -- the certificate renders without it.
@@ -118,7 +130,16 @@ export default function CertificatePage() {
     if (!certificate || !registration || !candidatePubkey || !sessionPda) return;
     setDownloading(format);
     try {
-      const data = {
+      // Awaited here rather than read from a `brand` piece of state:
+      // creatorWallet only resolves after a separate chain fetch
+      // (the effect above), so a click fired in the first moments on the
+      // page would otherwise race it and silently download an unbranded
+      // certificate with no error. cached() makes this free once that
+      // fetch has already resolved -- it returns the same settled promise.
+      const brand: CreatorBrand | null = creatorWallet
+        ? await cached(`creator-brand:${creatorWallet}`, 5 * 60_000, () => fetchCreatorBrand(creatorWallet)).catch(() => null)
+        : null;
+      const data: CertificateImageData = {
         studentName: registration.name,
         testName: testName ?? undefined,
         rollNumber: registration.rollNumber,
@@ -127,6 +148,8 @@ export default function CertificatePage() {
         sessionPda: sessionPda.toBase58(),
         candidatePda: candidatePubkey.toBase58(),
         issuedAt: new Date(certificate.issuedAt.toNumber() * 1000),
+        brandName: brand?.brandName,
+        brandLogoUrl: brandLogoUrl(brand?.brandLogoUri),
       };
       const blob = format === "png" ? await renderCertificatePng(data) : await renderCertificateJpeg(data);
       const embedded = await embedCertificatePda(blob, certificatePda(sessionPda, candidatePubkey).toBase58());
@@ -177,9 +200,17 @@ export default function CertificatePage() {
       // treatment as the roster lookup below: a closed session has no
       // account left, and verification does not depend on it.
       let resolvedTestName: string | null = null;
+      // The creator's brand name, resolved the same way handleDownload's
+      // wallet-keyed lookup works -- but this session's TestSession fetch
+      // is already inside its own try/catch below, so the wallet is
+      // captured into a local rather than component state (this path
+      // doesn't reuse the normal path's effects at all).
+      let resolvedAuthority: PublicKey | null = null;
       try {
         const session = await readOnlyProgram.account.testSession.fetch(cert.testSession);
-        resolvedTestName = (session as unknown as { name?: string }).name?.trim() || null;
+        const typed = session as unknown as { name?: string; authority?: PublicKey };
+        resolvedTestName = typed.name?.trim() || null;
+        resolvedAuthority = typed.authority ?? null;
       } catch {
         // Session closed or unreadable -- verification still stands.
       }
@@ -197,7 +228,21 @@ export default function CertificatePage() {
         // Roster resolution is a bonus, not required for verification itself.
       }
 
-      setVerify({ status: "verified", certificate: cert, resolvedName, resolvedRoll, resolvedTestName });
+      // Its own try/catch, deliberately separate from the two above: a
+      // brand-lookup failure must never downgrade a certificate that has
+      // otherwise genuinely verified against the chain.
+      let resolvedBrandName: string | null = null;
+      if (resolvedAuthority) {
+        try {
+          const wallet = resolvedAuthority.toBase58();
+          const brand = await cached(`creator-brand:${wallet}`, 5 * 60_000, () => fetchCreatorBrand(wallet));
+          resolvedBrandName = brand.brandName;
+        } catch {
+          // No brand, or the lookup failed -- verification still stands.
+        }
+      }
+
+      setVerify({ status: "verified", certificate: cert, resolvedName, resolvedRoll, resolvedTestName, resolvedBrandName });
     } catch (err) {
       log(`error: ${describeError(err)}`);
       setVerify({ status: "idle" });
@@ -381,6 +426,7 @@ export default function CertificatePage() {
                 </KeyValueRow>
               )}
               {verify.resolvedTestName && <KeyValueRow label="Test">{verify.resolvedTestName}</KeyValueRow>}
+              {verify.resolvedBrandName && <KeyValueRow label="Issued by">{verify.resolvedBrandName}</KeyValueRow>}
               <KeyValueRow label="Score">
                 {verify.certificate.score}/{verify.certificate.questionCount} (
                 {Math.round((verify.certificate.score / verify.certificate.questionCount) * 100)}%)

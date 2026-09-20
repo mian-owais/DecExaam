@@ -39,6 +39,9 @@ import {
 } from "../grading";
 import { buildResultCsv, printResultSheet, resultSheetFilename, type ShareContext } from "../shareResults";
 import { fetchTestListing, type TestListing } from "../testListingApi";
+import { fetchCreatorBrand, type CreatorBrand } from "../creatorApi";
+import { brandLogoUrl } from "../brandLogo";
+import { cached } from "../chainCache";
 import type { Question, RawAnswer } from "../questionTypes";
 
 function toHex(bytes: number[] | Uint8Array): string {
@@ -205,6 +208,33 @@ export default function ResultsPage() {
       cancelled = true;
     };
   }, [sessionPda]);
+
+  /**
+   * The test creator's white-label branding (see fetchCreatorBrand's doc
+   * comment) -- best-effort and non-blocking, same shape as the listing
+   * fetch just above. Keyed on the on-chain `authority` pubkey (available
+   * once `session` resolves via useTestSessionState above), NOT on the
+   * listing: an unlisted, direct-registration test still has a creator
+   * wallet and should still show that creator's brand.
+   */
+  const [brand, setBrand] = useState<CreatorBrand | null>(null);
+  const authorityWallet = session?.authority.toBase58() ?? null;
+  useEffect(() => {
+    setBrand(null);
+    if (!authorityWallet) return;
+    let cancelled = false;
+    cached(`creator-brand:${authorityWallet}`, 5 * 60_000, () => fetchCreatorBrand(authorityWallet))
+      .then((row) => {
+        if (!cancelled) setBrand(row);
+      })
+      .catch(() => {
+        // No brand set, or the lookup failed -- the sheet falls back to
+        // `institution`/DecExam either way, so this isn't worth logging.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authorityWallet]);
 
   const { connection } = useConnection();
   const [provenance, setProvenance] = useState<Provenance>(null);
@@ -420,6 +450,8 @@ export default function ResultsPage() {
     examDateTimeLabel: formatExamDateTime(startTimeSeconds),
     durationLabel: session ? formatDuration(session.durationSeconds.toNumber()) : "--",
     questionCount,
+    brandName: brand?.brandName ?? null,
+    brandLogoUrl: brandLogoUrl(brand?.brandLogoUri),
   };
 
   // The pass mark rides along only when it differs from the default, so

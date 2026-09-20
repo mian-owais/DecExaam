@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { put, list } from "@vercel/blob";
-import { requireAccountRole } from "../_auth.js";
+import { requireAccountRole, requireTeacherWallet } from "../_auth.js";
 
 // Raw binary PUT body -- read the stream ourselves rather than relying on
 // Vercel's default JSON/form body parsing, mirroring vite.config.ts's own
@@ -44,17 +44,27 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // Opt-in, not the default: every existing caller (the encrypted
     // question paper) keeps writing plain octet-stream with no auth
     // check at all, exactly as before -- only a request that explicitly
-    // asks for a recognized image content type is treated as a blog
-    // image upload and gated behind an editor/admin session.
+    // asks for a recognized image content type is treated as an
+    // authenticated image upload (blog featured image OR a creator's
+    // brand logo, src/brandLogo.ts) and gated below.
     const rawContentType = req.query.contentType;
     const requestedType = Array.isArray(rawContentType) ? rawContentType[0] : rawContentType;
     const isImageUpload = !!requestedType && IMAGE_CONTENT_TYPES.has(requestedType);
 
     if (isImageUpload) {
-      const caller = await requireAccountRole(req);
-      if (!caller) return void res.status(401).json({ error: "not signed in" });
-      if (caller.role !== "editor" && caller.role !== "admin") {
-        return void res.status(403).json({ error: "editor or admin access required" });
+      // A registering creator has proven wallet control via Sign-In-with-
+      // Solana (requireTeacherWallet) but is neither an editor/admin nor
+      // even approved yet -- that's the whole point of uploading a logo
+      // *during* registration. Checked first since it's a plain JWT
+      // verify with no DB round-trip, unlike requireAccountRole below,
+      // which re-reads the students table on every call.
+      const isCreatorWallet = !!requireTeacherWallet(req);
+      if (!isCreatorWallet) {
+        const caller = await requireAccountRole(req);
+        if (!caller) return void res.status(401).json({ error: "not signed in" });
+        if (caller.role !== "editor" && caller.role !== "admin") {
+          return void res.status(403).json({ error: "editor, admin, or a signed-in creator wallet is required" });
+        }
       }
     }
 

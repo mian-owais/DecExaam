@@ -23,7 +23,15 @@ export type RegisterCreatorInput = {
   email: string;
   mobile: string;
   institution: string;
+  // Both optional -- see CreatorRegister.tsx's Branding section. Blank on
+  // either falls back to DecExam's own logo/wordmark on every surface
+  // that reads it (ClassResultSheet.tsx, certificateImage.ts).
+  brandName?: string;
+  brandLogoUri?: string;
 };
+
+/** What ClassResultSheet.tsx and certificateImage.ts actually render -- see fetchCreatorBrand below. Both fields null for a wallet with no creators row, or one that never set a brand. */
+export type CreatorBrand = { brandName: string | null; brandLogoUri: string | null };
 
 async function asJson<T>(res: Response): Promise<T> {
   // Same non-JSON/empty-body guard as studentApi.ts's asJson -- a missing
@@ -75,4 +83,38 @@ export function fetchTestUsage(testPda: string): Promise<TestUsage | null> {
       if (r.status === 404) return null;
       return asJson<TestUsage>(r);
     });
+}
+
+/**
+ * Unauthenticated on purpose -- see handleCreatorBrand's doc comment.
+ * Fetched by ResultsPage.tsx and CertificatePage.tsx, both fully public
+ * pages with no session of their own. Always resolves to a value, never
+ * a 404 -- a wallet with no brand set (or no creators row at all) comes
+ * back as `{brandName: null, brandLogoUri: null}`, so every caller can
+ * fall back to the app's own DecExam branding with the same `??` chain
+ * regardless of why the brand is absent.
+ *
+ * Callers should wrap this in chainCache.ts's `cached()` keyed on the
+ * wallet -- these pages can reload or poll often, and the brand almost
+ * never changes.
+ */
+export function fetchCreatorBrand(wallet: string): Promise<CreatorBrand> {
+  return fetch(`/api/auth/creator-brand?wallet=${encodeURIComponent(wallet)}`).then((r) => asJson<CreatorBrand>(r));
+}
+
+/**
+ * Sets or changes the caller's own brand after registration -- the only
+ * way an already-approved creator (or a grandfathered wallet, approved
+ * with a fully null profile) can ever set a brand, since
+ * registerCreator() above only accepts a profile write while status is
+ * pending/rejected/removed. Requires an established teacher-wallet
+ * session, same as registerCreator.
+ */
+export function updateCreatorBrand(input: { brandName?: string; brandLogoUri?: string }): Promise<CreatorBrand> {
+  return fetch("/api/auth/creator-update-brand", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+    credentials: "include",
+  }).then((r) => asJson<CreatorBrand>(r));
 }

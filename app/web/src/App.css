@@ -5045,9 +5045,16 @@ a.next-test-link:hover .next-test-cta {
   min-width: 0;
 }
 
+/*
+ * Fitted-height, not a fixed square -- a creator's real logo is as likely
+ * to be a wide wordmark as a square mark, and object-fit: contain inside
+ * a 46x46 box would letterbox a wordmark down to illegibility. max-width
+ * keeps a very wide logo from crowding the exam title next to it.
+ */
 .sheet-brand-logo {
-  width: 46px;
   height: 46px;
+  width: auto;
+  max-width: 180px;
   flex-shrink: 0;
   object-fit: contain;
 }
@@ -5763,6 +5770,19 @@ a.next-test-link:hover .next-test-cta {
     color: #000000 !important;
   }
 
+  /* Chrome's default print colour mode ("economy") flattens or drops
+     colour images entirely -- with no rule here, a colour brand logo
+     prints washed-out or blank even though it loaded and rendered fine
+     on screen. This is the only place in this file that sets
+     print-color-adjust; every other print rule above forces its own
+     colours with plain hex values instead. */
+  .print-sheet .sheet-brand-logo {
+    height: 40px;
+    max-width: 150px;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
   .print-sheet .sheet-stats {
     /* Four across on A4 -- `auto-fit` against a print viewport otherwise
        produces a single very wide row of eight. */
@@ -6105,6 +6125,57 @@ a.next-test-link:hover .next-test-cta {
   border: 1px solid var(--border);
   margin-bottom: var(--space-tight);
   display: block;
+}
+
+/*
+ * CreatorRegister.tsx / CreatorDashboard.tsx -- a creator's uploaded
+ * brand logo previewed on BOTH backgrounds it will actually render
+ * against: certificateImage.ts's near-black canvas and
+ * ClassResultSheet.tsx's white printed sheet. A single-background
+ * preview would hide the single most common real failure here -- a
+ * logo that's invisible against one of the two (dark ink on transparent
+ * disappears on the certificate; white-on-transparent disappears on the
+ * result sheet).
+ */
+.brand-logo-previews {
+  display: flex;
+  gap: var(--space-compact);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-tight);
+}
+
+.brand-logo-preview-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: var(--space-compact);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+}
+
+.brand-logo-preview-chip img {
+  height: 48px;
+  width: auto;
+  max-width: 160px;
+  object-fit: contain;
+}
+
+.brand-logo-preview-chip--dark {
+  background: #08090d;
+}
+
+.brand-logo-preview-chip--light {
+  background: #ffffff;
+}
+
+.brand-logo-preview-caption {
+  font-size: var(--text-xs);
+  color: var(--text-faint);
+}
+
+.brand-logo-preview-chip--dark .brand-logo-preview-caption {
+  color: rgba(255, 255, 255, 0.55);
 }
 
 .blog-form-editor {

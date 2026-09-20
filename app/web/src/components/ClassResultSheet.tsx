@@ -28,6 +28,13 @@ export type SheetMeta = {
   examDateTimeLabel: string;
   durationLabel: string;
   questionCount: number;
+  // The test creator's white-label branding (creators.brandName/
+  // brandLogoUri, see fetchCreatorBrand in creatorApi.ts) -- both null for
+  // a creator who never set one, in which case the letterhead below falls
+  // back to `institution` (the per-test listing org name) and then to
+  // DecExam's own logo/wordmark, exactly as it did before this existed.
+  brandName: string | null;
+  brandLogoUrl: string | null;
 };
 
 type SortKey = "merit" | "roll" | "name" | "marksDesc" | "marksAsc" | "time";
@@ -207,9 +214,16 @@ export default function ClassResultSheet({
     <section className="card result-sheet print-sheet" id="class-result-sheet">
       <header className="sheet-head">
         <div className="sheet-brand">
-          <img src="/decexam-logo.png" alt="" className="sheet-brand-logo" />
+          {/* Unconditional element, brand-dependent src: the box always
+              exists so the header layout never reflows between a branded
+              and an unbranded creator. */}
+          <img src={meta.brandLogoUrl ?? "/decexam-logo.png"} alt="" className="sheet-brand-logo" />
           <div className="sheet-brand-text">
-            <p className="sheet-org">{meta.institution ?? "DecExam"}</p>
+            {/* Precedence: the creator's own brand name, then the
+                per-test listing org name, then DecExam -- preserves
+                today's behavior exactly for a creator with no brand but a
+                per-test org name set. */}
+            <p className="sheet-org">{meta.brandName ?? meta.institution ?? "DecExam"}</p>
             <h2 className="sheet-title">Statement of Examination Results</h2>
             <p className="sheet-subtitle">Consolidated class result sheet</p>
           </div>

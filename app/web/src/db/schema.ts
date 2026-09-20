@@ -89,6 +89,25 @@ export const creators = pgTable("creators", {
   email: text("email"),
   mobile: text("mobile"),
   institution: text("institution"),
+  // White-label branding, both optional and both captured at registration
+  // (CreatorRegister.tsx). Rendered on the two surfaces a candidate or an
+  // outside reader actually keeps: the class result sheet
+  // (ClassResultSheet.tsx) and the downloadable certificate
+  // (certificateImage.ts). Blank on either falls back to DecExam's own
+  // logo/wordmark, which is also what every grandfathered creator gets --
+  // so this stays additive and no existing creator is changed by it.
+  //
+  // Distinct from `institution` above (KYC: which organization this person
+  // belongs to) and from testListings.creatorOrgName (per-test marketing
+  // copy). This one is the brand printed on outgoing documents, which is
+  // why it lives on the creator rather than on each test.
+  brandName: text("brand_name"),
+  // "store://<sha256hex>" -- the same content-addressed convention
+  // blogPosts.featuredImageUri uses, served by api/storage/[key].ts.
+  // Never a third-party URL: certificateImage.ts has to fetch these bytes
+  // to draw them onto a canvas, and an arbitrary remote host would be an
+  // availability and (via canvas tainting) a correctness problem.
+  brandLogoUri: text("brand_logo_uri"),
   status: text("status").$type<CreatorStatus>().notNull().default("pending"),
   requestedAt: timestamp("requested_at", { withTimezone: true }).defaultNow().notNull(),
   decidedAt: timestamp("decided_at", { withTimezone: true }),

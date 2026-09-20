@@ -3,9 +3,13 @@
  * content-addressed Vercel Blob store storage.ts already talks to for
  * the encrypted question paper (api/storage/[key].ts) -- not a second
  * image host. The only difference from storage.ts's own HttpStorage is
- * that an image upload passes its real MIME type and a signed-in
- * editor/admin session, both of which that endpoint now accepts
- * specifically for recognized image types (see the comment there).
+ * that an image upload passes its real MIME type and an authenticated
+ * session, both of which that endpoint now accepts specifically for
+ * recognized image types (see the comment there). "Authenticated" is
+ * either a signed-in editor/admin OR a proven creator wallet -- the
+ * latter is what lets src/brandLogo.ts (a creator's white-label logo,
+ * uploaded during registration, before any approval) reuse this exact
+ * upload path instead of duplicating it.
  */
 
 const STORAGE_BASE = import.meta.env.DEV ? "/__storage" : "/api/storage";

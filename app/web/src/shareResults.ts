@@ -196,7 +196,21 @@ export function buildResultCsv(rows: RankedRow[], passPercent: number, questionC
  * tab permanently renamed would be a visible bug long after the dialog
  * closed.
  */
-export function printResultSheet(documentTitle?: string): void {
+export async function printResultSheet(documentTitle?: string): Promise<void> {
+  // A creator's brand logo (ClassResultSheet.tsx's .sheet-brand-logo) is a
+  // network-fetched image, unlike everything else on the sheet, which is
+  // plain text laid out by the stylesheet already loaded. `window.print()`
+  // snapshots whatever is currently laid out -- if the logo hasn't
+  // decoded yet, it prints as a blank box, and there is no user-visible
+  // sign anything went wrong. `.decode()` resolves once the image is
+  // actually ready to paint, which is strictly stronger than `.complete`
+  // (that only means the network fetch finished, not that decoding has).
+  // `.catch()` is required, not optional: decode() rejects for a broken
+  // image (a 404'd logo, say), and printing the rest of the sheet must
+  // proceed regardless.
+  const logo = document.querySelector<HTMLImageElement>("#class-result-sheet .sheet-brand-logo");
+  if (logo && !logo.complete) await logo.decode().catch(() => {});
+
   if (!documentTitle) {
     window.print();
     return;

@@ -23,6 +23,17 @@ export type CertificateImageData = {
   sessionPda: string;
   candidatePda: string;
   issuedAt: Date;
+  /**
+   * The test creator's white-label branding (creators.brandName/
+   * brandLogoUri via fetchCreatorBrand in creatorApi.ts). Both optional;
+   * either or both absent falls back to the plain "DecExam" header this
+   * module has always drawn. `brandLogoUrl` is a resolved, loadable URL
+   * (CertificatePage.tsx does the store:// -> URL conversion via
+   * brandLogo.ts's brandLogoUrl) -- this module stays free of any
+   * storage-path knowledge, matching every other field here.
+   */
+  brandName?: string | null;
+  brandLogoUrl?: string | null;
 };
 
 const COLORS = {
@@ -48,6 +59,39 @@ async function ensureFontsLoaded(): Promise<void> {
     document.fonts.load("600 20px 'JetBrains Mono'"),
   ]);
   await document.fonts.ready;
+}
+
+/**
+ * Loads a creator's brand logo as an ImageBitmap, or null on any failure
+ * -- never throws, because a broken or slow logo must degrade to the
+ * plain text header, not cost the candidate their certificate entirely.
+ *
+ * MUST go through fetch -> Blob -> createImageBitmap, not `new Image()` +
+ * drawImage. In production this URL 302-redirects to a different-origin
+ * Vercel Blob host (see api/storage/[key].ts's GET handler) -- drawing a
+ * cross-origin `<img>` onto a canvas taints it, and every later
+ * `canvas.toBlob()` call (canvasToBlob below) then throws SecurityError,
+ * which would silently break EVERY certificate download, not just
+ * branded ones, since the same canvas keeps drawing after this point. An
+ * ImageBitmap decoded from an in-memory Blob has no origin of its own, so
+ * it cannot taint the canvas no matter which host the bytes came from.
+ * This exact fetch-the-redirect approach is already proven in production
+ * by storage.ts's own HttpStorage.get(), which every student relies on to
+ * load the encrypted question paper.
+ *
+ * The 6s timeout matters as much as the try/catch: without it, a stalled
+ * or unreachable blob host would leave the caller's "Rendering..." button
+ * disabled indefinitely with no visible error.
+ */
+async function loadLogoBitmap(url: string | null | undefined): Promise<ImageBitmap | null> {
+  if (!url) return null;
+  try {
+    const res = await fetch(url, { credentials: "omit", signal: AbortSignal.timeout(6000) });
+    if (!res.ok) return null;
+    return await createImageBitmap(await res.blob());
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -94,7 +138,7 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
 }
 
 async function renderCertificateCanvas(data: CertificateImageData): Promise<HTMLCanvasElement> {
-  await ensureFontsLoaded();
+  const [, logo] = await Promise.all([ensureFontsLoaded(), loadLogoBitmap(data.brandLogoUrl)]);
 
   const W = 1600;
   const H = 1100;
@@ -132,9 +176,52 @@ async function renderCertificateCanvas(data: CertificateImageData): Promise<HTML
   ctx.textAlign = "center";
   ctx.textBaseline = "alphabetic";
 
-  ctx.fillStyle = COLORS.accent2;
-  ctx.font = "650 28px Inter, sans-serif";
-  ctx.fillText("DecExam", W / 2, 150);
+  // Header lockup: the creator's brand logo and/or name, or plain
+  // "DecExam" if neither was set (or the logo failed to load -- see
+  // loadLogoBitmap's doc comment). Lives entirely inside the y=150 slot
+  // the original "DecExam" wordmark used, so nothing below this block
+  // (the title band at y=220, the student name at y=320, `titleBlock`'s
+  // conditional offset, ...) needs to change.
+  const brandName = data.brandName?.trim() || undefined;
+  const LOCKUP_MAX_W = W - 400;
+  if (logo) {
+    const BRAND_H = 52;
+    const BRAND_MAX_W = 380;
+    const BRAND_GAP = 18;
+    let logoW = Math.min(BRAND_MAX_W, (BRAND_H * logo.width) / logo.height);
+    let logoH = (logoW * logo.height) / logo.width;
+
+    if (brandName) {
+      ctx.fillStyle = COLORS.accent2;
+      ctx.font = "650 28px Inter, sans-serif";
+      const textW = ctx.measureText(brandName).width;
+      let total = logoW + BRAND_GAP + textW;
+      if (total > LOCKUP_MAX_W) {
+        // Shrink the logo first, keeping its aspect ratio -- fillFittedText
+        // below still independently caps the text to whatever width is
+        // left, so this can be an approximation without risking overflow.
+        logoW = Math.max(28, LOCKUP_MAX_W - BRAND_GAP - textW);
+        logoH = (logoW * logo.height) / logo.width;
+        total = logoW + BRAND_GAP + textW;
+      }
+      const x0 = W / 2 - total / 2;
+      ctx.drawImage(logo, x0, 141 - logoH / 2, logoW, logoH);
+      ctx.textAlign = "left";
+      fillFittedText(ctx, brandName, x0 + logoW + BRAND_GAP, 150, LOCKUP_MAX_W - logoW - BRAND_GAP, 650, 28, 18);
+      // Restore immediately -- every fillText below this point, starting
+      // with the title band two lines down, assumes centre alignment.
+      // Leaving this "left" is the single easiest way to silently shove
+      // the rest of the certificate off to the right.
+      ctx.textAlign = "center";
+    } else {
+      ctx.drawImage(logo, W / 2 - logoW / 2, 141 - logoH / 2, logoW, logoH);
+    }
+    logo.close();
+  } else {
+    ctx.fillStyle = COLORS.accent2;
+    ctx.font = "650 28px Inter, sans-serif";
+    fillFittedText(ctx, brandName ?? "DecExam", W / 2, 150, LOCKUP_MAX_W, 650, 28, 18);
+  }
 
   ctx.fillStyle = COLORS.accent2;
   ctx.font = "650 22px Inter, sans-serif";

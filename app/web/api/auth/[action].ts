@@ -278,7 +278,43 @@ async function handleDeleteUser(req: VercelRequest, res: VercelResponse) {
 type CreatorRegisterBody = {
   fullName?: string; guardianName?: string; countryResidence?: string;
   idType?: IdType; idNumber?: string; email?: string; mobile?: string; institution?: string;
+  brandName?: string; brandLogoUri?: string;
 };
+
+// "store://<sha256hex>" -- the exact shape src/brandLogo.ts's
+// uploadBrandLogo produces, and the only shape ever allowed into
+// creators.brandLogoUri. This IS the security boundary: brandLogoUri is
+// rendered as an <img src> on two fully public pages (ClassResultSheet,
+// CertificatePage) and is `fetch`ed by the certificate canvas
+// (certificateImage.ts), so accepting an arbitrary caller-supplied URL
+// here would let a "creator" point every viewer of a public certificate
+// or result sheet at a host of their choosing -- an off-site beacon that
+// fires on every view, or a logo that can be swapped out from under an
+// already-approved profile. Pinning it to the content-addressed store
+// makes the bytes immutable (the key IS their sha256) and same-origin
+// fronted, matching src/brandLogo.ts's own client-side `isBrandLogoUri`.
+const BRAND_LOGO_URI_RE = /^store:\/\/[a-f0-9]{64}$/;
+const MAX_BRAND_NAME_LENGTH = 64;
+
+/**
+ * Shared by handleCreatorRegister and handleCreatorUpdateBrand so the two
+ * write paths can't drift into accepting different values. Returns
+ * `undefined` on success ({brandName, brandLogoUri}, either possibly
+ * null) or a user-facing error string.
+ */
+function parseBrandFields(body: { brandName?: string; brandLogoUri?: string }):
+  | { brandName: string | null; brandLogoUri: string | null }
+  | { error: string } {
+  const rawName = body.brandName?.trim() || "";
+  if (rawName.length > MAX_BRAND_NAME_LENGTH) {
+    return { error: `brand name must be ${MAX_BRAND_NAME_LENGTH} characters or fewer` };
+  }
+  const rawUri = body.brandLogoUri?.trim() || "";
+  if (rawUri && !BRAND_LOGO_URI_RE.test(rawUri)) {
+    return { error: "invalid brand logo" };
+  }
+  return { brandName: rawName || null, brandLogoUri: rawUri || null };
+}
 
 async function handleCreatorRegister(req: VercelRequest, res: VercelResponse) {
   const wallet = requireTeacherWallet(req);
@@ -318,6 +354,9 @@ async function handleCreatorRegister(req: VercelRequest, res: VercelResponse) {
   const existingId = await database.select({ id: creators.id }).from(creators).where(eq(creators.idNumberHash, idHash)).limit(1);
   if (existingId.length > 0) return void res.status(409).json({ error: "a creator profile with this identification number already exists" });
 
+  const brandFields = parseBrandFields(body);
+  if ("error" in brandFields) return void res.status(400).json({ error: brandFields.error });
+
   const profile = {
     fullName: body.fullName!.trim(),
     guardianName: body.guardianName!.trim(),
@@ -328,6 +367,7 @@ async function handleCreatorRegister(req: VercelRequest, res: VercelResponse) {
     email,
     mobile: body.mobile?.trim() || "",
     institution: body.institution!.trim(),
+    ...brandFields,
   };
 
   // Atomic try-insert first: two rapid submits from the same wallet (a
@@ -382,6 +422,69 @@ async function handleCreatorStatus(req: VercelRequest, res: VercelResponse) {
   const [row] = await db().select({ status: creators.status, rejectionReason: creators.rejectionReason, freeTestsUsed: creators.freeTestsUsed, tier: creators.tier }).from(creators).where(eq(creators.wallet, wallet)).limit(1);
   if (!row) return void res.status(200).json({ status: "none", freeTestsUsed: 0, tier: "free" });
   res.status(200).json({ status: row.status, rejectionReason: row.rejectionReason, freeTestsUsed: row.freeTestsUsed, tier: row.tier });
+}
+
+const WALLET_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+
+/**
+ * Public and unauthenticated on purpose: this is what puts a creator's
+ * brand name/logo on ResultsPage's class result sheet and
+ * CertificatePage's certificate download, both of which are fully public,
+ * wallet-less pages with no session of their own -- see those pages' own
+ * doc comments. Always 200, never 404, even for a wallet with no
+ * `creators` row at all, so every caller needs exactly one branch instead
+ * of a null-vs-missing distinction nobody acts on differently.
+ *
+ * Deliberately NOT gated on `creators.status`: branding is cosmetic, and
+ * admin approval already gates the thing that matters (creating tests at
+ * all). Gating this too would make a *removed* creator's already-issued,
+ * still-verifiable certificates silently revert to DecExam branding,
+ * which is a worse outcome than leaving a removed creator's name on
+ * documents that already exist.
+ *
+ * Cacheable at the edge: the response reads no cookie and carries no
+ * per-caller variation, and a brand is near-immutable once set -- a
+ * change simply takes up to the max-age below to reach every viewer,
+ * which is an acceptable tradeoff for cutting DB load on a page that
+ * polls (ResultsPage.tsx's useAutoRefresh).
+ */
+async function handleCreatorBrand(req: VercelRequest, res: VercelResponse) {
+  const raw = req.query.wallet;
+  const wallet = Array.isArray(raw) ? raw[0] : raw;
+  if (!wallet || !WALLET_RE.test(wallet)) {
+    res.status(400).json({ error: "a valid wallet address is required" });
+    return;
+  }
+
+  const [row] = await db().select({ brandName: creators.brandName, brandLogoUri: creators.brandLogoUri }).from(creators).where(eq(creators.wallet, wallet)).limit(1);
+  res.setHeader("Cache-Control", "public, max-age=60, s-maxage=600, stale-while-revalidate=86400");
+  res.status(200).json({ brandName: row?.brandName ?? null, brandLogoUri: row?.brandLogoUri ?? null });
+}
+
+/**
+ * Lets an ALREADY-registered creator set or change their brand after the
+ * fact -- handleCreatorRegister's own write path only ever accepts a
+ * profile while status is pending/rejected/removed (see its
+ * onConflictDoNothing/conditional-UPDATE pair above), so an approved
+ * creator -- and every grandfathered wallet approved with a fully null
+ * profile in the first place -- would otherwise have no way to ever set a
+ * brand at all. No status check here: unlike the rest of a creator's KYC
+ * profile, branding is cosmetic and independent of approval, so this
+ * stays open regardless of status (including to a `removed` creator --
+ * they can't create new tests either way, and letting them fix a brand
+ * typo on already-issued certificates is strictly better than not).
+ */
+async function handleCreatorUpdateBrand(req: VercelRequest, res: VercelResponse) {
+  const wallet = requireTeacherWallet(req);
+  if (!wallet) return void res.status(401).json({ error: "not signed in as a teacher" });
+
+  const body = (req.body ?? {}) as { brandName?: string; brandLogoUri?: string };
+  const brandFields = parseBrandFields(body);
+  if ("error" in brandFields) return void res.status(400).json({ error: brandFields.error });
+
+  const [updated] = await db().update(creators).set(brandFields).where(eq(creators.wallet, wallet)).returning({ id: creators.id });
+  if (!updated) return void res.status(404).json({ error: "no creator profile exists for this wallet" });
+  res.status(200).json(brandFields);
 }
 
 async function handleListCreators(req: VercelRequest, res: VercelResponse) {
@@ -628,6 +731,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (action === "delete-user" && req.method === "POST") return handleDeleteUser(req, res);
   if (action === "creator-register" && req.method === "POST") return handleCreatorRegister(req, res);
   if (action === "creator-status" && req.method === "GET") return handleCreatorStatus(req, res);
+  if (action === "creator-brand" && req.method === "GET") return handleCreatorBrand(req, res);
+  if (action === "creator-update-brand" && req.method === "POST") return handleCreatorUpdateBrand(req, res);
   if (action === "creators" && req.method === "GET") return handleListCreators(req, res);
   if (action === "creator-approve" && req.method === "POST") return handleCreatorDecision(req, res, "approved");
   if (action === "creator-reject" && req.method === "POST") return handleCreatorDecision(req, res, "rejected");

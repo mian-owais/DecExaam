@@ -12,6 +12,8 @@ import {
 } from "../idFormat";
 import { registerCreator } from "../creatorApi";
 import { useCreatorAuth } from "../creatorAuth";
+import { useEnsureTeacherSession } from "../teacherAuth";
+import { uploadBrandLogo, brandLogoUrl, MAX_LOGO_BYTES } from "../brandLogo";
 import { describeError } from "../errors";
 
 // Mirrors StudentRegister.tsx's FormState/field set exactly, minus
@@ -27,17 +29,30 @@ type FormState = {
   email: string;
   mobile: string;
   institution: string;
+  // Optional, unlike every field above it -- see validateField's default
+  // case, which only enforces REQUIRED_LABELS. brandLogoUri is
+  // deliberately NOT here: validateField does `String(form[field]).trim()`
+  // against every key of FormState, and a null/undefined uri would stringify
+  // to the literal "null"/"undefined" rather than an empty string. It gets
+  // its own useState below instead, mirroring BlogPostForm.tsx's
+  // featuredImageUri precedent.
+  brandName: string;
 };
 
 const INITIAL: FormState = {
   fullName: "", guardianName: "", countryResidence: "", idType: "national_id", idNumber: "",
-  email: "", mobile: "", institution: "",
+  email: "", mobile: "", institution: "", brandName: "",
 };
 
 const REQUIRED_LABELS: Record<string, string> = {
   fullName: "Full name", guardianName: "Father's/Mother's/Guardian's name",
   countryResidence: "Country of residence", institution: "Institution / organization",
 };
+
+// Mirrors api/auth/[action].ts's MAX_BRAND_NAME_LENGTH -- kept as a
+// separate constant rather than imported, since api/ handlers aren't
+// importable from a client bundle.
+const MAX_BRAND_NAME_LENGTH = 64;
 
 function validateField(field: keyof FormState, form: FormState): string | undefined {
   switch (field) {
@@ -47,6 +62,11 @@ function validateField(field: keyof FormState, form: FormState): string | undefi
       return validateEmail(form.email).message;
     case "mobile":
       return validateMobile(form.mobile).message;
+    case "brandName":
+      // Not in REQUIRED_LABELS -- optional, so only a length ceiling applies.
+      return form.brandName.trim().length > MAX_BRAND_NAME_LENGTH
+        ? `Brand name must be ${MAX_BRAND_NAME_LENGTH} characters or fewer`
+        : undefined;
     default: {
       if (REQUIRED_LABELS[field as string] && !String(form[field]).trim()) {
         return `${REQUIRED_LABELS[field as string]} is required`;
@@ -69,11 +89,19 @@ export default function CreatorRegister() {
   const navigate = useNavigate();
   const { publicKey } = useWallet();
   const { checkStatus } = useCreatorAuth();
+  const ensureTeacherSession = useEnsureTeacherSession();
   const [form, setForm] = useState<FormState>(INITIAL);
   const [errors, setErrors] = useState<Partial<Record<keyof FormState, string>>>({});
   const [touched, setTouched] = useState<Partial<Record<keyof FormState, boolean>>>({});
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  // Kept out of FormState -- see the doc comment on FormState.brandName
+  // above. Uploaded on file-select (not deferred to submit), same
+  // BlogPostForm.tsx precedent, so a slow upload doesn't stall the rest of
+  // the form and the creator sees both preview chips before submitting.
+  const [brandLogoUri, setBrandLogoUri] = useState<string | null>(null);
+  const [logoUploading, setLogoUploading] = useState(false);
+  const [logoError, setLogoError] = useState<string | null>(null);
 
   const setField = <K extends keyof FormState>(field: K, value: FormState[K]) => {
     const next = { ...form, [field]: value };
@@ -87,6 +115,33 @@ export default function CreatorRegister() {
   const handleBlur = (field: keyof FormState) => {
     setTouched((prev) => ({ ...prev, [field]: true }));
     setErrors((prev) => ({ ...prev, [field]: validateField(field, form) }));
+  };
+
+  const handleLogoChange = async (file: File | null) => {
+    if (!file) return;
+    setLogoUploading(true);
+    setLogoError(null);
+    try {
+      // Establishes the teacher-wallet session if it isn't already --
+      // sessionStorage-cached (see teacherAuth.ts), so this only ever
+      // prompts a wallet signature once per hour, not once per field.
+      // Without this, a creator deep-linking straight to this page (never
+      // having visited /login/creator, the only other place that
+      // currently calls it) would hit a 401 on the upload with no wallet
+      // prompt to recover from.
+      await ensureTeacherSession();
+      const { uri } = await uploadBrandLogo(file);
+      setBrandLogoUri(uri);
+    } catch (err) {
+      setLogoError(describeError(err));
+    } finally {
+      setLogoUploading(false);
+    }
+  };
+
+  const removeLogo = () => {
+    setBrandLogoUri(null);
+    setLogoError(null);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -116,6 +171,8 @@ export default function CreatorRegister() {
         email: form.email.trim(),
         mobile: form.mobile.trim(),
         institution: form.institution.trim(),
+        brandName: form.brandName.trim() || undefined,
+        brandLogoUri: brandLogoUri ?? undefined,
       });
       // checkStatus() re-establishes the teacher session anyway (already
       // cached from submitting above) and refreshes the shared status so
@@ -211,6 +268,68 @@ export default function CreatorRegister() {
               <input {...a} type="tel" autoComplete="tel" value={form.mobile} onChange={(e) => setField("mobile", e.target.value)} onBlur={() => handleBlur("mobile")} />
             )}
           </Field>
+        </div>
+      </div>
+
+      <div className="reg-form-section">
+        <h3>Branding (optional)</h3>
+        <p className="hint">
+          Shown on class result sheets and student certificates for every test this wallet creates. Leave blank to
+          use DecExam's own branding.
+        </p>
+        <div className="reg-form-grid">
+          <Field name="brandName" label="Brand / company name" error={err("brandName")}>
+            {(a) => (
+              <input
+                {...a}
+                maxLength={64}
+                value={form.brandName}
+                onChange={(e) => setField("brandName", e.target.value)}
+                onBlur={() => handleBlur("brandName")}
+              />
+            )}
+          </Field>
+          <div className="reg-field">
+            <label htmlFor="creator-reg-brandLogo">Logo</label>
+            <input
+              id="creator-reg-brandLogo"
+              type="file"
+              className="file-input"
+              accept="image/png,image/jpeg,image/webp"
+              disabled={logoUploading}
+              onChange={(e) => handleLogoChange(e.target.files?.[0] ?? null)}
+            />
+            {logoUploading && <p className="hint">Uploading…</p>}
+            {logoError && (
+              <p className="reg-field-error" role="alert">
+                {logoError}
+              </p>
+            )}
+            {brandLogoUri && (
+              <>
+                {/* Your logo appears on a dark certificate and on a white printed
+                    result sheet -- both previews below are what it will actually
+                    look like on each, not a single generic swatch. A logo that's
+                    dark-on-transparent can vanish on the certificate; one that's
+                    white-on-transparent can vanish on the result sheet. */}
+                <p className="hint">Your logo appears on a dark certificate and a white printed sheet -- check both:</p>
+                <div className="brand-logo-previews">
+                  <div className="brand-logo-preview-chip brand-logo-preview-chip--dark">
+                    <img src={brandLogoUrl(brandLogoUri) ?? undefined} alt="" />
+                    <span className="brand-logo-preview-caption">On certificates</span>
+                  </div>
+                  <div className="brand-logo-preview-chip brand-logo-preview-chip--light">
+                    <img src={brandLogoUrl(brandLogoUri) ?? undefined} alt="" />
+                    <span className="brand-logo-preview-caption">On result sheets</span>
+                  </div>
+                </div>
+                <button type="button" className="btn-danger-ghost" onClick={removeLogo}>
+                  Remove logo
+                </button>
+              </>
+            )}
+            <p className="hint">PNG, JPEG, or WebP, up to {Math.round(MAX_LOGO_BYTES / (1024 * 1024))}MB.</p>
+          </div>
         </div>
       </div>
 
