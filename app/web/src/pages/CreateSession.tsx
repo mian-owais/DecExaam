@@ -5,6 +5,7 @@ import { PublicKey } from "@solana/web3.js";
 import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
 import QuestionEditor, { Draft, newDraft } from "../components/QuestionEditor";
 import AiQuestionPanel from "../components/AiQuestionPanel";
+import ImportQuestionsPanel from "../components/ImportQuestionsPanel";
 import { useLog } from "../log";
 import { saveAnswerKey } from "../answerKeyStore";
 import { savePaperKey } from "../paperKeyStore";
@@ -391,6 +392,7 @@ export default function CreateSession() {
       </section>
 
       <h2>Questions</h2>
+      <ImportQuestionsPanel existingCount={drafts.length} onImported={(gen) => setDrafts((ds) => [...ds, ...gen])} />
       <AiQuestionPanel existingCount={drafts.length} onGenerated={(gen) => setDrafts((ds) => [...ds, ...gen])} />
       {drafts.length > 0 && (
         <div className="row wrap" style={{ marginBottom: 10 }}>
