@@ -455,8 +455,25 @@ export default function App() {
           still read account data, so they stay inside SolanaProviders.
           The blog index/post pages moved out to the top-level route group
           above -- they need no chain data, and get their own landing-nav
-          header there instead of this shell's. */}
-      <Route element={<PublicLayout />}>
+          header there instead of this shell's.
+
+          Wrapped in CreatorAuthProvider for the same reason the
+          admin/editor block above is: PublicLayout itself renders
+          <Layout/> instead of its own minimal shell whenever a role is
+          already set (see its own doc comment), and Layout's topbar
+          calls useCreatorAuth() unconditionally. Without this, a
+          test-taker -- who by definition already has role="taker" set,
+          simply by having taken the exam -- crashes with "useCreatorAuth
+          must be used within a CreatorAuthProvider" the moment they open
+          their own results or certificate, since those are exactly the
+          pages a role-holding visitor is redirected into Layout on. */}
+      <Route
+        element={
+          <CreatorAuthProvider>
+            <PublicLayout />
+          </CreatorAuthProvider>
+        }
+      >
         <Route path="/session/:pda/results" element={<ResultsPage />} />
         <Route path="/session/:pda/certificate" element={<CertificatePage />} />
       </Route>
