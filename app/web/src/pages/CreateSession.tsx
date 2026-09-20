@@ -90,7 +90,7 @@ export default function CreateSession() {
   const [durationMinutes, setDurationMinutes] = useState(30);
   const [startDateTime, setStartDateTime] = useState(() => toDatetimeLocalValue(new Date(Date.now() + 5 * 60 * 1000)));
   const [saltHex, setSaltHex] = useState(() => randomHex(32));
-  const [drafts, setDrafts] = useState<Draft[]>([newDraft("mcq")]);
+  const [drafts, setDrafts] = useState<Draft[]>([]);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const ensureTeacherSession = useEnsureTeacherSession();
   // RequireApprovedCreator (App.tsx) has already run checkStatus() before
