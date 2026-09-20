@@ -137,6 +137,8 @@ export default function CreateSession() {
       else next.add(i);
       return next;
     });
+  const selectAll = () => setSelected(new Set(drafts.map((_, i) => i)));
+  const clearSelection = () => setSelected(new Set());
   const removeSelected = () => {
     setDrafts((ds) => ds.filter((_, i) => !selected.has(i)));
     setSelected(new Set());
@@ -396,6 +398,14 @@ export default function CreateSession() {
       <AiQuestionPanel existingCount={drafts.length} onGenerated={(gen) => setDrafts((ds) => [...ds, ...gen])} />
       {drafts.length > 0 && (
         <div className="row wrap" style={{ marginBottom: 10 }}>
+          <button type="button" disabled={selected.size === drafts.length} onClick={selectAll}>
+            Select all
+          </button>
+          {selected.size > 0 && (
+            <button type="button" onClick={clearSelection}>
+              Clear selection
+            </button>
+          )}
           <button type="button" disabled={selected.size === 0} onClick={removeSelected}>
             Remove selected ({selected.size})
           </button>
