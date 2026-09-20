@@ -22,7 +22,7 @@ export const FREE_MAX_STUDENTS = 10;
 export const FREE_PRICE = 0;
 
 export const EXTENDED_MAX_MCQS = 120;
-export const EXTENDED_PRICE = 30;
+export const EXTENDED_PRICE = 50;
 
 // The ceiling for any test regardless of tier.
 export const MAX_SUPPORTED_MCQS = EXTENDED_MAX_MCQS;
