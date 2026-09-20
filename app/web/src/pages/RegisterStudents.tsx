@@ -1,56 +1,35 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import * as anchor from "@coral-xyz/anchor";
 import { PublicKey } from "@solana/web3.js";
 import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
 import { useLog } from "../log";
 import { usePoll } from "../usePoll";
-import {
-  connection,
-  describeError,
-  programFor,
-  readOnlyProgram,
-  sendBatch,
-  simulateChunk,
-  statusLabel,
-  type BatchProgress,
-} from "../solana";
+import { describeError, programFor, readOnlyProgram, statusLabel } from "../solana";
 import type { TestSessionAccount } from "../hooks";
 import {
   cnicMarkerPda,
-  deriveStudentKeypair,
   hashCnic,
   listRegistrations,
-  lookupRegistrationsByCnic,
   normalizeCnic,
   rosterPda,
+  toHex,
   MAX_STUDENT_NAME_LEN,
   type StudentRegistrationAccount,
 } from "../rollNumber";
+import { runRegistrationBatch, STUDENTS_PER_TX_ESTIMATE, type RegisterProgress } from "../registrationBatch";
 import { STUDENT_FUND_LAMPORTS } from "../fundingConfig";
-import { fetchTestUsage } from "../creatorApi";
 import { estimateRegistrationCost } from "../rentEstimate";
 import { loadAllCnics, saveCnic } from "../cnicStore";
 import { clearPendingBatch, loadPendingBatch, savePendingBatch, type PendingBatch } from "../pendingBatchStore";
 import { buildCsv, parseCsv } from "../csv";
 import { downloadBlob } from "../certificateImage";
 import EmptyState from "../components/EmptyState";
+import BatchProgressPanel from "../components/BatchProgressPanel";
+import CopyFromPreviousTestPanel from "../components/CopyFromPreviousTestPanel";
 
 type StudentEntry = { name: string; cnic: string };
 
 const EMPTY_ENTRY: StudentEntry = { name: "", cnic: "" };
-
-/** What the Register button's progress area is currently showing. */
-type RegisterProgress = { phase: string; note?: string; batch?: BatchProgress };
-
-/**
- * Roughly how many registerStudent instructions fit in one 1232-byte
- * transaction -- each creates three brand-new accounts, so the account-keys
- * table, not the instruction count, is the binding constraint. Used only to
- * *preview* the transaction count and fee before anything is built; the real
- * count comes from the packer inside sendBatch.
- */
-const STUDENTS_PER_TX_ESTIMATE = 4;
 
 /**
  * The only two states `register_student` accepts -- see the `require!` at
@@ -78,42 +57,6 @@ function formatAgo(timestamp: number): string {
   if (hours < 24) return `${hours} hour${hours === 1 ? "" : "s"} ago`;
   const days = Math.round(hours / 24);
   return `${days} day${days === 1 ? "" : "s"} ago`;
-}
-
-/**
- * Live batch progress. A 150-student registration is ~38 transactions over
- * a minute or more; previously the only feedback was a disabled button,
- * which made a working batch and a hung one look identical.
- */
-function BatchProgressPanel({ progress }: { progress: RegisterProgress }) {
-  const batch = progress.batch;
-  const pct = batch && batch.totalChunks > 0 ? Math.round(((batch.landed + batch.failed) / batch.totalChunks) * 100) : 0;
-
-  let headline = progress.note ?? "Working...";
-  if (progress.phase === "signing" && batch) {
-    // Naming the transaction count up front is the single most reassuring
-    // thing to show: a wallet asking to sign 38 transactions looks alarming
-    // until you know it's one approval covering the whole roster.
-    headline = `Approve once in your wallet -- this one approval covers all ${batch.totalChunks} transaction${
-      batch.totalChunks === 1 ? "" : "s"
-    }.`;
-  } else if (batch && (progress.phase === "sending" || progress.phase === "confirming")) {
-    headline = `Registered ${batch.landedItems} of ${batch.totalItems} students -- ${batch.landed} of ${batch.totalChunks} transactions confirmed.`;
-  }
-
-  return (
-    <div className="batch-progress" role="status" aria-live="polite">
-      <p style={{ margin: 0 }}>{headline}</p>
-      {batch && batch.totalChunks > 0 && progress.phase !== "signing" && (
-        <div className="batch-progress-track" aria-hidden="true">
-          <div className="batch-progress-fill" style={{ width: `${pct}%` }} />
-        </div>
-      )}
-      <p className="hint" style={{ margin: 0 }}>
-        Keep this tab open. Your progress is saved, so you can finish later if something interrupts it.
-      </p>
-    </div>
-  );
 }
 
 /** Strips dashes from a CNIC as entered/uploaded, so what's stored and shown
@@ -148,10 +91,6 @@ function studentsFromCsv(text: string): { entries: StudentEntry[]; skipped: stri
     entries.push({ name, cnic });
   }
   return { entries, skipped };
-}
-
-function toHex(bytes: Uint8Array): string {
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 export default function RegisterStudents() {
@@ -281,35 +220,6 @@ export default function RegisterStudents() {
     }
   };
 
-  /**
-   * Refuses a batch the wallet can't pay for, naming the shortfall and how
-   * many students *are* affordable. Without this an underfunded batch is
-   * indistinguishable from a network failure: the transactions are accepted
-   * by the RPC, never processed by a validator, and surface minutes later as
-   * a generic timeout.
-   */
-  const assertCanAfford = async (payer: PublicKey, entries: StudentEntry[]) => {
-    const txCount = Math.ceil(entries.length / STUDENTS_PER_TX_ESTIMATE);
-    const cost = estimateRegistrationCost(
-      entries.map((s) => s.name.length),
-      STUDENT_FUND_LAMPORTS,
-      txCount
-    );
-    const balance = await connection.getBalance(payer);
-    if (balance >= cost.totalLamports) return cost;
-
-    const perStudent = cost.totalLamports / entries.length;
-    const affordable = Math.max(0, Math.floor(balance / perStudent));
-    throw new Error(
-      `this batch needs about ${cost.totalSol.toFixed(3)} SOL ` +
-        `(${(cost.fundingLamports / 1e9).toFixed(3)} to fund student wallets, ` +
-        `${(cost.rentLamports / 1e9).toFixed(3)} account rent, plus fees), but the wallet holds ` +
-        `${(balance / 1e9).toFixed(3)} SOL. Fund it with about ` +
-        `${((cost.totalLamports - balance) / 1e9).toFixed(3)} more SOL, or register about ${affordable} ` +
-        `student(s) at a time. Nothing was registered.`
-    );
-  };
-
   const handleResume = () => {
     if (!resumable) return;
     setStudents(resumable.entries.map((e) => ({ name: e.name, cnic: e.cnic })));
@@ -361,32 +271,41 @@ export default function RegisterStudents() {
 
     setBusy(true);
     setProgress(null);
+    // Plaintext CNIC lookup by hash-hex -- runRegistrationBatch only ever
+    // deals in {name, cnicHash}, so this is what lets the manual-entry
+    // path still cache plaintext locally (cnicStore.ts) and resume a
+    // crashed batch (pendingBatchStore.ts) by plaintext CNIC, neither of
+    // which the shared core knows or needs to know anything about.
+    const cnicByHashHex = new Map<string, string>();
     try {
-      const program = programFor(anchorWallet);
-      const cnicHashes = await Promise.all(toRegister.map((s) => hashCnic(s.cnic)));
+      const candidates = await Promise.all(
+        toRegister.map(async (s) => {
+          const cnicHash = await hashCnic(s.cnic);
+          cnicByHashHex.set(toHex(cnicHash), s.cnic);
+          return { name: s.name, cnicHash };
+        })
+      );
 
-      // --- Reconcile against the chain BEFORE building anything. ---
-      // registerStudent creates a CnicMarker PDA with `init`, so re-registering
-      // someone fails the entire transaction they're batched into, taking ~5
-      // innocent students down with them. Skipping anyone already on-chain is
-      // what makes clicking Register twice safe, and is the only thing that
-      // breaks the retry cascade a wrongly-reported failure used to cause.
-      setProgress({ phase: "preparing", note: "Checking who's already registered..." });
-      const existing = await lookupRegistrationsByCnic(sessionPda, cnicHashes);
-      const pending = toRegister
-        .map((s, i) => ({ ...s, cnicHash: cnicHashes[i], prior: existing[i] }))
-        .filter((s) => !s.prior.registered);
-      const alreadyDone = toRegister.filter((_, i) => existing[i].registered);
+      const outcome = await runRegistrationBatch(
+        anchorWallet,
+        sessionPda,
+        candidates,
+        (p) => setProgress(p),
+        (pending) =>
+          savePendingBatch(
+            sessionPda,
+            pending.map((c) => ({ name: c.name, cnic: cnicByHashHex.get(toHex(c.cnicHash)) ?? "" }))
+          )
+      );
 
       // Repair any localStorage divergence an earlier partial failure left:
-      // these students are on-chain but their plaintext ID may never have been
-      // saved (or saved under a roll number they didn't end up with).
-      for (let i = 0; i < toRegister.length; i++) {
-        const roll = existing[i].rollNumber;
-        if (existing[i].registered && roll !== null) saveCnic(sessionPda, roll, toRegister[i].cnic);
+      // these students are on-chain but their plaintext ID may never have
+      // been saved (or saved under a roll number they didn't end up with).
+      for (const a of outcome.alreadyRegistered) {
+        if (a.rollNumber !== null) saveCnic(sessionPda, a.rollNumber, cnicByHashHex.get(toHex(a.cnicHash)) ?? "");
       }
 
-      if (pending.length === 0) {
+      if (outcome.sendResult === null) {
         setStudents([EMPTY_ENTRY]);
         setEditingIndex(null);
         clearPendingBatch(sessionPda);
@@ -395,107 +314,31 @@ export default function RegisterStudents() {
         return;
       }
 
-      // Roll numbers come from a *fresh* roster read, not the polled `roster`
-      // state -- a stale read there is exactly how two clicks could hand out
-      // the same starting roll number.
-      const freshRoster = await listRegistrations(sessionPda);
-
-      // Free-tier student cap -- client-side only, and deliberately so:
-      // this whole page makes zero other /api/* calls (registration is
-      // pure on-chain), and the on-chain program itself has no concept
-      // of tiers, so there is no real server hook point here at all.
-      // This can be bypassed by a sufficiently determined actor calling
-      // the program directly, same as every other on-chain-permissionless
-      // limitation already accepted elsewhere in this app -- it stops the
-      // normal UI from letting it happen by accident, nothing more.
-      // fetchTestUsage returns null for any test with no recorded tier
-      // (paid, or created before this feature shipped) -- null means no
-      // cap, exactly the right behavior for both cases.
-      const usage = await fetchTestUsage(sessionPda.toBase58()).catch(() => null);
-      if (usage?.maxStudents != null && freshRoster.length + pending.length > usage.maxStudents) {
-        const room = Math.max(0, usage.maxStudents - freshRoster.length);
-        log(
-          `error: this test is on the Free plan, capped at ${usage.maxStudents} students -- ${freshRoster.length} already registered, room for ${room} more. Ask an admin to move this account to the Extended plan to register more.`
-        );
-        return;
+      for (const l of outcome.landed) {
+        if (l.rollNumber !== null) saveCnic(sessionPda, l.rollNumber, cnicByHashHex.get(toHex(l.cnicHash)) ?? "");
       }
 
-      const startRoll = freshRoster.length > 0 ? Math.max(...freshRoster.map((r) => r.rollNumber)) + 1 : 1;
-
-      // Registering also funds each student's derived exam keypair (see
-      // rollNumber.ts's deriveStudentKeypair/studentIdentity.ts) directly
-      // from this connected wallet, in the SAME instruction (register_student's
-      // fund_lamports arg + candidate account -- folded in on-chain rather
-      // than sent as a second, separate transfer instruction, so a batch
-      // fits twice as many students per transaction). This is the only
-      // funding path -- there's no self-registration and no shared
-      // treasury/relay fallback.
-      const instructions = await Promise.all(
-        pending.map(async (s, i) => {
-          const rollNumber = startRoll + i;
-          const { publicKey: studentPubkey } = await deriveStudentKeypair(sessionPda, rollNumber);
-          return program.methods
-            .registerStudent(rollNumber, s.name, Array.from(s.cnicHash), new anchor.BN(STUDENT_FUND_LAMPORTS))
-            .accounts({ testSession: sessionPda, candidate: studentPubkey })
-            .instruction();
-        })
-      );
-
-      // --- Fail fast, before the wallet popup. ---
-      // Simulating one representative transaction turns "nothing confirmed for
-      // three minutes" into an immediate, specific reason (underfunded payer,
-      // registration closed, bad instruction). It proves the instruction shape
-      // is valid; it can't prove the *last* chunk succeeds, since the payer
-      // drains as the batch runs -- hence the separate affordability check.
-      setProgress({ phase: "preparing", note: "Checking cost and simulating..." });
-      await assertCanAfford(publicKey, pending);
-      let unitsPerItem: number | undefined;
-      try {
-        const probe = instructions.slice(0, Math.min(3, instructions.length));
-        const { unitsConsumed } = await simulateChunk(probe, publicKey);
-        if (unitsConsumed > 0) unitsPerItem = Math.ceil(unitsConsumed / probe.length);
-      } catch (simErr) {
-        throw new Error(`this batch would fail on-chain: ${describeError(simErr)}`);
-      }
-
-      savePendingBatch(sessionPda, pending.map((s) => ({ name: s.name, cnic: s.cnic })));
-
-      const result = await sendBatch(anchorWallet, instructions, {
-        unitsPerItem,
-        onProgress: (p) => setProgress({ phase: p.phase, batch: p }),
-      });
-
-      // --- The chain, not the send layer, decides who landed. ---
-      // A chunk reported `unknown` (we stopped waiting) or even `failed` may
-      // still have made it; re-reading CnicMarker is authoritative and also
-      // resolves attribution for the CNIC store.
-      setProgress({ phase: "preparing", note: "Confirming what landed..." });
-      const after = await lookupRegistrationsByCnic(sessionPda, pending.map((s) => s.cnicHash));
-      const landed = pending.filter((_, i) => after[i].registered);
-      const missed = pending.filter((_, i) => !after[i].registered);
-      for (let i = 0; i < pending.length; i++) {
-        const roll = after[i].rollNumber;
-        if (after[i].registered && roll !== null) saveCnic(sessionPda, roll, pending[i].cnic);
-      }
-
-      setStudents(missed.length > 0 ? missed.map((s) => ({ name: s.name, cnic: s.cnic })) : [EMPTY_ENTRY]);
+      const missedEntries = outcome.missed.map((c) => ({ name: c.name, cnic: cnicByHashHex.get(toHex(c.cnicHash)) ?? "" }));
+      setStudents(missedEntries.length > 0 ? missedEntries : [EMPTY_ENTRY]);
       setEditingIndex(null);
-      if (missed.length === 0) clearPendingBatch(sessionPda);
-      else savePendingBatch(sessionPda, missed.map((s) => ({ name: s.name, cnic: s.cnic })));
+      if (missedEntries.length === 0) clearPendingBatch(sessionPda);
+      else savePendingBatch(sessionPda, missedEntries);
 
-      const skippedNote = alreadyDone.length > 0 ? ` (${alreadyDone.length} already registered, skipped)` : "";
-      if (missed.length === 0) {
-        const fundingSol = (STUDENT_FUND_LAMPORTS * landed.length) / 1_000_000_000;
+      const skippedNote = outcome.alreadyRegistered.length > 0 ? ` (${outcome.alreadyRegistered.length} already registered, skipped)` : "";
+      const result = outcome.sendResult;
+      if (outcome.missed.length === 0) {
+        const fundingSol = (STUDENT_FUND_LAMPORTS * outcome.landed.length) / 1_000_000_000;
         log(
-          `registered ${landed.length} student(s)${skippedNote} and funded their exam wallets with ` +
+          `registered ${outcome.landed.length} student(s)${skippedNote} and funded their exam wallets with ` +
             `${fundingSol.toFixed(4)} SOL total, in ${result.chunkCount} transaction${result.chunkCount === 1 ? "" : "s"} ` +
             `and one wallet approval`
         );
       } else {
         const unresolved = result.itemStatus.filter((s) => s === "unknown").length;
+        const totalAttempted = outcome.landed.length + outcome.missed.length;
         log(
-          `error: registered ${landed.length} of ${pending.length} student(s)${skippedNote}; ` +
-            `${missed.length} did not land and remain in the list below -- click Register to retry just those. ` +
+          `error: registered ${outcome.landed.length} of ${totalAttempted} student(s)${skippedNote}; ` +
+            `${outcome.missed.length} did not land and remain in the list below -- click Register to retry just those. ` +
             (unresolved > 0
               ? `${unresolved} transaction(s) are still unconfirmed and may yet land; retrying is safe either way. `
               : "") +
@@ -705,6 +548,15 @@ export default function RegisterStudents() {
           )}
         </div>
       </section>
+
+      <CopyFromPreviousTestPanel
+        sessionPda={sessionPda}
+        destinationRoster={roster}
+        registrationOpen={registrationOpen}
+        busy={busy}
+        setBusy={setBusy}
+        onRegistered={refreshNow}
+      />
 
       <section className="card">
         <h2>Registered students ({roster.length})</h2>

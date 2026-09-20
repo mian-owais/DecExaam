@@ -5,6 +5,11 @@ import type { CandidateSubmissionAccount, CertificateAccount } from "./hooks";
 // Mirrors MAX_STUDENT_NAME_LEN in programs/decexam/src/state.rs.
 export const MAX_STUDENT_NAME_LEN = 64;
 
+/** Lowercase hex, e.g. for a hash-set membership check against a `cnicHash` -- promoted out of RegisterStudents.tsx, which used to keep this private, once registrationBatch.ts and CopyFromPreviousTestPanel.tsx also needed it. */
+export function toHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 export type StudentRegistrationAccount = {
   testSession: PublicKey;
   rollNumber: number;
