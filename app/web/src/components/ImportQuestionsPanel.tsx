@@ -1,8 +1,7 @@
 import { useLog } from "../log";
 import { describeError } from "../solana";
 import { MAX_QUESTIONS } from "../questionTypes";
-import { buildQuestionCsvTemplate, questionsFromCsv } from "../questionCsv";
-import { downloadBlob } from "../certificateImage";
+import { questionsFromCsv } from "../questionCsv";
 import type { Draft } from "./QuestionEditor";
 
 /**
@@ -24,11 +23,6 @@ export default function ImportQuestionsPanel({
 }) {
   const { log } = useLog();
   const remaining = Math.max(MAX_QUESTIONS - existingCount, 0);
-
-  const handleDownloadTemplate = () => {
-    const csv = buildQuestionCsvTemplate();
-    downloadBlob(new Blob([csv], { type: "text/csv;charset=utf-8;" }), "decexam-question-bank-template.csv");
-  };
 
   const handleUploadCsv = async (file: File) => {
     try {
@@ -63,24 +57,16 @@ export default function ImportQuestionsPanel({
     <section className="card">
       <h2>Import an existing question bank</h2>
       <div className="row wrap" style={{ marginBottom: 12 }}>
-        <button type="button" onClick={handleDownloadTemplate}>
-          Download question template (CSV)
-        </button>
-        <label className="row" style={{ marginBottom: 0 }}>
-          <span className="hint" style={{ margin: 0 }}>
-            or upload a filled-in one:
-          </span>
-          <input
-            type="file"
-            accept=".csv,text/csv"
-            disabled={remaining <= 0}
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) handleUploadCsv(file);
-              e.target.value = "";
-            }}
-          />
-        </label>
+        <input
+          type="file"
+          accept=".csv,text/csv"
+          disabled={remaining <= 0}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) handleUploadCsv(file);
+            e.target.value = "";
+          }}
+        />
       </div>
     </section>
   );

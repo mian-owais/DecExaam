@@ -213,10 +213,6 @@ export default function CopyFromPreviousTestPanel({
   return (
     <section className="card">
       <h2>Copy from a previous test</h2>
-      <p className="hint">
-        Already registered these students somewhere else? Pick one of your other tests, select the ones you need
-        here too, and register them without retyping anything.
-      </p>
 
       {sourceSessions === null ? (
         <p className="hint">Loading your other tests...</p>
