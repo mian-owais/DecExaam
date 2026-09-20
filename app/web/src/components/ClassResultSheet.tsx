@@ -154,7 +154,11 @@ export default function ClassResultSheet({
     const filtered = rows.filter((row) => {
       if (filter !== "all" && resultStateOf(row, passPercent) !== filter) return false;
       if (!needle) return true;
-      return row.name.toLowerCase().includes(needle) || String(row.rollNumber).includes(needle);
+      return (
+        row.name.toLowerCase().includes(needle) ||
+        row.displayRoll.toLowerCase().includes(needle) ||
+        String(row.rollNumber).includes(needle)
+      );
     });
 
     const byRoll = (a: RankedRow, b: RankedRow) => a.rollNumber - b.rollNumber;
@@ -463,7 +467,7 @@ export default function ClassResultSheet({
                             )}
                           </td>
                           <td data-label="Roll No." className="cell-nowrap sheet-roll">
-                            {row.rollNumber}
+                            {row.displayRoll}
                           </td>
                           <td data-label="Student name" className="sheet-name">
                             {row.name}

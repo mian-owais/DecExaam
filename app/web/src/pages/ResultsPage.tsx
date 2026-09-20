@@ -42,6 +42,7 @@ import { fetchTestListing, type TestListing } from "../testListingApi";
 import { fetchCreatorBrand, type CreatorBrand } from "../creatorApi";
 import { brandLogoUrl } from "../brandLogo";
 import { cached } from "../chainCache";
+import { displayRoll, fetchRollLabels, resolveRollInput, type RollLabelMap } from "../rollLabels";
 import type { Question, RawAnswer } from "../questionTypes";
 
 function toHex(bytes: number[] | Uint8Array): string {
@@ -73,11 +74,6 @@ function describeAcceptedAnswers(question: Question, accepted: Uint8Array[]): st
     .map((bytes) => describeRawAnswer(question, decodeAnswer(question, new Uint8Array(bytes))))
     .filter((text) => text.length > 0);
   return texts.length > 0 ? texts.join(" or ") : "--";
-}
-
-function parseRoll(value: string): number | null {
-  const n = parseInt(value, 10);
-  return Number.isFinite(n) && n > 0 ? n : null;
 }
 
 /** A `?pass=` value, if it is a sane whole percentage. */
@@ -133,11 +129,19 @@ export default function ResultsPage() {
   const [resolving, setResolving] = useState(false);
   const [registration, setRegistration] = useState<StudentRegistrationAccount | null>(null);
   const [derivedPubkey, setDerivedPubkey] = useState<PublicKey | null>(null);
+  const [rollLabelMap, setRollLabelMap] = useState<RollLabelMap>({});
+
+  useEffect(() => {
+    if (!sessionPda) return;
+    cached(`roll-labels:${sessionPda.toBase58()}`, 30_000, () => fetchRollLabels(sessionPda))
+      .then(setRollLabelMap)
+      .catch(() => {});
+  }, [sessionPda]);
 
   useEffect(() => {
     setRegistration(null);
     setDerivedPubkey(null);
-    const roll = parseRoll(rollInput);
+    const roll = resolveRollInput(rollInput, rollLabelMap);
     if (!sessionPda || roll === null) return;
     setResolving(true);
     Promise.all([deriveStudentKeypair(sessionPda, roll), fetchRegistration(sessionPda, roll)])
@@ -147,7 +151,7 @@ export default function ResultsPage() {
       })
       .catch((err) => log(`error: ${describeError(err)}`))
       .finally(() => setResolving(false));
-  }, [sessionPda, rollInput, log]);
+  }, [sessionPda, rollInput, rollLabelMap, log]);
 
   const candidatePda = useMemo(() => {
     if (derivedPubkey) return derivedPubkey;
@@ -302,6 +306,7 @@ export default function ResultsPage() {
             const sub = submissions[i] as { score: number; scored: boolean; timestamps?: unknown } | null;
             return {
               rollNumber: c.rollNumber,
+              displayRoll: displayRoll(c.rollNumber, rollLabelMap),
               name: c.name,
               cnicHash: c.cnicHash,
               score: sub?.scored ? sub.score : null,
@@ -321,7 +326,7 @@ export default function ResultsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed off the derived
     // `status` string (changes rarely, stable once "completed"), not `session` -- see
     // the identical note above.
-  }, [sessionPda, status, log]);
+  }, [sessionPda, status, rollLabelMap, log]);
 
   useEffect(() => {
     setClassResults(null);
@@ -497,7 +502,7 @@ export default function ResultsPage() {
     );
   }
 
-  const rollNumber = parseRoll(rollInput);
+  const rollNumber = resolveRollInput(rollInput, rollLabelMap);
 
   /**
    * A visitor who arrived with a roll number (from their dashboard, from
@@ -538,8 +543,7 @@ export default function ResultsPage() {
               value={rollInput}
               onChange={(e) => setSearchParams(e.target.value ? { roll: e.target.value } : {})}
               placeholder="roll number"
-              type="number"
-              min={1}
+              type="text"
             />
           ) : (
             <input
@@ -551,12 +555,15 @@ export default function ResultsPage() {
         </div>
 
         {resolving && <p className="hint">looking up...</p>}
+        {!resolving && rollInput.trim() !== "" && rollNumber === null && (
+          <p className="hint error">"{rollInput}" isn't registered for this test.</p>
+        )}
         {!resolving && rollNumber !== null && !registration && (
-          <p className="hint error">Roll number {rollNumber} isn't registered for this test.</p>
+          <p className="hint error">Roll number {displayRoll(rollNumber, rollLabelMap)} isn't registered for this test.</p>
         )}
         {registration && (
           <p className="hint">
-            {registration.name} (Roll No. {registration.rollNumber})
+            {registration.name} (Roll No. {displayRoll(registration.rollNumber, rollLabelMap)})
           </p>
         )}
       </section>

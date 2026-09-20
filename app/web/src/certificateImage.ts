@@ -18,6 +18,8 @@ export type CertificateImageData = {
    */
   testName?: string;
   rollNumber: number;
+  /** What to print -- a creator-chosen label (rollLabels.ts) if one was set for this roll number, otherwise `String(rollNumber)`. Falls back to `rollNumber` itself when omitted. */
+  displayRoll?: string;
   score: number;
   questionCount: number;
   sessionPda: string;
@@ -233,7 +235,7 @@ async function renderCertificateCanvas(data: CertificateImageData): Promise<HTML
 
   ctx.fillStyle = COLORS.textFaint;
   ctx.font = "500 24px Inter, sans-serif";
-  ctx.fillText(`Roll No. ${data.rollNumber}`, W / 2, 365);
+  ctx.fillText(`Roll No. ${data.displayRoll ?? data.rollNumber}`, W / 2, 365);
 
   /*
    * The exam this certifies. Without it the document named a person, a

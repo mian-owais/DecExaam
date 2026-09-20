@@ -20,6 +20,7 @@ import { fetchCreatorBrand, type CreatorBrand } from "../creatorApi";
 import { brandLogoUrl } from "../brandLogo";
 import { cached } from "../chainCache";
 import type { CertificateAccount } from "../hooks";
+import { displayRoll, fetchRollLabels, resolveRollInput, type RollLabelMap } from "../rollLabels";
 
 type VerifyState =
   | { status: "idle" }
@@ -32,14 +33,10 @@ type VerifyState =
       certificate: CertificateAccount;
       resolvedName: string | null;
       resolvedRoll: number | null;
+      resolvedDisplayRoll: string | null;
       resolvedTestName: string | null;
       resolvedBrandName: string | null;
     };
-
-function parseRoll(value: string): number | null {
-  const n = parseInt(value, 10);
-  return Number.isFinite(n) && n > 0 ? n : null;
-}
 
 export default function CertificatePage() {
   const { pda } = useParams<{ pda: string }>();
@@ -55,7 +52,8 @@ export default function CertificatePage() {
   }, [pda]);
 
   const rollInput = searchParams.get("roll") ?? "";
-  const rollNumber = parseRoll(rollInput);
+  const [rollLabelMap, setRollLabelMap] = useState<RollLabelMap>({});
+  const rollNumber = resolveRollInput(rollInput, rollLabelMap);
   const [resolving, setResolving] = useState(false);
   const [registration, setRegistration] = useState<StudentRegistrationAccount | null>(null);
   const [candidatePubkey, setCandidatePubkey] = useState<PublicKey | null>(null);
@@ -65,6 +63,13 @@ export default function CertificatePage() {
   const [checked, setChecked] = useState(false);
   const [downloading, setDownloading] = useState<"png" | "jpeg" | null>(null);
   const [verify, setVerify] = useState<VerifyState>({ status: "idle" });
+
+  useEffect(() => {
+    if (!sessionPda) return;
+    cached(`roll-labels:${sessionPda.toBase58()}`, 30_000, () => fetchRollLabels(sessionPda))
+      .then(setRollLabelMap)
+      .catch(() => {});
+  }, [sessionPda]);
 
   useEffect(() => {
     setRegistration(null);
@@ -143,6 +148,7 @@ export default function CertificatePage() {
         studentName: registration.name,
         testName: testName ?? undefined,
         rollNumber: registration.rollNumber,
+        displayRoll: displayRoll(registration.rollNumber, rollLabelMap),
         score: certificate.score,
         questionCount: certificate.questionCount,
         sessionPda: sessionPda.toBase58(),
@@ -214,13 +220,22 @@ export default function CertificatePage() {
       } catch {
         // Session closed or unreadable -- verification still stands.
       }
+      let resolvedDisplayRoll: string | null = null;
       try {
-        const roster = await listRegistrations(cert.testSession);
+        // This certificate's own session, not necessarily the one this page
+        // was opened for -- "verify" accepts any certificate from any test,
+        // so its roll labels have to be fetched fresh here rather than
+        // reused from the page-level `rollLabelMap` state.
+        const [roster, labels] = await Promise.all([
+          listRegistrations(cert.testSession),
+          fetchRollLabels(cert.testSession).catch(() => ({}) as RollLabelMap),
+        ]);
         for (const entry of roster) {
           const kp = await deriveStudentKeypair(cert.testSession, entry.rollNumber);
           if (kp.publicKey.equals(cert.candidate)) {
             resolvedName = entry.name;
             resolvedRoll = entry.rollNumber;
+            resolvedDisplayRoll = displayRoll(entry.rollNumber, labels);
             break;
           }
         }
@@ -242,7 +257,15 @@ export default function CertificatePage() {
         }
       }
 
-      setVerify({ status: "verified", certificate: cert, resolvedName, resolvedRoll, resolvedTestName, resolvedBrandName });
+      setVerify({
+        status: "verified",
+        certificate: cert,
+        resolvedName,
+        resolvedRoll,
+        resolvedDisplayRoll,
+        resolvedTestName,
+        resolvedBrandName,
+      });
     } catch (err) {
       log(`error: ${describeError(err)}`);
       setVerify({ status: "idle" });
@@ -279,21 +302,24 @@ export default function CertificatePage() {
             value={rollInput}
             onChange={(e) => setSearchParams(e.target.value ? { roll: e.target.value } : {})}
             placeholder="roll number"
-            type="number"
-            min={1}
+            type="text"
           />
         </label>
         {resolving && <p className="hint">looking up...</p>}
+        {!resolving && rollInput.trim() !== "" && rollNumber === null && (
+          <p className="hint error">"{rollInput}" isn't registered for this test.</p>
+        )}
         {!resolving && rollNumber !== null && !registration && (
-          <p className="hint error">Roll number {rollNumber} isn't registered for this test.</p>
+          <p className="hint error">Roll number {displayRoll(rollNumber, rollLabelMap)} isn't registered for this test.</p>
         )}
       </section>
 
       {checked && registration && !certificate && (
         <section className="card">
           <p>
-            No certificate has been issued yet for {registration.name} (Roll No. {registration.rollNumber}) -- ask
-            the authority to issue it from the dashboard once this submission is scored.
+            No certificate has been issued yet for {registration.name} (Roll No.{" "}
+            {displayRoll(registration.rollNumber, rollLabelMap)}) -- ask the authority to issue it from the
+            dashboard once this submission is scored.
           </p>
         </section>
       )}
@@ -303,7 +329,7 @@ export default function CertificatePage() {
           <div className="certificate-ornament" aria-hidden="true" />
           <p className="certificate-eyebrow">Certificate of Completion</p>
           <h2 className="certificate-name">{registration.name}</h2>
-          <p className="hint">Roll No. {registration.rollNumber}</p>
+          <p className="hint">Roll No. {displayRoll(registration.rollNumber, rollLabelMap)}</p>
           {/* What the certificate actually certifies. Rendered only when
               the session account is still readable -- see the effect
               above -- since a certificate outlives its session. */}
@@ -422,7 +448,7 @@ export default function CertificatePage() {
               {verify.resolvedName && (
                 <KeyValueRow label="Student">
                   {verify.resolvedName}
-                  {verify.resolvedRoll !== null ? ` (Roll No. ${verify.resolvedRoll})` : ""}
+                  {verify.resolvedDisplayRoll !== null ? ` (Roll No. ${verify.resolvedDisplayRoll})` : ""}
                 </KeyValueRow>
               )}
               {verify.resolvedTestName && <KeyValueRow label="Test">{verify.resolvedTestName}</KeyValueRow>}

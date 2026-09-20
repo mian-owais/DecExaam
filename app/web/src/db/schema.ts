@@ -207,6 +207,28 @@ export const joinRequests = pgTable("join_requests", {
   rejectionReason: text("rejection_reason"),
 }, (t) => [uniqueIndex("join_requests_test_student_idx").on(t.testPda, t.studentId)]);
 
+/**
+ * A creator-chosen, human-facing roll number for one (test, on-chain roll
+ * number) pair -- e.g. "9A-07" for a school that numbers by section. Purely
+ * a display label: the on-chain identity a student's exam keypair is
+ * derived from (rollNumber.ts's deriveStudentKeypair) stays the plain,
+ * auto-assigned integer this table's `roll_number` column points at, so
+ * this table can be wrong, missing, or edited after the fact with zero
+ * effect on any already-registered student's ability to sit or reclaim
+ * their exam. Written by RegisterStudents.tsx at registration time, read
+ * back (via rollLabels.ts's displayRoll/resolveRollInput) everywhere a
+ * roll number is shown to a human: the roster, results, the class result
+ * sheet, and certificates.
+ */
+export const rollLabels = pgTable("roll_labels", {
+  testPda: text("test_pda").notNull(),
+  rollNumber: integer("roll_number").notNull(),
+  label: text("label").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex("roll_labels_test_roll_idx").on(t.testPda, t.rollNumber),
+]);
+
 export const auditLog = pgTable("audit_log", {
   id: uuid("id").primaryKey().defaultRandom(),
   actorType: text("actor_type").notNull(), // student | teacher | system

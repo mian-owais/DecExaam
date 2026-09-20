@@ -148,7 +148,7 @@ export function buildResultCsv(rows: RankedRow[], passPercent: number, questionC
 
   const header = [
     "Rank",
-    "Roll Number",
+    "Roll No.",
     "Student Name",
     "Marks Obtained",
     "Total Marks",
@@ -162,7 +162,7 @@ export function buildResultCsv(rows: RankedRow[], passPercent: number, questionC
     const percent = row.percent;
     return [
       row.rank !== null ? String(row.rank) : "",
-      String(row.rollNumber),
+      row.displayRoll,
       row.name,
       row.scored ? String(row.score ?? 0) : "",
       String(questionCount),

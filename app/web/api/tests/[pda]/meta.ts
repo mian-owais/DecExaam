@@ -1,7 +1,7 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { eq } from "drizzle-orm";
 import { db } from "../../_db.js";
-import { creators, testListings } from "../../../src/db/schema.js";
+import { creators, rollLabels, testListings } from "../../../src/db/schema.js";
 import { requireTeacherWallet } from "../../_auth.js";
 import { fetchTestSessionAuthority } from "../../_solana.js";
 
@@ -10,16 +10,87 @@ type MetaBody = {
   capacitySeats?: number; allowCancellation?: boolean;
 };
 
+const MAX_ROLL_LABEL_LEN = 20;
+// Letters, digits, spaces and hyphens -- covers school-style roll numbers
+// like "9A-07" or "10 A 23" without opening the door to arbitrary text.
+const ROLL_LABEL_RE = /^[A-Za-z0-9][A-Za-z0-9 -]{0,19}$/;
+
+type RollLabelEntry = { rollNumber: number; label: string };
+
 function pdaFromReq(req: VercelRequest): string | null {
   const raw = req.query.pda;
   const pda = Array.isArray(raw) ? raw[0] : raw;
   return pda || null;
 }
 
+/**
+ * roll-number display labels for this test, collapsed into the same
+ * Vercel Function as the test listing (Hobby plan's 12-function cap
+ * leaves no room for a dedicated endpoint) -- routed off `?resource=`
+ * rather than `testListings`' own shape, since a label map has nothing in
+ * common with marketing metadata.
+ */
+async function handleRollLabels(req: VercelRequest, res: VercelResponse, pda: string) {
+  if (req.method === "GET") {
+    const rows = await db()
+      .select({ rollNumber: rollLabels.rollNumber, label: rollLabels.label })
+      .from(rollLabels)
+      .where(eq(rollLabels.testPda, pda));
+    const map: Record<number, string> = {};
+    for (const r of rows) map[r.rollNumber] = r.label;
+    res.status(200).json(map);
+    return;
+  }
+
+  if (req.method === "POST") {
+    const wallet = requireTeacherWallet(req);
+    if (!wallet) return void res.status(401).json({ error: "not signed in as a teacher" });
+
+    const onChainAuthority = await fetchTestSessionAuthority(pda);
+    if (!onChainAuthority || onChainAuthority !== wallet) {
+      res.status(403).json({ error: "this wallet is not the on-chain authority for that test" });
+      return;
+    }
+
+    const body = (req.body ?? {}) as { entries?: RollLabelEntry[] };
+    const entries = Array.isArray(body.entries) ? body.entries : [];
+    if (entries.length === 0) return void res.status(400).json({ error: "no entries" });
+
+    for (const e of entries) {
+      if (typeof e.rollNumber !== "number" || !Number.isInteger(e.rollNumber) || e.rollNumber <= 0) {
+        res.status(400).json({ error: `invalid roll number: ${e.rollNumber}` });
+        return;
+      }
+      if (typeof e.label !== "string" || !ROLL_LABEL_RE.test(e.label) || e.label.length > MAX_ROLL_LABEL_LEN) {
+        res.status(400).json({ error: `invalid roll label: "${e.label}"` });
+        return;
+      }
+    }
+
+    const database = db();
+    for (const e of entries) {
+      const values = { testPda: pda, rollNumber: e.rollNumber, label: e.label, updatedAt: new Date() };
+      await database
+        .insert(rollLabels)
+        .values(values)
+        .onConflictDoUpdate({ target: [rollLabels.testPda, rollLabels.rollNumber], set: values });
+    }
+    res.status(200).json({ ok: true });
+    return;
+  }
+
+  res.status(405).json({ error: "method not allowed" });
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   const pda = pdaFromReq(req);
   if (!pda) {
     res.status(400).json({ error: "missing test pda" });
+    return;
+  }
+
+  if (req.query.resource === "rollLabels") {
+    await handleRollLabels(req, res, pda);
     return;
   }
 

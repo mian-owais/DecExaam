@@ -31,7 +31,18 @@ import { estimateRegistrationCost } from "./rentEstimate";
  * on its own, with no plaintext CNIC needed at all), so this core never
  * touches a plaintext CNIC or cnicStore.ts.
  */
-export type RegistrationCandidate = { name: string; cnicHash: Uint8Array };
+export type RegistrationCandidate = {
+  name: string;
+  cnicHash: Uint8Array;
+  /**
+   * A creator-chosen display roll number (rollLabels.ts), carried through
+   * untouched -- this core never reads it, only ever spreads `{...c, ...}`
+   * when building `alreadyRegistered`/`landed`, so it survives the whole
+   * pipeline for the caller to persist once the real on-chain roll number
+   * is known.
+   */
+  label?: string;
+};
 
 /**
  * Roughly how many registerStudent instructions fit in one 1232-byte
