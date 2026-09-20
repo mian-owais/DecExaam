@@ -1,7 +1,7 @@
 import { useLog } from "../log";
 import { describeError } from "../solana";
 import { MAX_QUESTIONS } from "../questionTypes";
-import { buildQuestionCsvTemplate, questionsFromCsv, MAX_CSV_OPTIONS } from "../questionCsv";
+import { buildQuestionCsvTemplate, questionsFromCsv } from "../questionCsv";
 import { downloadBlob } from "../certificateImage";
 import type { Draft } from "./QuestionEditor";
 
@@ -62,12 +62,6 @@ export default function ImportQuestionsPanel({
   return (
     <section className="card">
       <h2>Import an existing question bank</h2>
-      <p className="hint">
-        Already have exact questions written -- your own Google Form, a paid question bank, anything you don't want
-        rephrased? Download the template, fill in one row per question (up to {MAX_CSV_OPTIONS} options for
-        multiple-choice), then upload it here. Imported questions land in the list below with everything else, fully
-        editable -- review, edit, or remove any of them before creating the test.
-      </p>
       <div className="row wrap" style={{ marginBottom: 12 }}>
         <button type="button" onClick={handleDownloadTemplate}>
           Download question template (CSV)
@@ -88,11 +82,6 @@ export default function ImportQuestionsPanel({
           />
         </label>
       </div>
-      <p className="hint">
-        Correct Answer column: either a letter matching one of the options (A, B, C...) or the exact text of the
-        correct option, and "True"/"False" for true-or-false questions. {remaining} question slot
-        {remaining === 1 ? "" : "s"} remaining of {MAX_QUESTIONS}.
-      </p>
     </section>
   );
 }
