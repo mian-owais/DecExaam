@@ -251,8 +251,14 @@ export default function TakeTest() {
       questions.map((q, i) => {
         const savedBytes = submission?.answers[i];
         const chainAnswer = savedBytes && savedBytes.length > 0 ? decodeAnswer(q, new Uint8Array(savedBytes)) : null;
+        // timestamps[i] is a plain number (on-chain u32, see
+        // CandidateSubmissionAccount's own doc comment in hooks.ts) --
+        // not a BN, so no .toNumber() here. Calling it unconditionally
+        // crashed this exact effect (whose whole job is recovering
+        // answers after a reload) on every reload once at least one
+        // answer had been saved on-chain.
         const chainUpdatedAtMs =
-          chainAnswer && startTimeMs !== null && submission ? startTimeMs + submission.timestamps[i].toNumber() * 1000 : null;
+          chainAnswer && startTimeMs !== null && submission ? startTimeMs + submission.timestamps[i] * 1000 : null;
         const localAnswer = local?.answers[i] ?? null;
         const localUpdatedAtMs = local?.answerUpdatedAtMs[i] ?? null;
         if (localAnswer && (chainUpdatedAtMs === null || (localUpdatedAtMs ?? 0) > chainUpdatedAtMs)) {

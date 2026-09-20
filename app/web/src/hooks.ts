@@ -39,7 +39,21 @@ export type CandidateSubmissionAccount = {
   candidate: PublicKey;
   testSession: PublicKey;
   answers: Buffer[];
-  timestamps: anchor.BN[];
+  // On-chain type is `Vec<u32>` (state.rs) -- Anchor decodes u32 to a
+  // plain JS number, same as `score` (u16) and `bump` (u8) below, never a
+  // BN (that's reserved for u64/i64/u128/i128, where a JS number would
+  // lose precision). This was wrongly declared as `anchor.BN[]` before,
+  // which TypeScript never caught because the account comes through an
+  // unchecked `as unknown as CandidateSubmissionAccount` cast -- see this
+  // type's construction site below. TakeTest.tsx's own
+  // `submission.timestamps[i].toNumber()` crashed with "not a function"
+  // for exactly this reason on every reload of an in-progress or
+  // completed exam with at least one on-chain-saved answer, which is the
+  // whole scenario this field exists to support (recovering answers
+  // after an outage/reload -- see the effect that reads it).
+  // ResultsPage.tsx's timeTakenFrom already worked around the wrong type
+  // defensively (its own comment says as much); this is the actual fix.
+  timestamps: number[];
   locked: boolean;
   score: number;
   scored: boolean;
