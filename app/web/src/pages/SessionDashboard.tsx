@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
@@ -252,21 +252,143 @@ export default function SessionDashboard() {
     }
   };
 
-  const handleEndTest = () =>
-    runSimple(
-      "End examination",
-      [
-        "Flip the test status to Ended once the exam window has passed",
-        "Be permanently recorded in the on-chain audit trail",
-      ],
-      async () => {
-        const { program } = requireProgram();
-        if (!sessionPda) throw new Error("invalid test");
-        return program.methods.endTest().accounts({ testSession: sessionPda }).rpc();
-      },
-      "test ended",
-      handleEndTest
-    );
+  // `unlock_session` is already permissionless on-chain -- anyone can call
+  // it once threshold approvals and start_time are both met (see that
+  // instruction's own doc comment). The only thing that used to make it
+  // manual was this dashboard waiting for a click. Auto-fires handleUnlock
+  // the first time this authority wallet is connected here with something
+  // real left to do, so a creator who simply has the dashboard open at (or
+  // after) the scheduled start doesn't have to click anything -- the
+  // wallet's own approval popup is the only remaining step, since no dApp
+  // can sign a transaction without it.
+  //
+  // Keyed to `sessionPda` (not just a plain boolean) so it fires again for
+  // a different test, but only once per test per mount -- if the wallet
+  // popup this triggers is rejected or fails, the "Unlock test"/"Reveal
+  // question-paper key" button (built on this exact same handleUnlock)
+  // remains as the retry path; this effect deliberately never re-fires on
+  // its own to avoid repeatedly surprising the creator with a popup they
+  // already dismissed once.
+  const autoUnlockAttemptedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!sessionPda || !session || !connected || !publicKey || busy) return;
+    if (!session.authority.equals(publicKey)) return;
+    if (autoUnlockAttemptedFor.current === sessionPda.toBase58()) return;
+
+    const approvalsMet = session.approvals.length >= session.threshold;
+    const timeReached = now !== null && now >= session.startTime.toNumber();
+    if (!approvalsMet || !timeReached) return;
+
+    const needsUnlock = !session.isUnlocked;
+    const needsReveal = session.isUnlocked && !session.contentKeyRevealed && loadPaperKey(sessionPda) !== null;
+    if (!needsUnlock && !needsReveal) return;
+
+    autoUnlockAttemptedFor.current = sessionPda.toBase58();
+    handleUnlock();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- handleUnlock
+    // closes over session/sessionPda/etc. and is recreated every render,
+    // but isn't a meaningful dependency here: the guards above (the ref,
+    // the eligibility checks) are what decide whether to fire, not the
+    // callback's identity.
+  }, [sessionPda, session, connected, publicKey, busy, now]);
+
+  // Dual-purpose, exactly like handleUnlock above: pre-end, this both ends
+  // the exam and (when the connected wallet is the authority and this
+  // browser holds the answer key -- see answerKeyStore.ts) reveals it in
+  // the SAME transaction, since reveal_answer_key only needs status ==
+  // Ended, which end_test itself just set earlier in that same
+  // transaction. Post-end, the button is relabeled to just do that reveal
+  // on its own -- a fallback for when a different browser (or one without
+  // the answer key) ended the exam first.
+  const handleEndTest = async () => {
+    setBusy(true);
+    const currentStatus = session ? statusLabel(session.status) : null;
+    const alreadyEnded = currentStatus === "ended" || currentStatus === "completed";
+    const title = alreadyEnded ? "Reveal answer key" : "End examination";
+    const summary = alreadyEnded
+      ? ["Reveal this browser's copy of the answer key on-chain"]
+      : [
+          "Flip the test status to Ended once the exam window has passed",
+          "If this browser holds the answer key, reveal it in the same transaction",
+        ];
+    setModal({ title, summary, phase: { kind: "awaiting-wallet" }, retry: handleEndTest });
+    try {
+      const { program, publicKey, wallet } = requireProgram();
+      if (!sessionPda) throw new Error("invalid test");
+      if (!session) throw new Error("test not loaded");
+
+      const instructions: TransactionInstruction[] = [];
+      if (!alreadyEnded) {
+        instructions.push(await program.methods.endTest().accounts({ testSession: sessionPda }).instruction());
+      }
+
+      const isAuthority = session.authority.equals(publicKey);
+      const saved = isAuthority && !session.keyRevealed ? loadAnswerKey(sessionPda) : null;
+      if (saved) {
+        const table = saved.answerKey.map((entry) => ({
+          accepted: canonicalizeAnswerKeyEntry(entry).map((v) => Buffer.from(v)),
+        }));
+        const salt = Array.from(saved.salt);
+        for (let start = 0; start < table.length; start += REVEAL_CHUNK_SIZE) {
+          const chunk = table.slice(start, start + REVEAL_CHUNK_SIZE);
+          instructions.push(
+            await program.methods.revealAnswerKey(start, chunk, salt).accounts({ testSession: sessionPda }).instruction()
+          );
+        }
+      }
+
+      if (instructions.length === 0) {
+        const message = alreadyEnded
+          ? "Nothing to do -- the answer key is already revealed, or this browser doesn't hold it."
+          : "Nothing to do.";
+        log(`info: ${message}`, { silent: true });
+        setModal({ title, summary, phase: { kind: "info", message }, retry: handleEndTest });
+        return;
+      }
+
+      const signatures: string[] = [];
+      await sendInBatches(wallet, instructions, REVEAL_CHUNK_SIZE, (sig) => signatures.push(sig));
+      const successMessage = !alreadyEnded ? (saved ? "Exam ended and answer key revealed." : "Exam ended.") : "Answer key revealed.";
+      log(successMessage, { silent: true });
+      setModal({ title, summary, phase: { kind: "success", signatures, message: successMessage }, retry: handleEndTest });
+      refresh();
+      refreshStats();
+    } catch (err) {
+      const message = describeError(err);
+      log(`error: ${message}`, { silent: true });
+      setModal({ title, summary, phase: { kind: "error", message }, retry: handleEndTest });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Same auto-fire philosophy as the unlock effect above: end_test is
+  // already permissionless once the exam window closes (same reasoning as
+  // unlock_session), so the only thing making it manual was waiting for a
+  // click. Fires the first time this authority wallet is connected here
+  // with something real left to do; the button remains as the retry path
+  // if the popup this triggers is rejected or fails.
+  const autoEndAttemptedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!sessionPda || !session || !connected || !publicKey || busy) return;
+    if (!session.authority.equals(publicKey)) return;
+    if (autoEndAttemptedFor.current === sessionPda.toBase58()) return;
+
+    const windowEnd = session.startTime.toNumber() + session.durationSeconds.toNumber();
+    const windowClosed = now !== null && now >= windowEnd;
+    if (!session.isUnlocked || !windowClosed) return;
+
+    const currentStatus = statusLabel(session.status);
+    const alreadyEnded = currentStatus === "ended" || currentStatus === "completed";
+    const needsEnd = !alreadyEnded;
+    const needsReveal = !session.keyRevealed && loadAnswerKey(sessionPda) !== null;
+    if (!needsEnd && !needsReveal) return;
+
+    autoEndAttemptedFor.current = sessionPda.toBase58();
+    handleEndTest();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- same reasoning
+    // as the unlock effect's own eslint-disable comment above.
+  }, [sessionPda, session, connected, publicKey, busy, now]);
 
   // Combines reveal + score + certify into one batched wallet approval.
   // Multi-sig only ever gates unlock_session -- reveal_answer_key needs no
@@ -409,6 +531,7 @@ export default function SessionDashboard() {
   const approvalsMet = session ? approvalsCount >= session.threshold : false;
   const unlockDone = !!session?.isUnlocked && !!session?.contentKeyRevealed;
   const endDone = status === "ended" || status === "completed";
+  const answerKeyRevealDone = !!session?.keyRevealed;
 
   const steps: ActionStep[] = session
     ? [
@@ -471,23 +594,29 @@ export default function SessionDashboard() {
         },
         {
           key: "end",
-          title: "End examination",
-          state: endDone
+          title: endDone ? "Reveal answer key" : "End examination",
+          state: answerKeyRevealDone
             ? "done"
-            : status === "unlocked" && secondsLeftInExam !== null && secondsLeftInExam <= 0
+            : endDone || (status === "unlocked" && secondsLeftInExam !== null && secondsLeftInExam <= 0)
               ? "current"
               : "locked",
-          reason: endDone
-            ? "Exam window is closed."
-            : status !== "unlocked"
-              ? "Available once the test is unlocked."
-              : secondsLeftInExam !== null && secondsLeftInExam > 0
-                ? `Available once the exam window ends (${formatDuration(secondsLeftInExam)} left).`
-                : "Exam window has elapsed -- ready to end.",
+          reason: answerKeyRevealDone
+            ? "Answer key is revealed."
+            : endDone
+              ? "Waiting for this browser's copy of the answer key to be revealed."
+              : status !== "unlocked"
+                ? "Available once the test is unlocked."
+                : secondsLeftInExam !== null && secondsLeftInExam > 0
+                  ? `Available once the exam window ends (${formatDuration(secondsLeftInExam)} left).`
+                  : "Exam window has elapsed -- ready to end.",
           primary: {
-            label: "End examination",
+            label: endDone ? "Reveal answer key" : "End examination",
             onClick: handleEndTest,
-            disabled: busy || !connected || status !== "unlocked" || secondsLeftInExam === null || secondsLeftInExam > 0,
+            disabled:
+              busy ||
+              !connected ||
+              answerKeyRevealDone ||
+              (!endDone && (status !== "unlocked" || secondsLeftInExam === null || secondsLeftInExam > 0)),
           },
         },
         {
