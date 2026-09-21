@@ -848,6 +848,13 @@ export default function TakeTest() {
             <h2>
               Question {currentIndex + 1} of {questions.length}
             </h2>
+            {questions[currentIndex].imageDataUri && (
+              <img
+                src={questions[currentIndex].imageDataUri}
+                alt=""
+                style={{ maxWidth: "100%", maxHeight: 360, borderRadius: 8, display: "block", marginBottom: 12 }}
+              />
+            )}
             <p>{questions[currentIndex].prompt}</p>
             <AnswerInput
               question={questions[currentIndex]}

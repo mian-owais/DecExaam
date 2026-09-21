@@ -15,6 +15,7 @@ import { encryptPaper } from "../paperCrypto";
 import { storage } from "../storage";
 import { describeError, programFor, sha256, testSessionPda } from "../solana";
 import { MAX_QUESTIONS, type Question, type QuestionType } from "../questionTypes";
+import { totalOtherImageBytes, MAX_TOTAL_QUESTION_IMAGE_BYTES } from "../questionImage";
 import { upsertTestListing } from "../testListingApi";
 import { useEnsureTeacherSession } from "../teacherAuth";
 import { useCreatorAuth } from "../creatorAuth";
@@ -156,6 +157,19 @@ export default function CreateSession() {
       if (drafts.length === 0) throw new Error("add at least one question");
       if (drafts.length > MAX_QUESTIONS) throw new Error(`too many questions -- max is ${MAX_QUESTIONS}`);
       drafts.forEach((d, i) => validateDraft(i, d));
+      // Belt-and-braces re-check of the same budget QuestionEditor already
+      // enforces per-upload -- the encrypted paper (prompts + options +
+      // every question's image) has to fit in one PUT to api/storage/[key].ts,
+      // held under Vercel's 4.5MB request-body limit.
+      const totalImageBytes = totalOtherImageBytes(
+        drafts.map((d) => d.question.imageDataUri),
+        -1
+      );
+      if (totalImageBytes > MAX_TOTAL_QUESTION_IMAGE_BYTES) {
+        throw new Error(
+          `this test's question images add up to too much data (max ${Math.round(MAX_TOTAL_QUESTION_IMAGE_BYTES / 1024 / 1024)}MB total) -- remove or shrink some images.`
+        );
+      }
 
       // Checked here, before a wallet signature is ever prompted for --
       // a doomed free-tier submission should fail instantly, not after
@@ -420,6 +434,10 @@ export default function CreateSession() {
           onRemove={() => removeDraft(i)}
           selected={selected.has(i)}
           onToggleSelect={() => toggleSelected(i)}
+          otherImageBytes={totalOtherImageBytes(
+            drafts.map((d) => d.question.imageDataUri),
+            i
+          )}
         />
       ))}
 

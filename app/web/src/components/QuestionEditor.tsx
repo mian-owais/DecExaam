@@ -1,4 +1,7 @@
+import { useState } from "react";
 import { AnswerKeyEntry, emptyAnswerKeyEntry, newQuestion, Question, QuestionType } from "../questionTypes";
+import { readQuestionImage } from "../questionImage";
+import { describeError } from "../solana";
 
 export type Draft = { question: Question; answerKey: AnswerKeyEntry };
 
@@ -19,6 +22,7 @@ export default function QuestionEditor({
   onRemove,
   selected,
   onToggleSelect,
+  otherImageBytes = 0,
 }: {
   index: number;
   draft: Draft;
@@ -26,12 +30,31 @@ export default function QuestionEditor({
   onRemove: () => void;
   selected?: boolean;
   onToggleSelect?: () => void;
+  /** Sum of every OTHER question's `imageDataUri.length` in this paper -- see questionImage.ts's cumulative budget check. */
+  otherImageBytes?: number;
 }) {
   const { question, answerKey } = draft;
+  const [imageError, setImageError] = useState<string | null>(null);
 
   const setPrompt = (prompt: string) => onChange({ ...draft, question: { ...question, prompt } });
 
   const setType = (type: QuestionType) => onChange(newDraft(type));
+
+  const handleImageFile = async (file: File) => {
+    setImageError(null);
+    try {
+      const imageDataUri = await readQuestionImage(file, otherImageBytes);
+      onChange({ ...draft, question: { ...question, imageDataUri } });
+    } catch (err) {
+      setImageError(describeError(err));
+    }
+  };
+
+  const removeImage = () => {
+    const { imageDataUri: _imageDataUri, ...rest } = question;
+    onChange({ ...draft, question: rest as Question });
+    setImageError(null);
+  };
 
   return (
     <div className="card">
@@ -76,6 +99,37 @@ export default function QuestionEditor({
           placeholder="Question text"
         />
       </label>
+
+      <div style={{ marginBottom: 12 }}>
+        {question.imageDataUri ? (
+          <div className="row wrap" style={{ alignItems: "flex-start" }}>
+            <img
+              src={question.imageDataUri}
+              alt=""
+              style={{ maxWidth: 220, maxHeight: 160, borderRadius: 8, display: "block" }}
+            />
+            <button type="button" onClick={removeImage}>
+              Remove image
+            </button>
+          </div>
+        ) : (
+          <label className="row" style={{ marginBottom: 0 }}>
+            <span className="hint" style={{ margin: 0 }}>
+              Add an image (optional):
+            </span>
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) handleImageFile(file);
+                e.target.value = "";
+              }}
+            />
+          </label>
+        )}
+        {imageError && <p className="hint error">{imageError}</p>}
+      </div>
 
       {question.type === "mcq" && answerKey.type === "mcq" && (
         <McqEditor

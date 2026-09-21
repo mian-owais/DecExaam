@@ -619,7 +619,16 @@ export default function ResultsPage() {
                       return (
                         <tr key={i}>
                           <td data-label="#">Q{i + 1}</td>
-                          <td data-label="Question">{q.prompt}</td>
+                          <td data-label="Question">
+                            {q.imageDataUri && (
+                              <img
+                                src={q.imageDataUri}
+                                alt=""
+                                style={{ maxWidth: 160, maxHeight: 120, borderRadius: 6, display: "block", marginBottom: 6 }}
+                              />
+                            )}
+                            {q.prompt}
+                          </td>
                           <td data-label="Your answer">{describeRawAnswer(q, raw)}</td>
                           {/* Only shown where it teaches something: on a
                               correct row it would just repeat the cell to
@@ -771,7 +780,16 @@ export default function ResultsPage() {
                       {questions.map((q, i) => (
                         <tr key={i}>
                           <td data-label="#">Q{i + 1}</td>
-                          <td data-label="Question">{q.prompt}</td>
+                          <td data-label="Question">
+                            {q.imageDataUri && (
+                              <img
+                                src={q.imageDataUri}
+                                alt=""
+                                style={{ maxWidth: 160, maxHeight: 120, borderRadius: 6, display: "block", marginBottom: 6 }}
+                              />
+                            )}
+                            {q.prompt}
+                          </td>
                           <td className="mono" data-label="Accepted answer(s)">
                             {session.revealedAnswerKey[i]?.accepted.map((a) => toHex(a)).join(" or ")}
                           </td>

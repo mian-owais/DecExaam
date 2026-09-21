@@ -11,8 +11,26 @@ export const MAX_QUESTIONS = 120;
 // answer-byte-cap actually stay at its minimum.
 export type QuestionType = "mcq" | "trueFalse";
 
-/** What a candidate sees -- prompt + options, never the answer. */
-export type Question = { type: "mcq"; prompt: string; options: string[] } | { type: "trueFalse"; prompt: string };
+/**
+ * What a candidate sees -- prompt + options, never the answer.
+ *
+ * `imageDataUri` is optional and only ever attaches to the prompt, not to
+ * individual options -- a diagram/photo the question refers to, not a
+ * per-choice picture. It's a plain base64 `data:` URI embedded directly in
+ * this object rather than a separately-hosted URL: this whole `Question[]`
+ * array is what gets JSON-stringified, hashed and AES-256-GCM encrypted
+ * before upload (paperCrypto.ts/CreateSession.tsx), so an image living
+ * inside it automatically inherits the same "opaque until reveal_content_key"
+ * confidentiality every other part of the paper already has. A separately
+ * -hosted image URL would instead have to go through the app's *public*,
+ * unencrypted blob store (api/storage/[key].ts, used for brand logos/blog
+ * images) -- fetchable by anyone who has the URL at any time, which would
+ * leak part of the question before the exam unlocks. See questionImage.ts
+ * for the size limits this implies.
+ */
+export type Question =
+  | { type: "mcq"; prompt: string; options: string[]; imageDataUri?: string }
+  | { type: "trueFalse"; prompt: string; imageDataUri?: string };
 
 /** The teacher's accepted answer(s) for one question -- kept secret until reveal. */
 export type AnswerKeyEntry =
