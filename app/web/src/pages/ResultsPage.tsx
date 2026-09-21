@@ -624,7 +624,7 @@ export default function ResultsPage() {
                               <img
                                 src={q.imageDataUri}
                                 alt=""
-                                style={{ maxWidth: 160, maxHeight: 120, borderRadius: 6, display: "block", marginBottom: 6 }}
+                                style={{ maxWidth: 160, maxHeight: 120, borderRadius: 8, display: "block", marginBottom: 6 }}
                               />
                             )}
                             {q.prompt}
@@ -785,7 +785,7 @@ export default function ResultsPage() {
                               <img
                                 src={q.imageDataUri}
                                 alt=""
-                                style={{ maxWidth: 160, maxHeight: 120, borderRadius: 6, display: "block", marginBottom: 6 }}
+                                style={{ maxWidth: 160, maxHeight: 120, borderRadius: 8, display: "block", marginBottom: 6 }}
                               />
                             )}
                             {q.prompt}

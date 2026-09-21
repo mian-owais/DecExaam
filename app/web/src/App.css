@@ -34,6 +34,7 @@
   --warning-soft: rgba(217, 119, 6, 0.13);
   --warning-border: rgba(217, 119, 6, 0.3);
 
+  --radius-xs: 4px;
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 16px;
@@ -204,7 +205,7 @@ h3 {
 *:focus-visible {
   outline: 2px solid var(--accent-2);
   outline-offset: 2px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 
 /* Custom scrollbars (webkit + firefox) */
@@ -542,7 +543,7 @@ h1 a {
 }
 
 .wallet-control-icon {
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   flex-shrink: 0;
 }
 
@@ -1150,7 +1151,7 @@ samp {
   justify-content: center;
   width: 34px;
   height: 34px;
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   background: var(--accent-soft);
   color: var(--accent-2);
 }
@@ -6094,7 +6095,7 @@ a.next-test-link:hover .next-test-cta {
   font-size: 0.85em;
   background: var(--surface-2);
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 
 .blog-body-content pre {
