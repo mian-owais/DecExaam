@@ -1,11 +1,20 @@
 /**
  * Renders a certificate to a downloadable image via the Canvas API -- no
- * html-to-image library needed since the layout is simple and fixed.
- * Colors are hardcoded to match the `--accent`/`--text`/etc. tokens in
- * App.css (canvas can't read CSS custom properties).
+ * html-to-image library needed since the layout is fixed.
+ *
+ * The design is a formal academic document: parchment ground, ruled gold
+ * frame, serif display type, an impressed seal and a signature line. It
+ * deliberately mirrors the on-screen card in CertificatePage.tsx /
+ * App.css's `.certificate*` rules -- a student should download the thing
+ * they just looked at. The two drifted badly once before (this file drew
+ * a near-black card long after the app itself went light), so COLORS
+ * below is a literal transcription of App.css's `:root` tokens. Canvas
+ * can't read CSS custom properties, so if those tokens move, these must
+ * be moved by hand to match.
  */
 
 import { formatDateTime } from "./grading";
+import { drawQr, qrMatrix } from "./qrCode";
 
 export type CertificateImageData = {
   studentName: string;
@@ -36,29 +45,74 @@ export type CertificateImageData = {
    */
   brandName?: string | null;
   brandLogoUrl?: string | null;
+  /**
+   * Letter grade and its band label (grading.ts's `gradeFor`), resolved
+   * by the caller so this module owns no grading policy. Optional: a
+   * certificate renders without the grade cell if it isn't supplied.
+   */
+  grade?: { grade: string; label: string } | null;
+  /**
+   * Absolute URL this certificate's QR code points at. Built by the
+   * caller (CertificatePage.tsx) because it needs `window.location`,
+   * which this module deliberately stays free of -- same reasoning as
+   * `brandLogoUrl` already being a resolved URL rather than a store://
+   * path. Omitted means no QR block is drawn.
+   */
+  verifyUrl?: string | null;
 };
 
+/** Transcribed from App.css's `:root` -- see this file's header comment. */
 const COLORS = {
-  bg: "#08090d",
-  glow1: "rgba(109, 94, 248, 0.22)",
-  glow2: "rgba(79, 140, 255, 0.16)",
-  border: "rgba(255, 255, 255, 0.14)",
-  accentBorder: "rgba(124, 108, 246, 0.4)",
-  accent: "#7c6cf6",
-  accent2: "#4f8cff",
-  text: "#eef0f6",
-  textFaint: "#666d82",
-  success: "#3ddc97",
+  parchment: "#faf7f0",
+  surface: "#ffffff",
+  border: "#dcd6c8",
+  borderStrong: "#c4baab",
+  text: "#121b2b",
+  textMuted: "#3d4a60",
+  textFaint: "#6c7c93",
+  accent: "#e0b354",
+  accent2: "#c49942",
+  /* Gold dark enough to set text in -- accent/accent2 measure 1.8:1 and
+     2.5:1 on this parchment, failing even the 3:1 large-text floor. Gold
+     is for rules, fills and the seal ring; this is for gold lettering. */
+  accentInk: "#8a6a20",
+  accentSoft: "rgba(224, 179, 84, 0.13)",
+  accentBorder: "rgba(224, 179, 84, 0.45)",
 };
 
+const SERIF = "'Playfair Display', Georgia, serif";
+const SANS = "Inter, sans-serif";
+const MONO = "'JetBrains Mono', monospace";
+
+/**
+ * Every face/weight the layout below draws, awaited before the first
+ * stroke.
+ *
+ * Canvas silently falls back to a generic family for a font the document
+ * hasn't finished loading, and since the layout centres text off
+ * `measureText`, a fallback doesn't just look wrong -- it shifts
+ * positions. Playfair is self-hosted (see App.css's @font-face) so the
+ * downloaded file is identical everywhere; Inter and JetBrains Mono still
+ * come from Google Fonts, so on a cold, offline load those two can still
+ * fall back.
+ *
+ * Keep this list in step with the draw calls: adding a weight below
+ * without adding it here is the classic way to reintroduce that bug.
+ */
 async function ensureFontsLoaded(): Promise<void> {
   await Promise.all([
-    document.fonts.load("750 96px Inter"),
-    document.fonts.load("750 64px Inter"),
-    document.fonts.load("650 28px Inter"),
-    document.fonts.load("600 48px Inter"),
-    document.fonts.load("500 20px Inter"),
-    document.fonts.load("600 20px 'JetBrains Mono'"),
+    document.fonts.load("700 96px 'Playfair Display'"),
+    document.fonts.load("700 56px 'Playfair Display'"),
+    document.fonts.load("700 52px 'Playfair Display'"),
+    document.fonts.load("600 38px 'Playfair Display'"),
+    document.fonts.load("italic 400 34px 'Playfair Display'"),
+    document.fonts.load("italic 400 30px 'Playfair Display'"),
+    document.fonts.load("600 26px Inter"),
+    document.fonts.load("600 22px Inter"),
+    document.fonts.load("500 28px Inter"),
+    document.fonts.load("500 21px Inter"),
+    document.fonts.load("400 20px Inter"),
+    document.fonts.load("500 22px 'JetBrains Mono'"),
   ]);
   await document.fonts.ready;
 }
@@ -112,10 +166,12 @@ function fillFittedText(
   maxWidth: number,
   weight: number,
   startPx: number,
-  minPx: number
+  minPx: number,
+  family: string = SANS,
+  style: string = ""
 ): void {
   let size = startPx;
-  const setFont = () => (ctx.font = `${weight} ${size}px Inter, sans-serif`);
+  const setFont = () => (ctx.font = `${style} ${weight} ${size}px ${family}`.trim());
   setFont();
   while (size > minPx && ctx.measureText(text).width > maxWidth) {
     size -= 2;
@@ -139,186 +195,338 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
   ctx.closePath();
 }
 
+/* ---------------------------------------------------------------------- */
+/* Layout                                                                  */
+/* ---------------------------------------------------------------------- */
+
+/**
+ * A4 landscape at ~188dpi. The ratio (1.4139) is A4's (1.4142) to within
+ * a rounding error, so the file prints edge-to-edge on the paper a
+ * certificate actually gets printed on -- the previous 1600x1100 was
+ * neither A4 nor letter, and printed at ~137dpi.
+ */
+const W = 2200;
+const H = 1556;
+const CX = W / 2;
+
+/** Widest any centred text may run before `fillFittedText` shrinks it. */
+const CONTENT_W = 1640;
+
+/** Draws a hairline rule centred on `cx`. */
+function rule(ctx: CanvasRenderingContext2D, cx: number, y: number, width: number, color: string, lineWidth = 1) {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = lineWidth;
+  ctx.beginPath();
+  ctx.moveTo(cx - width / 2, y);
+  ctx.lineTo(cx + width / 2, y);
+  ctx.stroke();
+}
+
+/**
+ * Letter-spaced small caps, drawn a glyph at a time.
+ *
+ * Canvas has no `letterSpacing` in Safari, and the previous code faked it
+ * by putting literal spaces inside the string -- which makes the text
+ * unselectable-looking, breaks `measureText`-based centring, and bakes the
+ * spacing into the copy itself.
+ */
+function fillTracked(ctx: CanvasRenderingContext2D, text: string, cx: number, y: number, tracking: number) {
+  const chars = [...text];
+  const total = chars.reduce((sum, c) => sum + ctx.measureText(c).width + tracking, 0) - tracking;
+  // Each glyph is placed by its left edge. Leaving the caller's
+  // `textAlign = "center"` in force would centre every glyph on its own
+  // advance point instead, which pulls narrow letters away from their
+  // neighbours -- "CERTIFICATE" rendered as "CERT IF ICATE".
+  const previousAlign = ctx.textAlign;
+  ctx.textAlign = "left";
+  let x = cx - total / 2;
+  for (const c of chars) {
+    ctx.fillText(c, x, y);
+    x += ctx.measureText(c).width + tracking;
+  }
+  ctx.textAlign = previousAlign;
+}
+
+/**
+ * The impressed seal: concentric gold rings with a scalloped rosette
+ * edge, "VERIFIED" over "ON-CHAIN" inside. Drawn procedurally rather than
+ * shipped as an asset so it scales with the canvas and needs no second
+ * network fetch (which, for a cross-origin image, would also taint the
+ * canvas -- see loadLogoBitmap's comment).
+ */
+function drawSeal(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number) {
+  const POINTS = 24;
+  ctx.beginPath();
+  for (let i = 0; i < POINTS * 2; i++) {
+    const angle = (Math.PI * i) / POINTS - Math.PI / 2;
+    const radius = i % 2 === 0 ? r : r * 0.93;
+    const x = cx + Math.cos(angle) * radius;
+    const y = cy + Math.sin(angle) * radius;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  ctx.fillStyle = COLORS.accentSoft;
+  ctx.fill();
+  ctx.strokeStyle = COLORS.accent;
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.78, 0, Math.PI * 2);
+  ctx.strokeStyle = COLORS.accent2;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.textAlign = "center";
+  ctx.fillStyle = COLORS.accentInk;
+  ctx.font = `600 ${Math.round(r * 0.19)}px ${SANS}`;
+  fillTracked(ctx, "VERIFIED", cx, cy - r * 0.02, r * 0.028);
+  ctx.font = `600 ${Math.round(r * 0.15)}px ${SANS}`;
+  fillTracked(ctx, "ON-CHAIN", cx, cy + r * 0.3, r * 0.025);
+}
+
+/** A ruled line with a caption beneath and an optional value under that -- the signature/date blocks. */
+function drawRuledField(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  y: number,
+  width: number,
+  caption: string,
+  value: string | null
+) {
+  rule(ctx, cx, y, width, COLORS.borderStrong, 1.5);
+  ctx.textAlign = "center";
+  ctx.fillStyle = COLORS.textFaint;
+  ctx.font = `600 22px ${SANS}`;
+  fillTracked(ctx, caption.toUpperCase(), cx, y + 40, 2.2);
+  if (value) {
+    ctx.fillStyle = COLORS.textMuted;
+    fillFittedText(ctx, value, cx, y + 80, width, 600, 26, 16, SERIF);
+  }
+}
+
 async function renderCertificateCanvas(data: CertificateImageData): Promise<HTMLCanvasElement> {
   const [, logo] = await Promise.all([ensureFontsLoaded(), loadLogoBitmap(data.brandLogoUrl)]);
 
-  const W = 1600;
-  const H = 1100;
   const canvas = document.createElement("canvas");
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("canvas 2d context unavailable");
 
-  ctx.fillStyle = COLORS.bg;
+  /* --- Ground: flat parchment ---
+     Deliberately flat. A canvas-wide radial vignette was tried and both
+     looked wrong (a grey stain rather than aged paper) and cost ~2MB of
+     dithered gradient noise in the PNG -- flat colour with hard-edged
+     text is PNG's best case, and this file is something people keep. */
+  ctx.fillStyle = COLORS.parchment;
   ctx.fillRect(0, 0, W, H);
 
-  const glow1 = ctx.createRadialGradient(W * 0.1, 0, 0, W * 0.1, 0, 700);
-  glow1.addColorStop(0, COLORS.glow1);
-  glow1.addColorStop(1, "transparent");
-  ctx.fillStyle = glow1;
-  ctx.fillRect(0, 0, W, H);
-
-  const glow2 = ctx.createRadialGradient(W, 0, 0, W, 0, 650);
-  glow2.addColorStop(0, COLORS.glow2);
-  glow2.addColorStop(1, "transparent");
-  ctx.fillStyle = glow2;
-  ctx.fillRect(0, 0, W, H);
+  /* --- Frame: heavy gold rule plus an inner hairline --- */
+  ctx.strokeStyle = COLORS.accent;
+  ctx.lineWidth = 3;
+  roundRect(ctx, 56, 56, W - 112, H - 112, 10);
+  ctx.stroke();
 
   ctx.strokeStyle = COLORS.accentBorder;
+  ctx.lineWidth = 1.5;
+  roundRect(ctx, 78, 78, W - 156, H - 156, 6);
+  ctx.stroke();
+
+  // Corner ornaments: a short right-angle tick inside each corner of the
+  // inner rule, the cheapest way to read as "engraved" rather than "box".
+  ctx.strokeStyle = COLORS.accent;
   ctx.lineWidth = 2;
-  roundRect(ctx, 40, 40, W - 80, H - 80, 24);
-  ctx.stroke();
+  const ORN = 34;
+  for (const [x, y, dx, dy] of [
+    [104, 104, 1, 1],
+    [W - 104, 104, -1, 1],
+    [104, H - 104, 1, -1],
+    [W - 104, H - 104, -1, -1],
+  ]) {
+    ctx.beginPath();
+    ctx.moveTo(x + dx * ORN, y);
+    ctx.lineTo(x, y);
+    ctx.lineTo(x, y + dy * ORN);
+    ctx.stroke();
+  }
 
-  ctx.strokeStyle = COLORS.border;
-  ctx.lineWidth = 1;
-  roundRect(ctx, 64, 64, W - 128, H - 128, 16);
-  ctx.stroke();
-
-  ctx.textAlign = "center";
   ctx.textBaseline = "alphabetic";
+  ctx.textAlign = "center";
 
-  // Header lockup: the creator's brand logo and/or name, or plain
-  // "DecExam" if neither was set (or the logo failed to load -- see
-  // loadLogoBitmap's doc comment). Lives entirely inside the y=150 slot
-  // the original "DecExam" wordmark used, so nothing below this block
-  // (the title band at y=220, the student name at y=320, `titleBlock`'s
-  // conditional offset, ...) needs to change.
-  const brandName = data.brandName?.trim() || undefined;
-  const LOCKUP_MAX_W = W - 400;
+  /* --- Letterhead: brand logo on a white chip, beside the brand name --- */
+  const brandName = data.brandName?.trim() || "DecExam";
+  const CHIP_H = 92;
+  const CHIP_PAD = 14;
+  const chipCenterY = 176;
   if (logo) {
-    const BRAND_H = 52;
-    const BRAND_MAX_W = 380;
-    const BRAND_GAP = 18;
-    let logoW = Math.min(BRAND_MAX_W, (BRAND_H * logo.width) / logo.height);
-    let logoH = (logoW * logo.height) / logo.width;
+    const innerH = CHIP_H - CHIP_PAD * 2;
+    const innerW = Math.min(300, (innerH * logo.width) / logo.height);
+    const chipW = innerW + CHIP_PAD * 2;
 
-    if (brandName) {
-      ctx.fillStyle = COLORS.accent2;
-      ctx.font = "650 28px Inter, sans-serif";
-      const textW = ctx.measureText(brandName).width;
-      let total = logoW + BRAND_GAP + textW;
-      if (total > LOCKUP_MAX_W) {
-        // Shrink the logo first, keeping its aspect ratio -- fillFittedText
-        // below still independently caps the text to whatever width is
-        // left, so this can be an approximation without risking overflow.
-        logoW = Math.max(28, LOCKUP_MAX_W - BRAND_GAP - textW);
-        logoH = (logoW * logo.height) / logo.width;
-        total = logoW + BRAND_GAP + textW;
-      }
-      const x0 = W / 2 - total / 2;
-      ctx.drawImage(logo, x0, 141 - logoH / 2, logoW, logoH);
-      ctx.textAlign = "left";
-      fillFittedText(ctx, brandName, x0 + logoW + BRAND_GAP, 150, LOCKUP_MAX_W - logoW - BRAND_GAP, 650, 28, 18);
-      // Restore immediately -- every fillText below this point, starting
-      // with the title band two lines down, assumes centre alignment.
-      // Leaving this "left" is the single easiest way to silently shove
-      // the rest of the certificate off to the right.
-      ctx.textAlign = "center";
-    } else {
-      ctx.drawImage(logo, W / 2 - logoW / 2, 141 - logoH / 2, logoW, logoH);
-    }
+    ctx.font = `600 38px ${SERIF}`;
+    const nameW = Math.min(ctx.measureText(brandName).width, 760);
+    const GAP = 26;
+    const totalW = chipW + GAP + nameW;
+    const x0 = CX - totalW / 2;
+
+    // The chip exists so a white or very light logo -- which a creator
+    // can legitimately upload, since it has to work on dark surfaces
+    // elsewhere -- doesn't vanish into the parchment.
+    ctx.fillStyle = COLORS.surface;
+    roundRect(ctx, x0, chipCenterY - CHIP_H / 2, chipW, CHIP_H, 12);
+    ctx.fill();
+    ctx.strokeStyle = COLORS.border;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.drawImage(logo, x0 + CHIP_PAD, chipCenterY - innerH / 2, innerW, innerH);
+
+    ctx.textAlign = "left";
+    ctx.fillStyle = COLORS.text;
+    fillFittedText(ctx, brandName, x0 + chipW + GAP, chipCenterY + 13, nameW, 600, 38, 22, SERIF);
+    ctx.textAlign = "center";
     logo.close();
   } else {
-    ctx.fillStyle = COLORS.accent2;
-    ctx.font = "650 28px Inter, sans-serif";
-    fillFittedText(ctx, brandName ?? "DecExam", W / 2, 150, LOCKUP_MAX_W, 650, 28, 18);
+    ctx.fillStyle = COLORS.text;
+    fillFittedText(ctx, brandName, CX, chipCenterY + 13, CONTENT_W, 600, 38, 24, SERIF);
   }
 
-  ctx.fillStyle = COLORS.accent2;
-  ctx.font = "650 22px Inter, sans-serif";
-  ctx.fillText("C E R T I F I C A T E   O F   C O M P L E T I O N", W / 2, 220);
+  /* --- Title --- */
+  ctx.fillStyle = COLORS.accentInk;
+  ctx.font = `600 26px ${SANS}`;
+  fillTracked(ctx, "CERTIFICATE OF COMPLETION", CX, 288, 7);
+  rule(ctx, CX, 316, 340, COLORS.accent, 2);
+
+  /* --- Recipient --- */
+  const testName = data.testName?.trim();
+
+  ctx.fillStyle = COLORS.textFaint;
+  ctx.font = `italic 400 34px ${SERIF}`;
+  ctx.fillText("This is to certify that", CX, 392);
 
   ctx.fillStyle = COLORS.text;
-  ctx.font = "750 64px Inter, sans-serif";
-  ctx.fillText(data.studentName, W / 2, 320);
+  fillFittedText(ctx, data.studentName, CX, 486, CONTENT_W, 700, 96, 46, SERIF);
+  rule(ctx, CX, 518, 1280, COLORS.border, 1.5);
 
-  ctx.fillStyle = COLORS.textFaint;
-  ctx.font = "500 24px Inter, sans-serif";
-  ctx.fillText(`Roll No. ${data.displayRoll ?? data.rollNumber}`, W / 2, 365);
+  ctx.fillStyle = COLORS.textMuted;
+  ctx.font = `500 28px ${SANS}`;
+  ctx.fillText(`Roll No. ${data.displayRoll ?? data.rollNumber}`, CX, 562);
 
-  /*
-   * The exam this certifies. Without it the document named a person, a
-   * score and two pubkeys but never the thing they had actually passed --
-   * unreadable as a credential without looking the session up on-chain.
-   *
-   * Everything below shifts down by `titleBlock` to make room, so a
-   * certificate with no recoverable exam name (see `testName`) still
-   * renders in exactly the original layout rather than leaving a hole.
-   */
-  const testName = data.testName?.trim();
-  const titleBlock = testName ? 80 : 0;
+  /* --- Exam clause ---
+     A fixed slot that always renders something, so every coordinate below
+     it is a constant. A certificate outlives its session (close_session
+     removes the TestSession account), so the exam's name is genuinely
+     optional -- and simply omitting these lines left a visible hole
+     above the result panel. The fallback stays grammatical with the roll
+     line above it, and "below" is honest: the session pubkey in the
+     verification block IS the exam's identity. */
   if (testName) {
     ctx.fillStyle = COLORS.textFaint;
-    ctx.font = "500 20px Inter, sans-serif";
-    ctx.fillText("has successfully completed", W / 2, 415);
+    ctx.font = `italic 400 30px ${SERIF}`;
+    ctx.fillText("has successfully completed", CX, 628);
 
     ctx.fillStyle = COLORS.text;
-    fillFittedText(ctx, testName, W / 2, 462, W - 320, 750, 40, 24);
-  }
-
-  const scoreText = `${data.score}`;
-  const totalText = `/${data.questionCount}`;
-  ctx.font = "750 96px Inter, sans-serif";
-  const scoreW = ctx.measureText(scoreText).width;
-  ctx.font = "600 48px Inter, sans-serif";
-  const totalW = ctx.measureText(totalText).width;
-  const startX = W / 2 - (scoreW + totalW) / 2;
-
-  const scoreGrad = ctx.createLinearGradient(startX, 0, startX + scoreW + totalW, 0);
-  scoreGrad.addColorStop(0, COLORS.accent);
-  scoreGrad.addColorStop(1, COLORS.accent2);
-
-  ctx.textAlign = "left";
-  ctx.fillStyle = scoreGrad;
-  ctx.font = "750 96px Inter, sans-serif";
-  ctx.fillText(scoreText, startX, 500 + titleBlock);
-  ctx.fillStyle = COLORS.textFaint;
-  ctx.font = "600 48px Inter, sans-serif";
-  ctx.fillText(totalText, startX + scoreW, 500 + titleBlock);
-
-  const pct = data.questionCount > 0 ? Math.round((data.score / data.questionCount) * 100) : 0;
-  ctx.textAlign = "center";
-  ctx.fillStyle = COLORS.success;
-  ctx.font = "650 26px Inter, sans-serif";
-  ctx.fillText(`${pct}%`, W / 2, 560 + titleBlock);
-
-  const rows: [string, string][] = [
-    ["Test session", data.sessionPda],
-    ["Candidate", data.candidatePda],
-    // Same formatter as the on-screen certificate, so the file and its
-    // preview never print the date differently.
-    ["Issued", formatDateTime(data.issuedAt)],
-  ];
-  let rowY = 660 + titleBlock;
-  const rowLabelX = W / 2 - 460;
-  const rowValueX = W / 2 - 190;
-  for (const [k, v] of rows) {
-    ctx.textAlign = "left";
+    fillFittedText(ctx, testName, CX, 694, CONTENT_W, 700, 56, 32, SERIF);
+  } else {
     ctx.fillStyle = COLORS.textFaint;
-    ctx.font = "500 20px Inter, sans-serif";
-    ctx.fillText(k, rowLabelX, rowY);
-    ctx.fillStyle = COLORS.text;
-    ctx.font = "600 20px 'JetBrains Mono', monospace";
-    ctx.fillText(v, rowValueX, rowY);
-    rowY += 44;
+    fillFittedText(ctx, "has successfully completed the examination recorded below", CX, 668, 1400, 400, 38, 26, SERIF, "italic");
   }
 
-  ctx.strokeStyle = COLORS.border;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(W / 2 - 220, H - 160);
-  ctx.lineTo(W / 2 + 220, H - 160);
+  /* --- Result panel: score / percentage / grade --- */
+  const percent = data.questionCount > 0 ? Math.round((data.score / data.questionCount) * 100) : 0;
+  const cells: [string, string, string | null][] = [
+    ["Score", `${data.score}/${data.questionCount}`, null],
+    ["Percentage", `${percent}%`, null],
+  ];
+  if (data.grade) cells.push(["Grade", data.grade.grade, data.grade.label]);
+
+  const PANEL_W = data.grade ? 1180 : 800;
+  const PANEL_H = 152;
+  const panelY = 748;
+  ctx.fillStyle = COLORS.accentSoft;
+  roundRect(ctx, CX - PANEL_W / 2, panelY, PANEL_W, PANEL_H, 14);
+  ctx.fill();
+  ctx.strokeStyle = COLORS.accentBorder;
+  ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  ctx.textAlign = "center";
-  ctx.fillStyle = COLORS.accent2;
-  ctx.font = "650 24px Inter, sans-serif";
-  ctx.fillText("DecExam", W / 2, H - 115);
+  const cellW = PANEL_W / cells.length;
+  cells.forEach(([label, value, sub], i) => {
+    const cellCx = CX - PANEL_W / 2 + cellW * (i + 0.5);
+    if (i > 0) {
+      ctx.strokeStyle = COLORS.accentBorder;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(CX - PANEL_W / 2 + cellW * i, panelY + 26);
+      ctx.lineTo(CX - PANEL_W / 2 + cellW * i, panelY + PANEL_H - 26);
+      ctx.stroke();
+    }
+    ctx.fillStyle = COLORS.textFaint;
+    ctx.font = `600 22px ${SANS}`;
+    fillTracked(ctx, label.toUpperCase(), cellCx, panelY + 52, 2.4);
 
+    ctx.fillStyle = label === "Grade" ? COLORS.accentInk : COLORS.text;
+    fillFittedText(ctx, value, cellCx, panelY + 114, cellW - 48, 700, 52, 30, SERIF);
+    if (sub) {
+      ctx.fillStyle = COLORS.textFaint;
+      ctx.font = `400 20px ${SANS}`;
+      ctx.fillText(sub, cellCx, panelY + 140);
+    }
+  });
+
+  /* --- Verification: full pubkeys, unabridged.
+     The on-screen card truncates these behind a copy button; the file
+     must not, because the file is the artifact someone verifies against
+     the chain without this app in front of them. --- */
+  const VERIFY_X = 250;
+  ctx.textAlign = "left";
+  ctx.fillStyle = COLORS.accentInk;
+  ctx.font = `600 22px ${SANS}`;
+  fillTracked(ctx, "VERIFICATION", VERIFY_X + 76, 1002, 2.4);
+
+  const verifyRows: [string, string][] = [
+    ["Test session", data.sessionPda],
+    ["Candidate", data.candidatePda],
+  ];
+  let vy = 1056;
+  for (const [label, value] of verifyRows) {
+    ctx.fillStyle = COLORS.textFaint;
+    ctx.font = `500 21px ${SANS}`;
+    ctx.fillText(label, VERIFY_X, vy);
+    ctx.fillStyle = COLORS.text;
+    ctx.font = `500 22px ${MONO}`;
+    ctx.fillText(value, VERIFY_X, vy + 32);
+    vy += 88;
+  }
+
+  /* --- QR --- */
+  if (data.verifyUrl) {
+    const QR_SIZE = 226;
+    const qrX = W - 250 - QR_SIZE;
+    const qrY = 968;
+    drawQr(ctx, qrMatrix(data.verifyUrl), qrX, qrY, QR_SIZE, COLORS.text, COLORS.surface);
+    ctx.strokeStyle = COLORS.border;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(qrX, qrY, QR_SIZE, QR_SIZE);
+
+    ctx.textAlign = "center";
+    ctx.fillStyle = COLORS.textFaint;
+    ctx.font = `400 20px ${SANS}`;
+    ctx.fillText("Scan to verify", qrX + QR_SIZE / 2, qrY + QR_SIZE + 34);
+  }
+
+  /* --- Attestation: signature, seal, date --- */
+  drawSeal(ctx, CX, 1288, 82);
+  drawRuledField(ctx, 540, 1302, 480, "Authorised Signatory", data.brandName?.trim() || "DecExam");
+  drawRuledField(ctx, W - 540, 1302, 480, "Date of Issue", formatDateTime(data.issuedAt));
+
+  /* --- Footer --- */
+  rule(ctx, CX, 1424, 1500, COLORS.border, 1);
+  ctx.textAlign = "center";
   ctx.fillStyle = COLORS.textFaint;
-  ctx.font = "400 18px Inter, sans-serif";
-  ctx.fillText("Decentralized exams, verified on-chain.", W / 2, H - 85);
+  ctx.font = `400 20px ${SANS}`;
+  ctx.fillText("Issued and verified on the Solana blockchain · DecExam", CX, 1462);
 
   return canvas;
 }
@@ -334,7 +542,18 @@ export async function renderCertificatePng(data: CertificateImageData): Promise<
   return canvasToBlob(canvas, "image/png");
 }
 
-/** Same layout as the PNG, re-encoded as JPEG -- lossy, but ~5-10x smaller and easier to email/attach. */
+/**
+ * Same layout as the PNG, re-encoded as JPEG, for the places that still
+ * refuse a PNG attachment.
+ *
+ * The old "~5-10x smaller" claim held for the previous dark, heavily
+ * -gradiented design and no longer does: measured on this one, PNG is
+ * ~289KB against JPEG's ~258KB, so JPEG saves roughly a tenth rather
+ * than an order of magnitude. Flat parchment with hard-edged text is
+ * close to PNG's best case, and JPEG additionally rings around the QR's
+ * high-contrast edges. Prefer the PNG; this exists for the places that
+ * still refuse one.
+ */
 export async function renderCertificateJpeg(data: CertificateImageData, quality = 0.92): Promise<Blob> {
   const canvas = await renderCertificateCanvas(data);
   return canvasToBlob(canvas, "image/jpeg", quality);

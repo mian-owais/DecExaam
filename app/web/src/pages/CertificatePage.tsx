@@ -4,7 +4,7 @@ import { PublicKey } from "@solana/web3.js";
 import Badge from "../components/Badge";
 import { KeyValueList, KeyValueRow } from "../components/KeyValue";
 import CopyableMono from "../components/CopyableMono";
-import { formatExamDateTime } from "../grading";
+import { DEFAULT_PASS_PERCENT, formatExamDateTime, gradeFor } from "../grading";
 import { useLog } from "../log";
 import { describeError, certificatePda, readOnlyProgram } from "../solana";
 import { deriveStudentKeypair, fetchRegistration, listRegistrations, type StudentRegistrationAccount } from "../rollNumber";
@@ -21,6 +21,7 @@ import { brandLogoUrl } from "../brandLogo";
 import { cached } from "../chainCache";
 import type { CertificateAccount } from "../hooks";
 import { displayRoll, fetchRollLabels, resolveRollInput, type RollLabelMap } from "../rollLabels";
+import { qrMatrix, qrSvgPath, qrViewBoxSize } from "../qrCode";
 
 type VerifyState =
   | { status: "idle" }
@@ -63,6 +64,10 @@ export default function CertificatePage() {
   const [checked, setChecked] = useState(false);
   const [downloading, setDownloading] = useState<"png" | "jpeg" | null>(null);
   const [verify, setVerify] = useState<VerifyState>({ status: "idle" });
+  // Held in state, not just fetched at download time, because the
+  // on-screen card now shows the creator's letterhead too -- the card and
+  // the downloaded file are meant to be the same document.
+  const [brand, setBrand] = useState<CreatorBrand | null>(null);
 
   useEffect(() => {
     if (!sessionPda) return;
@@ -131,17 +136,66 @@ export default function CertificatePage() {
     };
   }, [sessionPda]);
 
+  useEffect(() => {
+    setBrand(null);
+    if (!creatorWallet) return;
+    let cancelled = false;
+    cached(`creator-brand:${creatorWallet}`, 5 * 60_000, () => fetchCreatorBrand(creatorWallet))
+      .then((b) => {
+        if (!cancelled) setBrand(b);
+      })
+      .catch(() => {
+        // An unbranded certificate is the correct fallback, not an error.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [creatorWallet]);
+
+  const percent =
+    certificate && certificate.questionCount > 0
+      ? Math.round((certificate.score / certificate.questionCount) * 100)
+      : null;
+
+  /**
+   * The letter grade, from grading.ts's fixed seven-band scale.
+   *
+   * `DEFAULT_PASS_PERCENT` rather than the session's configured pass mark
+   * on purpose: that mark is a teacher-side localStorage preference
+   * (grading.ts's loadPassPercent), so a student's browser -- or anyone
+   * checking a certificate later -- simply cannot see it. Verified across
+   * 0-100%, gradeFor(p, 40) is identical to the pure band scale, so this
+   * is the standard result everywhere. The one divergence: a teacher who
+   * raises their pass mark above 40% sees F on their own result sheet for
+   * 40-49% where the certificate says E.
+   */
+  const grade = percent === null ? null : gradeFor(percent, DEFAULT_PASS_PERCENT);
+
+  /**
+   * Where this certificate's QR points. Absolute, because the code is
+   * scanned off paper by a phone that has no current page to be relative
+   * to. Built here rather than in certificateImage.ts so that module
+   * stays free of `window`.
+   */
+  const verifyUrl =
+    sessionPda && registration
+      ? `${window.location.origin}/session/${sessionPda.toBase58()}/certificate?roll=${encodeURIComponent(
+          displayRoll(registration.rollNumber, rollLabelMap)
+        )}`
+      : null;
+
+  const qr = useMemo(() => (verifyUrl ? qrMatrix(verifyUrl) : null), [verifyUrl]);
+
   const handleDownload = async (format: "png" | "jpeg") => {
     if (!certificate || !registration || !candidatePubkey || !sessionPda) return;
     setDownloading(format);
     try {
-      // Awaited here rather than read from a `brand` piece of state:
-      // creatorWallet only resolves after a separate chain fetch
-      // (the effect above), so a click fired in the first moments on the
-      // page would otherwise race it and silently download an unbranded
-      // certificate with no error. cached() makes this free once that
-      // fetch has already resolved -- it returns the same settled promise.
-      const brand: CreatorBrand | null = creatorWallet
+      // Still awaited rather than read straight off `brand` state:
+      // creatorWallet only resolves after a separate chain fetch, so a
+      // click in the first moments on the page would otherwise race it
+      // and silently download an unbranded certificate. cached() makes
+      // this free once the effect above has already resolved it.
+      const resolvedBrand: CreatorBrand | null = creatorWallet
         ? await cached(`creator-brand:${creatorWallet}`, 5 * 60_000, () => fetchCreatorBrand(creatorWallet)).catch(() => null)
         : null;
       const data: CertificateImageData = {
@@ -154,8 +208,10 @@ export default function CertificatePage() {
         sessionPda: sessionPda.toBase58(),
         candidatePda: candidatePubkey.toBase58(),
         issuedAt: new Date(certificate.issuedAt.toNumber() * 1000),
-        brandName: brand?.brandName,
-        brandLogoUrl: brandLogoUrl(brand?.brandLogoUri),
+        brandName: resolvedBrand?.brandName,
+        brandLogoUrl: brandLogoUrl(resolvedBrand?.brandLogoUri),
+        grade,
+        verifyUrl,
       };
       const blob = format === "png" ? await renderCertificatePng(data) : await renderCertificateJpeg(data);
       const embedded = await embedCertificatePda(blob, certificatePda(sessionPda, candidatePubkey).toBase58());
@@ -326,57 +382,122 @@ export default function CertificatePage() {
 
       {certificate && registration && candidatePubkey && (
         <section className="card certificate">
-          <div className="certificate-ornament" aria-hidden="true" />
-          <p className="certificate-eyebrow">Certificate of Completion</p>
-          <h2 className="certificate-name">{registration.name}</h2>
-          <p className="hint">Roll No. {displayRoll(registration.rollNumber, rollLabelMap)}</p>
-          {/* What the certificate actually certifies. Rendered only when
-              the session account is still readable -- see the effect
-              above -- since a certificate outlives its session. */}
-          {testName && (
-            <>
-              <p className="certificate-context">has successfully completed</p>
-              <p className="certificate-test-name">{testName}</p>
-            </>
-          )}
-          <div className="score-hero">
-            <span className="score-hero-value">
-              {certificate.score}
-              <span className="score-hero-total">/{certificate.questionCount}</span>
-            </span>
-            <Badge tone={certificate.score === certificate.questionCount ? "success" : "accent"}>
-              {Math.round((certificate.score / certificate.questionCount) * 100)}%
-            </Badge>
-          </div>
-          <KeyValueList>
-            {/* Truncated with a copy button. These are identifiers to
-                compare and paste, never to read: at 43 and 44 characters
-                they were the widest thing on the certificate and pushed
-                the whole row to the edge of the card.
+          {/* Mirrors certificateImage.ts's canvas layout zone for zone --
+              letterhead, title, recipient, exam, result, verification,
+              attestation -- so the page and the downloaded file read as
+              the same document. Changing one without the other is the
+              bug this structure exists to prevent. */}
+          <div className="certificate-sheet">
+            <div className="certificate-letterhead">
+              {brandLogoUrl(brand?.brandLogoUri) && (
+                /* On a white chip for the same reason the canvas uses one:
+                   a creator's logo may be white (it has to work on dark
+                   surfaces elsewhere) and would vanish into the parchment. */
+                <span className="certificate-logo-chip">
+                  <img src={brandLogoUrl(brand?.brandLogoUri) ?? undefined} alt="" />
+                </span>
+              )}
+              <span className="certificate-brand-mark">{brand?.brandName?.trim() || "DecExam"}</span>
+            </div>
 
-                The *downloaded* certificate is unaffected -- it is drawn
-                on a canvas in certificateImage.ts, not captured from this
-                DOM, so the PNG/JPEG still carries both IDs in full, which
-                is what makes the file independently verifiable. */}
-            <KeyValueRow label="Test ID">
-              <CopyableMono value={sessionPda.toBase58()} />
-            </KeyValueRow>
-            <KeyValueRow label="Candidate">
-              <CopyableMono value={candidatePubkey.toBase58()} />
-            </KeyValueRow>
-            {/* toLocaleString() gave "9/4/2026, 12:19:15 PM": ambiguous
-                day/month outside the US, and second-precision nobody
-                needs on a certificate. */}
-            <KeyValueRow label="Issued">{formatExamDateTime(certificate.issuedAt.toNumber())}</KeyValueRow>
-          </KeyValueList>
-          <div className="certificate-brand">
-            <p className="certificate-brand-name">DecExam</p>
-            <p className="certificate-brand-tagline">Decentralized exams, verified on-chain.</p>
+            <p className="certificate-eyebrow">Certificate of Completion</p>
+            <hr className="certificate-title-rule" />
+
+            <p className="certificate-preamble">This is to certify that</p>
+            <h2 className="certificate-name">{registration.name}</h2>
+            <hr className="certificate-name-rule" />
+            <p className="certificate-roll">Roll No. {displayRoll(registration.rollNumber, rollLabelMap)}</p>
+
+            {/* What the certificate actually certifies. Rendered only when
+                the session account is still readable -- see the effect
+                above -- since a certificate outlives its session. */}
+            {testName && (
+              <>
+                <p className="certificate-context">has successfully completed</p>
+                <p className="certificate-test-name">{testName}</p>
+              </>
+            )}
+
+            <div className="certificate-result">
+              <div className="certificate-result-cell">
+                <span className="certificate-result-label">Score</span>
+                <span className="certificate-result-value">
+                  {certificate.score}/{certificate.questionCount}
+                </span>
+              </div>
+              <div className="certificate-result-cell">
+                <span className="certificate-result-label">Percentage</span>
+                <span className="certificate-result-value">{percent}%</span>
+              </div>
+              {grade && (
+                <div className="certificate-result-cell">
+                  <span className="certificate-result-label">Grade</span>
+                  <span className="certificate-result-value certificate-result-grade">{grade.grade}</span>
+                  <span className="certificate-result-sub">{grade.label}</span>
+                </div>
+              )}
+            </div>
+
+            <div className="certificate-verify">
+              <div className="certificate-verify-ids">
+                <KeyValueList>
+                  {/* Truncated with a copy button. These are identifiers to
+                      compare and paste, never to read: at 43 and 44 characters
+                      they were the widest thing on the certificate and pushed
+                      the whole row to the edge of the card.
+
+                      The *downloaded* certificate is unaffected -- it is drawn
+                      on a canvas in certificateImage.ts, not captured from this
+                      DOM, so the PNG/JPEG still carries both IDs in full, which
+                      is what makes the file independently verifiable. */}
+                  <KeyValueRow label="Test ID">
+                    <CopyableMono value={sessionPda.toBase58()} />
+                  </KeyValueRow>
+                  <KeyValueRow label="Candidate">
+                    <CopyableMono value={candidatePubkey.toBase58()} />
+                  </KeyValueRow>
+                  {/* toLocaleString() gave "9/4/2026, 12:19:15 PM": ambiguous
+                      day/month outside the US, and second-precision nobody
+                      needs on a certificate. */}
+                  <KeyValueRow label="Issued">{formatExamDateTime(certificate.issuedAt.toNumber())}</KeyValueRow>
+                </KeyValueList>
+              </div>
+              {qr && verifyUrl && (
+                <figure className="certificate-qr">
+                  {/* One path for the whole code rather than a rect per
+                      module -- a version-6 code is 41x41, so this would
+                      otherwise be ~800 DOM nodes. */}
+                  <svg viewBox={`0 0 ${qrViewBoxSize(qr)} ${qrViewBoxSize(qr)}`} role="img" aria-label="QR code linking to this certificate">
+                    <rect width={qrViewBoxSize(qr)} height={qrViewBoxSize(qr)} fill="#fff" />
+                    <path d={qrSvgPath(qr)} fill="currentColor" />
+                  </svg>
+                  <figcaption>Scan to verify</figcaption>
+                </figure>
+              )}
+            </div>
+
+            <div className="certificate-attestation">
+              <div className="certificate-signature">
+                <hr />
+                <span className="certificate-signature-caption">Authorised Signatory</span>
+                <span className="certificate-signature-value">{brand?.brandName?.trim() || "DecExam"}</span>
+              </div>
+              <div className="certificate-seal" aria-hidden="true">
+                <span>Verified</span>
+                <span>On-chain</span>
+              </div>
+              <div className="certificate-signature">
+                <hr />
+                <span className="certificate-signature-caption">Date of Issue</span>
+                <span className="certificate-signature-value">
+                  {formatExamDateTime(certificate.issuedAt.toNumber())}
+                </span>
+              </div>
+            </div>
+
+            <p className="certificate-footer">Issued and verified on the Solana blockchain &middot; DecExam</p>
           </div>
-          {/* Centred: everything else inside `.certificate` is centred
-              (the card sets `text-align: center`), but `.row` is a flex
-              container and defaults to flex-start, so the buttons alone
-              hung off the left edge. */}
+
           <div className="row wrap certificate-actions">
             <button type="button" disabled={!!downloading} onClick={() => handleDownload("png")}>
               {downloading === "png" ? "Rendering..." : "Download certificate (PNG)"}

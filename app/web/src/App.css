@@ -1,4 +1,45 @@
 /* ---------------------------------------------------------------------- */
+/* Fonts                                                                   */
+/* ---------------------------------------------------------------------- */
+
+/*
+ * Playfair Display is self-hosted, unlike Inter/JetBrains Mono which come
+ * from Google Fonts in index.html. It is the certificate's display face,
+ * and the certificate is also drawn to a canvas (certificateImage.ts) and
+ * downloaded as a file -- canvas silently substitutes a fallback for a
+ * font that has not loaded, and because that layout centres text off
+ * `measureText`, a substitution shifts positions rather than just looking
+ * different. Serving the file from our own origin removes the third-party
+ * request that could fail or be blocked and make a student's certificate
+ * render differently from everyone else's.
+ *
+ * Latin subset only, variable weight. `font-display: block` (not swap):
+ * a brief invisible pass is better here than rendering a certificate in
+ * the fallback face and reflowing it a moment later.
+ *
+ * SIL Open Font License 1.1 -- see src/assets/fonts/OFL.txt.
+ */
+@font-face {
+  font-family: "Playfair Display";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: block;
+  src: url("./assets/fonts/playfair-display-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Playfair Display";
+  font-style: italic;
+  font-weight: 400 500;
+  font-display: block;
+  src: url("./assets/fonts/playfair-display-latin-italic.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* ---------------------------------------------------------------------- */
 /* Design tokens                                                          */
 /* ---------------------------------------------------------------------- */
 
@@ -18,6 +59,11 @@
 
   --accent: #e0b354;
   --accent-2: #c49942;
+  /* Gold dark enough to set text in. --accent/--accent-2 are decorative
+     only: on the app's own cream grounds they measure 1.8:1 and 2.5:1,
+     which fails even the 3:1 large-text floor. Use those for rules, fills
+     and seals; use this when gold has to be readable. */
+  --accent-ink: #8a6a20;
   --accent-gradient: linear-gradient(135deg, var(--accent), var(--accent-2));
   --accent-soft: rgba(224, 179, 84, 0.15);
   --accent-border: rgba(224, 179, 84, 0.4);
@@ -83,6 +129,7 @@
   --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.5) inset, 0 10px 30px -20px rgba(15, 23, 42, 0.16);
   --shadow-pop: 0 20px 50px -20px rgba(15, 23, 42, 0.24);
 
+  --font-serif: "Playfair Display", Georgia, "Times New Roman", serif;
   --font-sans: "Inter", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
@@ -2664,93 +2711,302 @@ ul.log li:first-child {
   }
 }
 
-/* ---------------------------------------------------------------------- */
-/* Certificate (Certificate page)                                         */
-/* ---------------------------------------------------------------------- */
-
+/*
+ * The on-screen certificate, deliberately the same document as the
+ * downloadable one drawn in certificateImage.ts: parchment ground, ruled
+ * gold frame, serif display type, seal and signature line. The two lived
+ * apart for a while (this card went light while the canvas stayed
+ * near-black) and a student downloaded something they had never seen.
+ * Zone names here match the comment blocks in that file; change them
+ * together.
+ */
 .certificate {
   position: relative;
-  text-align: center;
-  padding: 32px 24px;
+  padding: var(--space-tight);
   border: 1px solid var(--accent-border);
-  background: linear-gradient(180deg, var(--accent-soft) 0%, var(--surface) 45%);
+  background: var(--surface-2);
   overflow: hidden;
 }
 
-.certificate-ornament {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: var(--accent-gradient);
-  opacity: 0.06;
-  mask: radial-gradient(120px 120px at 0% 0%, black, transparent), radial-gradient(120px 120px at 100% 0%, black, transparent);
-  -webkit-mask: radial-gradient(120px 120px at 0% 0%, black, transparent),
-    radial-gradient(120px 120px at 100% 0%, black, transparent);
+/* The ruled frame. Two rules rather than one -- a single border reads as
+   a UI card; a heavy rule with a hairline inside it reads as engraving. */
+.certificate-sheet {
+  position: relative;
+  text-align: center;
+  padding: clamp(20px, 4vw, 44px) clamp(16px, 3.5vw, 40px);
+  border: 3px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: #faf7f0;
+  box-shadow: inset 0 0 0 1.5px var(--accent-border);
+}
+
+.certificate-letterhead {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-compact);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-lg);
+}
+
+/* White chip for the same reason the canvas draws one: a creator's logo
+   may legitimately be white (it has to survive dark surfaces elsewhere)
+   and would otherwise disappear into the parchment. */
+.certificate-logo-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.certificate-logo-chip img {
+  display: block;
+  height: 38px;
+  width: auto;
+  max-width: 150px;
+  object-fit: contain;
+}
+
+.certificate-brand-mark {
+  font-family: var(--font-serif);
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--text);
 }
 
 .certificate-eyebrow {
-  margin: 0 0 4px;
-  font-size: 0.76rem;
-  font-weight: 650;
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.12em;
-  color: var(--accent-2);
+  letter-spacing: 0.28em;
+  /* The tracking above adds a trailing gap after the last letter, which
+     visually pulls centred text left. */
+  text-indent: 0.28em;
+  color: var(--accent-ink);
+}
+
+.certificate-title-rule {
+  width: 160px;
+  margin: var(--space-tight) auto 0;
+  border: 0;
+  border-top: 2px solid var(--accent);
+}
+
+.certificate-preamble {
+  margin: var(--space-lg) 0 0;
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: var(--text-base);
+  color: var(--text-faint);
 }
 
 .certificate-name {
-  margin: 0 0 4px;
-  font-size: 1.6rem;
+  margin: var(--space-tight) 0 0;
+  font-family: var(--font-serif);
+  font-size: var(--text-xl);
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--text);
+  overflow-wrap: anywhere;
 }
 
-.certificate .score-hero {
-  justify-content: center;
-  margin: 18px 0;
+.certificate-name-rule {
+  width: min(560px, 90%);
+  margin: var(--space-compact) auto 0;
+  border: 0;
+  border-top: 1px solid var(--border);
 }
 
-.certificate .kv-list {
-  text-align: left;
+.certificate-roll {
+  margin: var(--space-tight) 0 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
 }
 
 /* "has successfully completed" -- the connective line between the
    candidate and the exam they passed. Deliberately quiet: it is grammar,
    not information. */
 .certificate-context {
-  margin: 14px 0 2px;
-  font-size: var(--text-xs);
+  margin: var(--space-md) 0 0;
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: var(--text-base);
   color: var(--text-faint);
 }
 
 /* The exam's name. Second only to the candidate's name in the document's
    hierarchy -- these are the two things a certificate exists to state. */
 .certificate-test-name {
-  margin: 0;
-  font-size: 1.15rem;
+  margin: var(--space-micro) 0 0;
+  font-family: var(--font-serif);
+  font-size: var(--text-lg);
   font-weight: 700;
-  letter-spacing: -0.01em;
   color: var(--text);
   overflow-wrap: anywhere;
 }
 
-.certificate-brand {
-  margin-top: 20px;
-  padding-top: 16px;
-  border-top: 1px dashed var(--border);
+/* Result: score / percentage / grade, as one ruled panel. */
+.certificate-result {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  margin: var(--space-lg) auto 0;
+  max-width: 620px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
 }
 
-.certificate-brand-name {
+.certificate-result-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  flex: 1 1 120px;
+  padding: var(--space-compact) var(--space-tight);
+}
+
+.certificate-result-cell + .certificate-result-cell {
+  border-left: 1px solid var(--accent-border);
+}
+
+.certificate-result-label {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  text-indent: 0.14em;
+  color: var(--text-faint);
+}
+
+.certificate-result-value {
+  font-family: var(--font-serif);
+  font-size: var(--text-lg);
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--text);
+}
+
+.certificate-result-grade {
+  color: var(--accent-ink);
+}
+
+.certificate-result-sub {
+  font-size: var(--text-xs);
+  color: var(--text-faint);
+}
+
+/* Verification: the on-chain identifiers beside the QR. */
+.certificate-verify {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: var(--space-lg);
+  margin-top: var(--space-lg);
+  text-align: left;
+}
+
+.certificate-verify-ids {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.certificate-qr {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
   margin: 0;
-  font-weight: 750;
-  font-size: 1.05rem;
-  letter-spacing: -0.02em;
-  background: var(--accent-gradient);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
 }
 
-.certificate-brand-tagline {
-  margin: 2px 0 0;
-  font-size: 0.78rem;
+.certificate-qr svg {
+  width: 116px;
+  height: 116px;
+  display: block;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  color: var(--text);
+}
+
+.certificate-qr figcaption {
+  font-size: var(--text-xs);
+  color: var(--text-faint);
+}
+
+/* Attestation: signature line, seal, date line. */
+.certificate-attestation {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-md);
+  margin-top: var(--space-xl);
+}
+
+.certificate-signature {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.certificate-signature hr {
+  width: 100%;
+  margin: 0 0 6px;
+  border: 0;
+  border-top: 1.5px solid var(--border-strong);
+}
+
+.certificate-signature-caption {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  text-indent: 0.12em;
+  color: var(--text-faint);
+}
+
+.certificate-signature-value {
+  font-family: var(--font-serif);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* The impressed seal. A scalloped edge would need an SVG; a double ring
+   in the same gold reads the same way at this size and costs nothing. */
+.certificate-seal {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  width: 92px;
+  height: 92px;
+  border-radius: 50%;
+  border: 2.5px solid var(--accent);
+  box-shadow: inset 0 0 0 5px var(--surface-2), inset 0 0 0 6.5px var(--accent-2);
+  background: var(--accent-soft);
+  font-size: 0.6rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  text-indent: 0.1em;
+  color: var(--accent-ink);
+}
+
+.certificate-footer {
+  margin: var(--space-lg) 0 0;
+  padding-top: var(--space-compact);
+  border-top: 1px solid var(--border);
+  font-size: var(--text-xs);
   color: var(--text-faint);
 }
 
@@ -5784,6 +6040,35 @@ a.next-test-link:hover .next-test-cta {
     -webkit-print-color-adjust: exact;
   }
 
+  /* The certificate, printed straight from the page rather than
+     downloaded. The card chrome around it is app furniture; the sheet
+     inside it is the document, so the card collapses to nothing and the
+     sheet keeps its frame. Landscape, because the canvas version is A4
+     landscape and the two should still match on paper.
+
+     Same print-colour reasoning as the brand logo above: the gold frame,
+     the seal and the parchment ground are the whole design, and Chrome's
+     economy mode would drop all three. */
+  .certificate {
+    padding: 0 !important;
+    border: 0 !important;
+    background: none !important;
+    box-shadow: none !important;
+  }
+
+  .certificate-sheet,
+  .certificate-result,
+  .certificate-seal,
+  .certificate-logo-chip,
+  .certificate-qr svg {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  .certificate-sheet {
+    page-break-inside: avoid;
+  }
+
   .print-sheet .sheet-stats {
     /* Four across on A4 -- `auto-fit` against a print viewport otherwise
        produces a single very wide row of eight. */
@@ -6130,13 +6415,13 @@ a.next-test-link:hover .next-test-cta {
 
 /*
  * CreatorRegister.tsx / CreatorDashboard.tsx -- a creator's uploaded
- * brand logo previewed on BOTH backgrounds it will actually render
- * against: certificateImage.ts's near-black canvas and
- * ClassResultSheet.tsx's white printed sheet. A single-background
- * preview would hide the single most common real failure here -- a
- * logo that's invisible against one of the two (dark ink on transparent
- * disappears on the certificate; white-on-transparent disappears on the
- * result sheet).
+ * brand logo previewed against the background it actually renders on.
+ *
+ * This was two chips, dark and light, back when certificateImage.ts drew
+ * a near-black canvas. The certificate is now a light document that sets
+ * the logo on a white chip (for exactly this reason: so a white logo
+ * survives), and ClassResultSheet.tsx's printed sheet is white too -- so
+ * both surfaces are white and a dark preview would misrepresent both.
  */
 .brand-logo-previews {
   display: flex;
@@ -6162,10 +6447,6 @@ a.next-test-link:hover .next-test-cta {
   object-fit: contain;
 }
 
-.brand-logo-preview-chip--dark {
-  background: #08090d;
-}
-
 .brand-logo-preview-chip--light {
   background: #ffffff;
 }
@@ -6173,10 +6454,6 @@ a.next-test-link:hover .next-test-cta {
 .brand-logo-preview-caption {
   font-size: var(--text-xs);
   color: var(--text-faint);
-}
-
-.brand-logo-preview-chip--dark .brand-logo-preview-caption {
-  color: rgba(255, 255, 255, 0.55);
 }
 
 .blog-form-editor {

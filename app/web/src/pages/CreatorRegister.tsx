@@ -314,13 +314,14 @@ export default function CreatorRegister() {
                     white-on-transparent can vanish on the result sheet. */}
                 <p className="hint">Your logo appears on a dark certificate and a white printed sheet -- check both:</p>
                 <div className="brand-logo-previews">
-                  <div className="brand-logo-preview-chip brand-logo-preview-chip--dark">
-                    <img src={brandLogoUrl(brandLogoUri) ?? undefined} alt="" />
-                    <span className="brand-logo-preview-caption">On certificates</span>
-                  </div>
+                  {/* One preview, not two. This used to show the logo on
+                      black as well, because the certificate was drawn on a
+                      near-black canvas. The certificate is now a light
+                      document and sets the logo on a white chip, so white
+                      is the only background it actually renders against. */}
                   <div className="brand-logo-preview-chip brand-logo-preview-chip--light">
                     <img src={brandLogoUrl(brandLogoUri) ?? undefined} alt="" />
-                    <span className="brand-logo-preview-caption">On result sheets</span>
+                    <span className="brand-logo-preview-caption">On certificates and result sheets</span>
                   </div>
                 </div>
                 <button type="button" className="btn-danger-ghost" onClick={removeLogo}>
