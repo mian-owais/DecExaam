@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { PublicKey } from "@solana/web3.js";
 import Badge from "../components/Badge";
@@ -22,13 +22,35 @@ import { cached } from "../chainCache";
 import type { CertificateAccount } from "../hooks";
 import { displayRoll, fetchRollLabels, resolveRollInput, type RollLabelMap } from "../rollLabels";
 import { qrMatrix, qrSvgPath, qrViewBoxSize } from "../qrCode";
+import { buildCertificateVerifyUrl, parseCertificateLink } from "../certificateLink";
+import { decodeQrFromImage } from "../qrDecode";
+
+// Pulls in jsQR and the camera loop only when someone actually scans --
+// most visitors to this page never do.
+const QrScanner = lazy(() => import("../components/QrScanner"));
+
+/**
+ * Outcomes of verifying, and only of verifying. Camera failures live in
+ * QrScanner's own local state -- folding them in here lets the panel
+ * render a camera error after the scanner has already closed.
+ *
+ * `sessionPda` and `roll` are safe to render: they reached here only by
+ * passing certificateLink.ts's base58 and roll-label alphabets. Nothing
+ * else from a scanned payload is ever shown.
+ */
+/** Refused before extractCertificatePda, which buffers the whole file. Matches questionImage.ts's own input cap. */
+const MAX_VERIFY_FILE_BYTES = 20 * 1024 * 1024;
 
 type VerifyState =
   | { status: "idle" }
   | { status: "checking" }
-  | { status: "no-metadata" }
+  | { status: "unreadable" }
   | { status: "invalid-pda" }
   | { status: "not-found"; pdaText: string }
+  | { status: "qr-not-decexam" }
+  | { status: "roll-unknown"; roll: string }
+  | { status: "no-certificate"; roll: string; registered: boolean }
+  | { status: "resolve-failed" }
   | {
       status: "verified";
       certificate: CertificateAccount;
@@ -68,6 +90,7 @@ export default function CertificatePage() {
   // on-screen card now shows the creator's letterhead too -- the card and
   // the downloaded file are meant to be the same document.
   const [brand, setBrand] = useState<CreatorBrand | null>(null);
+  const [scanOpen, setScanOpen] = useState(false);
 
   useEffect(() => {
     if (!sessionPda) return;
@@ -179,9 +202,11 @@ export default function CertificatePage() {
    */
   const verifyUrl =
     sessionPda && registration
-      ? `${window.location.origin}/session/${sessionPda.toBase58()}/certificate?roll=${encodeURIComponent(
+      ? buildCertificateVerifyUrl(
+          window.location.origin,
+          sessionPda.toBase58(),
           displayRoll(registration.rollNumber, rollLabelMap)
-        )}`
+        )
       : null;
 
   const qr = useMemo(() => (verifyUrl ? qrMatrix(verifyUrl) : null), [verifyUrl]);
@@ -225,29 +250,30 @@ export default function CertificatePage() {
     }
   };
 
-  const handleVerifyFile = async (file: File) => {
-    setVerify({ status: "checking" });
+  /**
+   * Everything after "we have a certificate address": fetch it, then
+   * best-effort enrich it with a name, test and brand. Shared by all
+   * three ways in -- an embedded address in a downloaded file, a QR
+   * decoded from a photo, and a live camera scan -- so a certificate
+   * verifies identically however it arrived.
+   */
+  const verifyCertificateAddress = async (certPda: PublicKey, pdaText: string, rollHint?: number) => {
+    let cert: CertificateAccount;
     try {
-      const pdaText = await extractCertificatePda(file);
-      if (!pdaText) {
-        setVerify({ status: "no-metadata" });
-        return;
-      }
-      let certPda: PublicKey;
-      try {
-        certPda = new PublicKey(pdaText);
-      } catch {
-        setVerify({ status: "invalid-pda" });
-        return;
-      }
-
-      let cert: CertificateAccount;
-      try {
-        cert = (await readOnlyProgram.account.certificate.fetch(certPda)) as unknown as CertificateAccount;
-      } catch {
+      cert = (await readOnlyProgram.account.certificate.fetch(certPda)) as unknown as CertificateAccount;
+    } catch (err) {
+      // Anchor throws a plain Error for a genuinely absent account, which
+      // is a real answer ("no such certificate"), while an RPC or network
+      // failure means we simply don't know. Same discrimination as
+      // rollNumber.ts's fetchRegistrationOrThrow -- without it, an
+      // offline phone confidently reports a valid certificate as forged.
+      if (err instanceof Error && /does not exist/i.test(err.message)) {
         setVerify({ status: "not-found", pdaText });
-        return;
+      } else {
+        setVerify({ status: "resolve-failed" });
       }
+      return;
+    }
 
       // Best-effort: re-derive every registered student's identity for this
       // certificate's session and see which one matches the certificate's
@@ -282,17 +308,30 @@ export default function CertificatePage() {
         // was opened for -- "verify" accepts any certificate from any test,
         // so its roll labels have to be fetched fresh here rather than
         // reused from the page-level `rollLabelMap` state.
-        const [roster, labels] = await Promise.all([
-          listRegistrations(cert.testSession),
-          fetchRollLabels(cert.testSession).catch(() => ({}) as RollLabelMap),
-        ]);
-        for (const entry of roster) {
-          const kp = await deriveStudentKeypair(cert.testSession, entry.rollNumber);
+        const labels = await fetchRollLabels(cert.testSession).catch(() => ({}) as RollLabelMap);
+        if (rollHint !== undefined) {
+          // The QR already told us the roll, so confirm that one rather
+          // than deriving a keypair for every student on the roster --
+          // that scan is ~150 SHA-256 + ed25519 derivations for a class
+          // of 150, and it runs while someone stares at "Checking...".
+          const kp = await deriveStudentKeypair(cert.testSession, rollHint);
           if (kp.publicKey.equals(cert.candidate)) {
-            resolvedName = entry.name;
-            resolvedRoll = entry.rollNumber;
-            resolvedDisplayRoll = displayRoll(entry.rollNumber, labels);
-            break;
+            const entry = await fetchRegistration(cert.testSession, rollHint);
+            resolvedName = entry?.name ?? null;
+            resolvedRoll = rollHint;
+            resolvedDisplayRoll = displayRoll(rollHint, labels);
+          }
+        }
+        if (resolvedRoll === null) {
+          const roster = await listRegistrations(cert.testSession);
+          for (const entry of roster) {
+            const kp = await deriveStudentKeypair(cert.testSession, entry.rollNumber);
+            if (kp.publicKey.equals(cert.candidate)) {
+              resolvedName = entry.name;
+              resolvedRoll = entry.rollNumber;
+              resolvedDisplayRoll = displayRoll(entry.rollNumber, labels);
+              break;
+            }
           }
         }
       } catch {
@@ -322,9 +361,109 @@ export default function CertificatePage() {
         resolvedTestName,
         resolvedBrandName,
       });
+  };
+
+  /**
+   * A decoded QR payload -> a verified certificate.
+   *
+   * The payload is untrusted: it came off a piece of paper anyone could
+   * have printed. It is parsed for identifiers and nothing else -- never
+   * navigated to, never rendered, and never echoed back in an error,
+   * which would turn this panel into a phishing surface.
+   */
+  const verifyFromQrPayload = async (payload: string) => {
+    setVerify({ status: "checking" });
+    const link = parseCertificateLink(payload);
+    if (!link) {
+      setVerify({ status: "qr-not-decexam" });
+      return;
+    }
+
+    let linkSession: PublicKey;
+    try {
+      linkSession = new PublicKey(link.sessionPda);
+    } catch {
+      setVerify({ status: "qr-not-decexam" });
+      return;
+    }
+
+    try {
+      // The QR carries the *display* roll, which may be a creator-assigned
+      // label like "9A-07" rather than the number identity derives from.
+      // A plain number resolves with no network at all; only a label
+      // needs the map, and this cache key is byte-identical to the one
+      // the page itself already uses, so scanning this page's own
+      // certificate costs nothing extra.
+      let roll = resolveRollInput(link.roll, null);
+      if (roll === null) {
+        const labels = await cached(`roll-labels:${link.sessionPda}`, 30_000, () => fetchRollLabels(linkSession));
+        roll = resolveRollInput(link.roll, labels);
+      }
+      if (roll === null) {
+        setVerify({ status: "roll-unknown", roll: link.roll });
+        return;
+      }
+
+      const kp = await deriveStudentKeypair(linkSession, roll);
+      const certAddress = certificatePda(linkSession, kp.publicKey);
+      const registration = await fetchRegistration(linkSession, roll);
+      try {
+        await readOnlyProgram.account.certificate.fetch(certAddress);
+      } catch (err) {
+        if (err instanceof Error && /does not exist/i.test(err.message)) {
+          setVerify({ status: "no-certificate", roll: link.roll, registered: !!registration });
+          return;
+        }
+        setVerify({ status: "resolve-failed" });
+        return;
+      }
+      await verifyCertificateAddress(certAddress, certAddress.toBase58(), roll);
     } catch (err) {
       log(`error: ${describeError(err)}`);
-      setVerify({ status: "idle" });
+      setVerify({ status: "resolve-failed" });
+    }
+  };
+
+  /**
+   * One control for both kinds of image.
+   *
+   * A pristine download carries its certificate address spliced into the
+   * file's bytes. A photo, scan or photocopy of a printout does not --
+   * printing strips it -- so the QR is the fallback, and the only reason
+   * a printed certificate is verifiable at all.
+   */
+  const handleVerifyFile = async (file: File) => {
+    setVerify({ status: "checking" });
+    try {
+      // Checked before extractCertificatePda, which buffers the whole
+      // file into memory.
+      if (file.size > MAX_VERIFY_FILE_BYTES) {
+        setVerify({ status: "unreadable" });
+        return;
+      }
+
+      const pdaText = await extractCertificatePda(file);
+      if (pdaText) {
+        let certPda: PublicKey;
+        try {
+          certPda = new PublicKey(pdaText);
+        } catch {
+          setVerify({ status: "invalid-pda" });
+          return;
+        }
+        await verifyCertificateAddress(certPda, pdaText);
+        return;
+      }
+
+      const payload = await decodeQrFromImage(file);
+      if (!payload) {
+        setVerify({ status: "unreadable" });
+        return;
+      }
+      await verifyFromQrPayload(payload);
+    } catch (err) {
+      log(`error: ${describeError(err)}`);
+      setVerify({ status: "resolve-failed" });
     }
   };
 
@@ -512,29 +651,78 @@ export default function CertificatePage() {
       <section className="card">
         <h2>Verify a certificate</h2>
         <p className="hint">
-          Upload a certificate downloaded from this app (PNG or JPEG). The on-chain certificate address is embedded
-          in the file itself, so this works for any candidate's certificate from any test -- not just the one
-          above -- and verification re-fetches the account directly from the chain rather than trusting the image.
+          Upload a certificate downloaded from this app, or a photo of a printed one, or scan its QR code with a
+          camera. Works for any candidate's certificate from any test, not just the one above. A downloaded file
+          carries its certificate address in its own bytes; printing strips that, so a photo is read from the
+          printed QR code instead. Either way the account is re-fetched from the chain rather than trusted from
+          the image.
         </p>
-        <input
-          className="file-input"
-          type="file"
-          accept="image/png,image/jpeg"
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            if (file) handleVerifyFile(file);
-            e.target.value = "";
-          }}
-        />
+        <div className="row wrap verify-inputs">
+          {/* Deliberately still png/jpeg rather than image/*: iOS Safari
+              transcodes HEIC to JPEG on upload precisely because JPEG is
+              named here. Widening it would hand desktop browsers a HEIC
+              that createImageBitmap can't decode. */}
+          <input
+            className="file-input"
+            type="file"
+            accept="image/png,image/jpeg"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) handleVerifyFile(file);
+              e.target.value = "";
+            }}
+          />
+          <button type="button" onClick={() => setScanOpen(true)}>
+            Scan with camera
+          </button>
+        </div>
+
+        {/* Mounted only while scanning, never with an `open` prop -- see
+            QrScanner's own comment on why closing must be unmounting. */}
+        {scanOpen && (
+          <Suspense fallback={null}>
+            <QrScanner
+              onClose={() => setScanOpen(false)}
+              onResult={(payload) => {
+                setScanOpen(false);
+                void verifyFromQrPayload(payload);
+              }}
+            />
+          </Suspense>
+        )}
 
         {verify.status === "checking" && (
           <p className="hint" style={{ marginTop: 12 }}>
             Checking...
           </p>
         )}
-        {verify.status === "no-metadata" && (
+        {verify.status === "unreadable" && (
           <p className="hint error" style={{ marginTop: 12 }}>
-            This doesn't look like a DecExam certificate -- no embedded verification data was found in the file.
+            Couldn't read this image -- it carries no embedded verification data, and no QR code we could decode.
+            If it's a photo of a printed certificate, try a sharper, straight-on shot with the whole QR square in
+            frame.
+          </p>
+        )}
+        {verify.status === "qr-not-decexam" && (
+          <p className="hint error" style={{ marginTop: 12 }}>
+            That QR code isn't a DecExam certificate link.
+          </p>
+        )}
+        {verify.status === "roll-unknown" && (
+          <p className="hint error" style={{ marginTop: 12 }}>
+            This QR points at roll number {verify.roll}, which isn't registered for that test.
+          </p>
+        )}
+        {verify.status === "no-certificate" && (
+          <p className="hint error" style={{ marginTop: 12 }}>
+            {verify.registered
+              ? `No certificate has been issued yet for roll number ${verify.roll} on that test.`
+              : `Roll number ${verify.roll} isn't registered for that test.`}
+          </p>
+        )}
+        {verify.status === "resolve-failed" && (
+          <p className="hint error" style={{ marginTop: 12 }}>
+            Couldn't reach the chain to check this certificate. Check your connection and try again.
           </p>
         )}
         {verify.status === "invalid-pda" && (

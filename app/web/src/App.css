@@ -6485,3 +6485,45 @@ a.next-test-link:hover .next-test-cta {
   max-height: 460px;
   overflow-y: auto;
 }
+
+/* ---------------------------------------------------------------------- */
+/* QR scanner (Verify a certificate)                                      */
+/* ---------------------------------------------------------------------- */
+
+.verify-inputs {
+  align-items: center;
+  gap: var(--space-compact);
+}
+
+.qr-scanner-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--nav-bg);
+}
+
+.qr-scanner-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* A framing guide, not a crop -- decoding runs on the whole frame, so a
+   code slightly outside these corners still reads. It exists to get
+   people to hold the certificate at a sensible distance. */
+.qr-scanner-reticle {
+  position: absolute;
+  inset: 12%;
+  border: 2px solid var(--accent);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 0 0 100vmax rgba(18, 27, 43, 0.35);
+  pointer-events: none;
+}
+
+.qr-scanner-status {
+  margin: var(--space-compact) 0 0;
+  text-align: center;
+}

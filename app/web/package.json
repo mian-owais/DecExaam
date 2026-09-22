@@ -25,6 +25,7 @@
     "dompurify": "^3.4.14",
     "drizzle-orm": "^0.45.2",
     "jsonwebtoken": "^9.0.3",
+    "jsqr": "^1.4.0",
     "marked": "^18.0.11",
     "qrcode-generator": "^2.0.4",
     "react": "^19.2.8",
