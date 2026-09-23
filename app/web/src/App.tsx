@@ -476,6 +476,12 @@ export default function App() {
       >
         <Route path="/session/:pda/results" element={<ResultsPage />} />
         <Route path="/session/:pda/certificate" element={<CertificatePage />} />
+        {/* Same component, no :pda -- CertificatePage treats a missing
+            session as "no specific certificate in mind yet" rather than
+            an error, and renders only its always-available "Verify a
+            certificate" panel (upload, photo, or camera scan). This is
+            the reachable-without-a-link entry point into that panel. */}
+        <Route path="/verify" element={<CertificatePage />} />
       </Route>
       </Route>
       </Routes>

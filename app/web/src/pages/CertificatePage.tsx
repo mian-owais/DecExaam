@@ -467,17 +467,22 @@ export default function CertificatePage() {
     }
   };
 
-  if (!sessionPda) {
-    return (
-      <section className="card">
-        <h2>Certificate</h2>
-        <p className="hint error">that's not a valid test pubkey</p>
-      </section>
-    );
-  }
-
   return (
     <>
+      {/* No :pda at all (reached via /verify, not /session/:pda/certificate)
+          is a real, supported case now, not an error -- someone with no
+          specific certificate in mind still wants to verify one they were
+          handed. An actual malformed :pda in the URL still needs saying,
+          since that one really is a mistake (a bad link, a typo). */}
+      {pda && !sessionPda && (
+        <section className="card">
+          <h2>Certificate</h2>
+          <p className="hint error">that's not a valid test pubkey</p>
+        </section>
+      )}
+
+      {sessionPda && (
+        <>
       <section className="card">
         <h2>Certificate</h2>
         {/* Truncated + copyable, like every other pubkey in the app --
@@ -647,15 +652,17 @@ export default function CertificatePage() {
           </div>
         </section>
       )}
+        </>
+      )}
 
       <section className="card">
         <h2>Verify a certificate</h2>
         <p className="hint">
           Upload a certificate downloaded from this app, or a photo of a printed one, or scan its QR code with a
-          camera. Works for any candidate's certificate from any test, not just the one above. A downloaded file
-          carries its certificate address in its own bytes; printing strips that, so a photo is read from the
-          printed QR code instead. Either way the account is re-fetched from the chain rather than trusted from
-          the image.
+          camera. Works for any candidate's certificate from any test{sessionPda ? ", not just the one above" : ""}.
+          A downloaded file carries its certificate address in its own bytes; printing strips that, so a photo is
+          read from the printed QR code instead. Either way the account is re-fetched from the chain rather than
+          trusted from the image.
         </p>
         <div className="row wrap verify-inputs">
           {/* Deliberately still png/jpeg rather than image/*: iOS Safari

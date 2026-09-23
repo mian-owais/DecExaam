@@ -118,6 +118,15 @@ export default function Layout() {
       <SidebarLink to="/" icon="home" end onNavigate={closeNav}>
         Home
       </SidebarLink>
+      {/* Unconditional -- unlike the rest of this group, verifying a
+          certificate isn't creator/taker/editor-specific, and it needs
+          no session in mind: CertificatePage renders its "Verify a
+          certificate" panel (upload, photo, or camera scan) with no
+          :pda at all. This is what makes that panel reachable from the
+          sidebar rather than only from a link someone was handed. */}
+      <SidebarLink to="/verify" icon="award" onNavigate={closeNav}>
+        Verify certificate
+      </SidebarLink>
       {!isContentRole && isCreator && (
         <SidebarLink to="/create" icon="plus" onNavigate={closeNav}>
           Create test
