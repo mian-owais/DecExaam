@@ -852,6 +852,51 @@ h1 a {
   color: var(--accent);
 }
 
+/* Results/Certificate cross-links for a role-less visitor -- see
+   PublicLayout.tsx's own doc comment on why these exist. Sits between
+   the brand mark and "Back to DecExam", so it reads as this page's own
+   menu rather than site-wide navigation. */
+.public-shell-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.public-shell-nav-link {
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  transition: color 0.15s var(--ease), background 0.15s var(--ease);
+}
+
+.public-shell-nav-link:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+.public-shell-nav-link.active {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+@media (max-width: 640px) {
+  /* Three groups (brand, nav, back) no longer fit one row at phone
+     width -- wrap, and let the nav claim a full row of its own rather
+     than compete with the brand mark and "Back to DecExam" for space. */
+  .public-shell-header {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+
+  .public-shell-nav {
+    order: 1;
+    width: 100%;
+    justify-content: center;
+  }
+}
+
 main {
   display: block;
 }
@@ -1940,6 +1985,7 @@ td a:hover {
   .auth-back-link,
   .public-shell-back,
   .public-shell-brand,
+  .public-shell-nav-link,
   .sidebar-brand h1 a,
   .landing-logo,
   .landing-role-guide-link,
@@ -1948,6 +1994,7 @@ td a:hover {
     display: inline-flex;
     align-items: center;
   }
+
 }
 
 /* ---------------------------------------------------------------------- */
