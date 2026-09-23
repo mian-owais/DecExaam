@@ -118,15 +118,19 @@ export default function Layout() {
       <SidebarLink to="/" icon="home" end onNavigate={closeNav}>
         Home
       </SidebarLink>
-      {/* Unconditional -- unlike the rest of this group, verifying a
-          certificate isn't creator/taker/editor-specific, and it needs
-          no session in mind: CertificatePage renders its "Verify a
-          certificate" panel (upload, photo, or camera scan) with no
-          :pda at all. This is what makes that panel reachable from the
-          sidebar rather than only from a link someone was handed. */}
-      <SidebarLink to="/verify" icon="award" onNavigate={closeNav}>
-        Verify certificate
-      </SidebarLink>
+      {/* The "Test" group below carries the session-scoped Certificate
+          link, but it only renders once there's a session in mind (and
+          never for an editor/admin) -- so a user with no session yet had
+          no Certificate entry at all. This stands in for it in exactly
+          those cases (the complement of that group's own condition), so
+          there is always exactly one, never two. /verify is the same
+          page without a :pda: CertificatePage's upload/photo/camera
+          verify panel needs no session. */}
+      {(isContentRole || !currentSession) && (
+        <SidebarLink to="/verify" icon="award" onNavigate={closeNav}>
+          Certificate
+        </SidebarLink>
+      )}
       {!isContentRole && isCreator && (
         <SidebarLink to="/create" icon="plus" onNavigate={closeNav}>
           Create test
