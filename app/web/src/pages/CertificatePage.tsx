@@ -657,13 +657,6 @@ export default function CertificatePage() {
 
       <section className="card">
         <h2>Verify a certificate</h2>
-        <p className="hint">
-          Upload a certificate downloaded from this app, or a photo of a printed one, or scan its QR code with a
-          camera. Works for any candidate's certificate from any test{sessionPda ? ", not just the one above" : ""}.
-          A downloaded file carries its certificate address in its own bytes; printing strips that, so a photo is
-          read from the printed QR code instead. Either way the account is re-fetched from the chain rather than
-          trusted from the image.
-        </p>
         <div className="row wrap verify-inputs">
           {/* Deliberately still png/jpeg rather than image/*: iOS Safari
               transcodes HEIC to JPEG on upload precisely because JPEG is
