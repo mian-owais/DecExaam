@@ -409,9 +409,17 @@ export function reduceRosterStats(
  */
 export async function fetchSessionRosterStats(
   sessionPda: PublicKey,
-  questionCount?: number
+  questionCount?: number,
+  /**
+   * An already-fetched roster, to skip the getProgramAccounts scan below.
+   * SessionDashboard fetches the roster for its own table and then called
+   * this, which scanned the identical set of accounts a second time on
+   * every load -- and getProgramAccounts is the most expensive call the
+   * app makes. Omit it and the scan happens as before.
+   */
+  knownRoster?: StudentRegistrationAccount[]
 ): Promise<SessionRosterStats> {
-  const roster = await listRegistrations(sessionPda);
+  const roster = knownRoster ?? (await listRegistrations(sessionPda));
   if (roster.length === 0) return reduceRosterStats([], [], questionCount ?? null);
   const candidates = await deriveCandidatePdas(sessionPda, roster);
   const [submissions, certificates] = await Promise.all([

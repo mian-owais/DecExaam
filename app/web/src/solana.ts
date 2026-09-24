@@ -452,21 +452,50 @@ export type DecodedSessionEvent = {
  * `Accounts` structs (as `has_one` or a plain account), even when it's
  * only read, not written. Used by the creator-only audit log (AuditLog.tsx).
  */
+/**
+ * How many signatures the audit walk will actually open.
+ *
+ * This used to ask for 1,000 signatures and then `getTransaction` each one
+ * **serially** -- up to ~1,001 RPC calls on a single page load, enough on
+ * its own to get rate-limited off a free endpoint. The audit view shows
+ * newest-first and nobody pages past the recent history, so the walk is
+ * bounded and the transactions are fetched in small parallel batches
+ * instead of one at a time.
+ */
+const MAX_AUDIT_SIGNATURES = 100;
+const AUDIT_FETCH_CONCURRENCY = 8;
+
 export async function fetchSessionEvents(sessionPda: PublicKey): Promise<DecodedSessionEvent[]> {
   const parser = new anchor.EventParser(PROGRAM_ID, readOnlyProgram.coder);
-  const sigs = await connection.getSignaturesForAddress(sessionPda, { limit: 1000 });
+  const sigs = await connection.getSignaturesForAddress(sessionPda, { limit: MAX_AUDIT_SIGNATURES });
 
-  const events: DecodedSessionEvent[] = [];
-  for (const { signature, blockTime } of sigs) {
-    const tx = await connection.getTransaction(signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
-    const logs = tx?.meta?.logMessages;
-    if (!logs) continue;
-    for (const event of parser.parseLogs(logs)) {
-      events.push({ name: event.name, data: event.data as Record<string, unknown>, signature, blockTime: blockTime ?? null });
+  // Indexed by position so the newest-first order survives the concurrency.
+  // Deliberately NOT `runWithConcurrency` -- that helper returns void and
+  // fires its workers off unawaited, which would hand back an empty array.
+  const perSignature: DecodedSessionEvent[][] = sigs.map(() => []);
+  let next = 0;
+  const worker = async () => {
+    while (next < sigs.length) {
+      const i = next++;
+      const { signature, blockTime } = sigs[i];
+      const tx = await connection
+        .getTransaction(signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 })
+        .catch(() => null);
+      const logs = tx?.meta?.logMessages;
+      if (!logs) continue;
+      for (const event of parser.parseLogs(logs)) {
+        perSignature[i].push({
+          name: event.name,
+          data: event.data as Record<string, unknown>,
+          signature,
+          blockTime: blockTime ?? null,
+        });
+      }
     }
-  }
+  };
+  await Promise.all(Array.from({ length: Math.min(AUDIT_FETCH_CONCURRENCY, sigs.length) }, worker));
   // Signatures come back newest-first; preserve that order for the audit log.
-  return events;
+  return perSignature.flat();
 }
 
 export async function chainTime(): Promise<number> {

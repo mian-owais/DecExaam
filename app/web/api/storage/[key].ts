@@ -103,6 +103,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // the blob store -> "Base URL") as a project env var to skip list()
     // entirely; without it, this falls back to the original list()-based
     // lookup so nothing breaks before that's configured.
+    // Safe to cache forever: `key` is the SHA-256 of the bytes (see
+    // storage.ts's put()), so a given URL can never point at different
+    // content. Without this, Vercel defaults a function response to
+    // `max-age=0, must-revalidate` -- measured live -- so every image view
+    // and every question-paper read re-invoked this function and, on the
+    // list() path below, spent another Advanced Operation. The redirect
+    // itself is what gets cached here; the blob host sets its own headers
+    // on the bytes.
+    res.setHeader("Cache-Control", "public, max-age=31536000, s-maxage=31536000, immutable");
+
     const baseUrl = process.env.BLOB_BASE_URL;
     if (baseUrl) {
       res.redirect(302, `${baseUrl.replace(/\/$/, "")}/${key}`);
@@ -112,6 +122,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const { blobs } = await list({ prefix: key, limit: 1 });
     const match = blobs.find((b) => b.pathname === key);
     if (!match) {
+      // A miss must not be cached for a year -- the blob may simply not
+      // have been written yet.
+      res.setHeader("Cache-Control", "no-store");
       res.status(404).send("not found");
       return;
     }

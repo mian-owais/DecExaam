@@ -168,8 +168,13 @@ export default function RegisterStudents() {
   // credit-expensive call this app makes. It used to run on a raw 4s
   // setInterval that was neither visibility-gated nor paused during a
   // registration batch, so it competed with the batch's own RPC budget for
-  // minutes at a time. 15s, hidden-tab-gated, and off entirely while busy.
-  usePoll(refresh, 15_000, !busy);
+  // minutes at a time. Now hidden-tab-gated, off entirely while busy, and
+  // at 45s rather than 15s: at 15s this was 240 scans/hour while a teacher
+  // merely sat on the page, and nothing here changes except by their own
+  // action. Deliberately NOT routed through cached(): every mutation on
+  // this page awaits refreshNow() to show its own result, and a shared TTL
+  // cache would hand that call stale data right after registering someone.
+  usePoll(refresh, 45_000, !busy);
 
   useEffect(() => {
     if (sessionPda) setResumable(loadPendingBatch(sessionPda));

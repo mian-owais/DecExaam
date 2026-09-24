@@ -124,7 +124,8 @@ export function useValidatorHealth(): boolean | null {
   // that says "connected" or "unreachable" -- nobody is watching it
   // change, and it is mounted on every page in the app, so it was the
   // single most-repeated call in the whole client for a two-word label.
-  useVisiblePoll(check, 60_000, [check]);
+  // 180s: this backs a two-word status pill rendered on every page.
+  useVisiblePoll(check, 180_000, [check]);
 
   return healthy;
 }
@@ -152,7 +153,9 @@ export function useBalance(publicKey: PublicKey | null): number | null {
   // A wallet balance changes when its owner signs something, which they
   // did deliberately and already know about; it does not need re-reading
   // every four seconds -- nor at all while the tab is in the background.
-  useVisiblePoll(refresh, 60_000, [refresh]);
+  // 180s: a balance readout in the topbar. Anything that spends SOL
+  // refreshes it directly, so the poll is only for drift.
+  useVisiblePoll(refresh, 180_000, [refresh]);
 
   return balance;
 }

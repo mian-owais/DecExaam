@@ -32,10 +32,12 @@ export default function NotificationBell() {
   // list on StudentDashboard: they are written server-side by someone else
   // (a teacher approving or rejecting), so fetching once on mount meant the
   // bell silently stayed empty until the page happened to reload. Another
-  // plain Postgres read, so polling it costs no Solana RPC credits. 30s
-  // rather than 15 -- this is an ambient badge, not the thing the student
-  // is watching for.
-  usePoll(refresh, 30_000, !!student);
+  // plain Postgres read, so polling it costs no Solana RPC credits -- this
+  // is an ambient badge, not the thing the student is watching for.
+  // 120s, down from 30s: mounted in the layout, so it ran on every page for
+  // every signed-in student, and at 30s it alone kept Neon's compute from
+  // ever autosuspending.
+  usePoll(refresh, 120_000, !!student);
 
   useEffect(() => {
     if (!open) return;

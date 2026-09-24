@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { describeError, listTestSessions, statusLabel } from "../solana";
+import { cached } from "../chainCache";
 import { useLog } from "../log";
 import PageHeader from "../components/PageHeader";
 import TestCard from "../components/TestCard";
@@ -23,7 +24,9 @@ export default function JoinSession() {
   const [sessions, setSessions] = useState<Row[] | null>(null);
 
   useEffect(() => {
-    listTestSessions()
+    // Same cache key the creator pages use: getProgramAccounts is the
+    // most expensive call the app makes, and this list is identical.
+    cached("sessions", 60_000, listTestSessions)
       .then((all) =>
         setSessions(all.filter((s) => ["created", "unlocked"].includes(statusLabel(s.account.status))))
       )

@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "../../_db.js";
 import { creators, rollLabels, testListings } from "../../../src/db/schema.js";
 import { requireTeacherWallet } from "../../_auth.js";
@@ -67,14 +67,20 @@ async function handleRollLabels(req: VercelRequest, res: VercelResponse, pda: st
       }
     }
 
-    const database = db();
-    for (const e of entries) {
-      const values = { testPda: pda, rollNumber: e.rollNumber, label: e.label, updatedAt: new Date() };
-      await database
-        .insert(rollLabels)
-        .values(values)
-        .onConflictDoUpdate({ target: [rollLabels.testPda, rollLabels.rollNumber], set: values });
-    }
+    // One multi-row upsert, not one round trip per label. This was a
+    // sequential `for (const e of entries) await ...`, so a 100-student
+    // roster meant 100 serialized HTTP round trips to Neon, each holding
+    // the compute awake. `excluded` is the row Postgres would have
+    // inserted, which is how a multi-row ON CONFLICT updates each
+    // conflicting row with its own value rather than one shared literal.
+    const updatedAt = new Date();
+    await db()
+      .insert(rollLabels)
+      .values(entries.map((e) => ({ testPda: pda, rollNumber: e.rollNumber, label: e.label, updatedAt })))
+      .onConflictDoUpdate({
+        target: [rollLabels.testPda, rollLabels.rollNumber],
+        set: { label: sql`excluded.label`, updatedAt },
+      });
     res.status(200).json({ ok: true });
     return;
   }

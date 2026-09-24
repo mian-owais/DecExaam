@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import { PublicKey } from "@solana/web3.js";
 import { useLog } from "../log";
+import { cached } from "../chainCache";
 import {
   describeError,
   fetchSessionEvents,
@@ -75,7 +76,11 @@ export default function AuditLog() {
     setEvents(null);
     if (!sessionPda) return;
     setLoading(true);
-    fetchSessionEvents(sessionPda)
+    // Cached: the walk behind this is ~1 signature list + up to 100
+    // `getTransaction` calls, and a remount (or StrictMode's double
+    // invoke) would otherwise re-pay all of it for data that only
+    // changes when someone transacts against this session.
+    cached(`events:${sessionPda.toBase58()}`, 60_000, () => fetchSessionEvents(sessionPda))
       .then(setEvents)
       .catch((err) => log(`error: ${describeError(err)}`))
       .finally(() => setLoading(false));

@@ -17,9 +17,10 @@ import { useEnsureTeacherSession } from "../teacherAuth";
 import { fetchCreatorBrand, updateCreatorBrand } from "../creatorApi";
 import { uploadBrandLogo, brandLogoUrl, MAX_LOGO_BYTES } from "../brandLogo";
 import { useLog } from "../log";
-import { fetchSessionRosterStats, type SessionRosterStats } from "../rollNumber";
+import { type SessionRosterStats } from "../rollNumber";
+import { buildCreatorRosterStats } from "../history";
 import { cached, invalidate } from "../chainCache";
-import { describeError, listTestSessions, programFor, runWithConcurrency, sessionRoleFor, statusLabel } from "../solana";
+import { describeError, listTestSessions, programFor, sessionRoleFor, statusLabel } from "../solana";
 import type { TestSessionAccount } from "../hooks";
 import { PublicKey } from "@solana/web3.js";
 
@@ -271,23 +272,39 @@ export default function CreatorDashboard() {
         // signer needs to reach the session to approve it, and had no way
         // in before short of being sent the pubkey by hand.
         const mine = all.filter((s) => sessionRoleFor(s.account, publicKey) !== null);
+        // Painted immediately with what the session list already carries
+        // (name, status, start time); stats fill in a moment later without
+        // blocking the table, exactly as before.
         setSessions(mine);
-        // Each session's stats still land independently, as soon as that
-        // one's fetch resolves -- the page never waits on the slowest
-        // session before showing anything, and one failure only marks
-        // that row. runWithConcurrency just caps how many of these
-        // getProgramAccounts-backed fetches are ever in flight at once
-        // (a burst of one per session was tripping RPC rate limits for
-        // creators with a lot of sessions -- see its own doc comment).
-        runWithConcurrency(mine, 4, async (s) => {
-          const key = s.pubkey.toBase58();
-          try {
-            const stat = await fetchSessionRosterStats(s.pubkey, s.account.questionCount);
-            if (!cancelled) setStats((prev) => ({ ...prev, [key]: stat }));
-          } catch {
-            if (!cancelled) setStats((prev) => ({ ...prev, [key]: "error" }));
-          }
-        });
+        // One batched pass instead of a per-session loop. This used to be
+        // `runWithConcurrency(mine, 4, fetchSessionRosterStats)` -- 3 calls
+        // per session, one of them a getProgramAccounts, so 10 tests cost
+        // 31 calls and 11 scans, re-paid every 5 minutes by
+        // useAutoRefresh's reload (this route isn't in NEVER_RELOAD). Home
+        // already solved this with buildCreatorRosterStats, which is flat
+        // regardless of session count; the two pages now agree.
+        //
+        // The tradeoff is that stats land together rather than row by row.
+        // At a flat 2 calls that wait is short, and the concurrency cap
+        // that the old comment justified exists precisely because the old
+        // shape burst one scan per session and tripped RPC rate limits.
+        buildCreatorRosterStats(mine)
+          .then((statsBySession) => {
+            if (cancelled) return;
+            const next: Record<string, SessionRosterStats | "error"> = {};
+            for (const s of mine) {
+              const key = s.pubkey.toBase58();
+              const stat = statsBySession.get(key);
+              if (stat) next[key] = stat;
+            }
+            setStats(next);
+          })
+          .catch(() => {
+            if (cancelled) return;
+            // One batched call means one failure mode: mark every row
+            // rather than leaving them spinning forever.
+            setStats(Object.fromEntries(mine.map((s) => [s.pubkey.toBase58(), "error" as const])));
+          });
       })
       .catch((err) => {
         if (!cancelled) log(`error: failed to load your tests: ${describeError(err)}`);

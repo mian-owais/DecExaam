@@ -108,18 +108,30 @@ export default function SessionDashboard() {
     refreshRoster();
   }, [refreshRoster]);
 
-  const refreshStats = useCallback(() => {
-    if (!sessionPda) return;
-    fetchSessionRosterStats(sessionPda, session?.questionCount)
-      .then(setStats)
-      .catch(() => {
-        // Best-effort -- the hero/metric cards fall back to `roster.length` alone.
-      });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- session is read
-    // for its questionCount only (a fixed value for a given test, never
-    // reassigned after creation); depending on the whole object would
-    // re-fire this on every 6s poll tick instead of just when sessionPda changes.
-  }, [sessionPda]);
+  /**
+   * `knownRoster` skips the getProgramAccounts scan inside
+   * fetchSessionRosterStats. The roster-driven effect below has just
+   * fetched exactly that set of accounts for the table, so without this
+   * every page load scanned the same roster twice on the most
+   * credit-expensive RPC method the app makes. Callers that run after a
+   * mutation pass nothing and re-scan, which is the correct behaviour when
+   * the roster itself may have changed.
+   */
+  const refreshStats = useCallback(
+    (knownRoster?: StudentRegistrationAccount[]) => {
+      if (!sessionPda) return;
+      fetchSessionRosterStats(sessionPda, session?.questionCount, knownRoster)
+        .then(setStats)
+        .catch(() => {
+          // Best-effort -- the hero/metric cards fall back to `roster.length` alone.
+        });
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- session is read
+      // for its questionCount only (a fixed value for a given test, never
+      // reassigned after creation); depending on the whole object would
+      // re-fire this on every 6s poll tick instead of just when sessionPda changes.
+    },
+    [sessionPda]
+  );
 
   // Waits for the roster before running. `roster` is in the dependency list
   // so the stats follow it, but on mount it is still empty -- which fired
@@ -128,7 +140,7 @@ export default function SessionDashboard() {
   // most credit-expensive RPC method the app makes, half of them wasted.
   useEffect(() => {
     if (!rosterLoaded) return;
-    refreshStats();
+    refreshStats(roster);
   }, [refreshStats, roster, rosterLoaded]);
 
   const handleCopyPda = () => {

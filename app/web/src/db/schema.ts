@@ -1,4 +1,4 @@
-import { pgTable, text, timestamp, uuid, integer, jsonb, uniqueIndex } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, uuid, integer, jsonb, index, uniqueIndex } from "drizzle-orm/pg-core";
 import type { IdType } from "../idFormat.js";
 import type { Tier } from "../pricingRules.js";
 
@@ -205,7 +205,15 @@ export const joinRequests = pgTable("join_requests", {
   rollNumber: integer("roll_number"),
   registrationTxSig: text("registration_tx_sig"),
   rejectionReason: text("rejection_reason"),
-}, (t) => [uniqueIndex("join_requests_test_student_idx").on(t.testPda, t.studentId)]);
+}, (t) => [
+  uniqueIndex("join_requests_test_student_idx").on(t.testPda, t.studentId),
+  // The unique index above leads with test_pda, so it cannot serve the
+  // student's own "my requests" list (api/students/[action].ts:29), which
+  // filters on student_id alone and is polled by every signed-in student.
+  // Postgres scans a (student_id, requested_at) index backwards for the
+  // DESC order, so no explicit DESC is needed.
+  index("join_requests_student_requested_idx").on(t.studentId, t.requestedAt),
+]);
 
 /**
  * A creator-chosen, human-facing roll number for one (test, on-chain roll
@@ -238,7 +246,11 @@ export const auditLog = pgTable("audit_log", {
   studentId: uuid("student_id"),
   details: jsonb("details"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+}, (t) => [
+  // Append-only and unbounded; api/tests/[pda]/audit.ts:38 filters on
+  // test_pda, which was otherwise a sequential scan over the whole table.
+  index("audit_log_test_created_idx").on(t.testPda, t.createdAt),
+]);
 
 export const notifications = pgTable("notifications", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -247,7 +259,11 @@ export const notifications = pgTable("notifications", {
   message: text("message").notNull(),
   readAt: timestamp("read_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+}, (t) => [
+  // Polled by NotificationBell for every signed-in student
+  // (api/students/[action].ts:42-44).
+  index("notifications_student_created_idx").on(t.studentId, t.createdAt),
+]);
 
 export const BLOG_POST_STATUSES = ["draft", "published", "unpublished"] as const;
 export type BlogPostStatus = (typeof BLOG_POST_STATUSES)[number];

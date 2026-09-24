@@ -15,6 +15,7 @@ import StatCard from "../components/StatCard";
 import PageHeader from "../components/PageHeader";
 import TestCard from "../components/TestCard";
 import { listTestSessions, statusLabel } from "../solana";
+import { cached } from "../chainCache";
 import {
   cancelJoinRequest,
   fetchAllTestListings,
@@ -51,7 +52,7 @@ export default function StudentDashboard() {
   // Fetched once on mount, never on a timer: new tests appear on the order
   // of days, not seconds.
   const refreshOpenTests = useCallback(() => {
-    listTestSessions()
+    cached("sessions", 60_000, listTestSessions)
       .then(async (sessions) => {
         const listings = await fetchAllTestListings();
         const byPda = new Map(listings.map((l) => [l.testPda, l]));
@@ -80,9 +81,12 @@ export default function StudentDashboard() {
     if (student) refresh();
   }, [student, refresh]);
 
-  // 15s, plus an immediate re-read whenever the tab regains focus, so a
+  // Polled, plus an immediate re-read whenever the tab regains focus, so a
   // teacher's approval lands without the student reloading anything.
-  usePoll(refreshMyRequests, 15_000, !!student);
+  // 60s rather than the original 15s: at 15s Neon's 5-minute autosuspend
+  // could never trigger while any student had a tab open, so the compute
+  // billed continuously for a list that changes when a teacher acts.
+  usePoll(refreshMyRequests, 60_000, !!student);
 
   if (loading) {
     return (
