@@ -125,7 +125,12 @@ export function createFailoverFetch(
         continue;
       }
       if (RETRIABLE_STATUSES.has(response.status)) {
-        lastResponse = response;
+        // Keep the FIRST refusal, not the last. When everything is
+        // failing, the one worth handing back is the endpoint we trusted
+        // first: web3.js retries a 429 on its own but fails fast on a
+        // 503, so returning the primary's 429 over the fallback's 503
+        // preserves a recovery path instead of closing it.
+        lastResponse ??= response;
         continue;
       }
 

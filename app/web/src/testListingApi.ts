@@ -107,9 +107,11 @@ export const upsertTestListing = (pda: string, input: TestListingInput) =>
   send<{ ok: true }>(`/api/tests/${pda}/meta`, "POST", input);
 
 export const submitJoinRequest = (pda: string) => send<{ id: string }>(`/api/tests/${pda}/requests`, "POST");
-export const cancelJoinRequest = (id: string) => send<{ ok: true }>(`/api/requests/${id}/cancel`, "POST");
+// The id moved from the path into the body when these two endpoints were
+// merged into api/requests/[action].ts -- see that file for why.
+export const cancelJoinRequest = (id: string) => send<{ ok: true }>("/api/requests/cancel", "POST", { id });
 export const rejectJoinRequest = (id: string, reason?: string) =>
-  send<{ ok: true }>(`/api/requests/${id}/reject`, "POST", { reason });
+  send<{ ok: true }>("/api/requests/reject", "POST", { id, reason });
 
 export type BatchRegisterResult = { requestId: string; ok: boolean; error?: string };
 /**

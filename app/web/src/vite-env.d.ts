@@ -6,7 +6,7 @@ interface ImportMetaEnv {
    * public endpoint when unset. See src/rpcConfig.ts.
    */
   readonly VITE_SOLANA_RPC_URL?: string;
-  /** A second RPC endpoint, used only when VITE_SOLANA_RPC_URL rate-limits or errors. See rpcFailover.ts. */
+  /** A second RPC endpoint, used only when VITE_SOLANA_RPC_URL rate-limits or errors. Set to `/api/rpc` to keep the provider key server-side. See rpcFailover.ts. */
   readonly VITE_SOLANA_FALLBACK_RPC_URL?: string;
   /** Optional pub/sub WebSocket endpoint; derived from the RPC URL when unset. */
   readonly VITE_SOLANA_WS_URL?: string;

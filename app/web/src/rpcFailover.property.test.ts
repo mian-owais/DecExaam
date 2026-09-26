@@ -134,6 +134,17 @@ test("when both endpoints refuse, the response is returned rather than thrown", 
   assert.equal(res.status, 429, "web3.js needs a real response to run its own backoff");
 });
 
+test("when both refuse differently, the primary's response is the one returned", async () => {
+  // web3.js retries a 429 but not a 503, so handing back the primary's
+  // 429 keeps a recovery path that returning the fallback's 503 destroys.
+  const { fetchImpl } = recorder((url) =>
+    url === PRIMARY ? limited() : new Response("upstream down", { status: 503 })
+  );
+  const { fetch } = createFailoverFetch(PRIMARY, FALLBACK, { fetchImpl });
+
+  assert.equal((await fetch(PRIMARY, POST)).status, 429);
+});
+
 test("when both endpoints are unreachable, the error propagates", async () => {
   const { fetchImpl } = recorder(() => new TypeError("offline"));
   const { fetch } = createFailoverFetch(PRIMARY, FALLBACK, { fetchImpl });

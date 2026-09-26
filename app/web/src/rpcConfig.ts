@@ -63,10 +63,14 @@ export const RPC_URL = configuredRpcUrl ?? legacyRpcUrl ?? PUBLIC_DEVNET_RPC_URL
  * Ignored when it equals the primary -- that configuration would double
  * every failed call against the same endpoint that just refused it.
  *
- * SECURITY: this is a `VITE_` variable, so its value -- API key and all --
- * is inlined into the public bundle, exactly like `VITE_SOLANA_RPC_URL`.
- * That is unavoidable for any endpoint a browser calls directly; restrict
- * the key to the deployment's domains at the provider instead.
+ * SECURITY: this is a `VITE_` variable, so whatever it holds is inlined
+ * into the public bundle. **Set it to `/api/rpc`**, this app's own relay
+ * (api/rpc.ts), which holds the provider URL and its key in the server-only
+ * `SOLANA_FALLBACK_RPC_URL`. Putting a provider URL here directly also
+ * works, and is what the failover was built against first, but it publishes
+ * the key to anyone who reads the bundle -- and the provider's own "allowed
+ * domains" rule was measured not to enforce, so nothing else was stopping
+ * it being used.
  */
 const configuredFallbackRpcUrl = firstConfigured(import.meta.env.VITE_SOLANA_FALLBACK_RPC_URL);
 
