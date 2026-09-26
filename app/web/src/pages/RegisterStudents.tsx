@@ -4,7 +4,7 @@ import { PublicKey } from "@solana/web3.js";
 import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
 import { useLog } from "../log";
 import { usePoll } from "../usePoll";
-import { describeError, programFor, readOnlyProgram, statusLabel } from "../solana";
+import { describeError, programFor, readOnlyProgram, sendBatch, statusLabel } from "../solana";
 import type { TestSessionAccount } from "../hooks";
 import {
   cnicMarkerPda,
@@ -129,6 +129,8 @@ export default function RegisterStudents() {
   const [progress, setProgress] = useState<RegisterProgress | null>(null);
   const [resumable, setResumable] = useState<PendingBatch | null>(null);
   const [session, setSession] = useState<TestSessionAccount | null>(null);
+  /** Roll numbers ticked for bulk removal. Roll number, not array index -- the roster reorders on every refresh. */
+  const [selected, setSelected] = useState<Set<number>>(new Set());
 
   /** Awaitable roster refresh -- callers that must not re-enable the
    *  Register button until roll numbers are current need to await this. */
@@ -448,6 +450,118 @@ export default function RegisterStudents() {
     }
   };
 
+  // Drop ticks for students who are no longer on the roster. The 45s poll
+  // and every mutation replace this list, and a stale roll number would
+  // otherwise build a removal instruction for an account that has already
+  // gone -- which fails the whole chunk it is packed into, taking valid
+  // removals down with it.
+  useEffect(() => {
+    setSelected((prev) => {
+      if (prev.size === 0) return prev;
+      const live = new Set(roster.map((r) => r.rollNumber));
+      const next = new Set([...prev].filter((n) => live.has(n)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [roster]);
+
+  const allSelected = roster.length > 0 && selected.size === roster.length;
+  const someSelected = selected.size > 0 && !allSelected;
+
+  const toggleAll = () =>
+    setSelected(allSelected ? new Set() : new Set(roster.map((r) => r.rollNumber)));
+
+  const toggleOne = (rollNumber: number) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(rollNumber)) next.delete(rollNumber);
+      else next.add(rollNumber);
+      return next;
+    });
+
+  /**
+   * Removes every ticked student under ONE wallet approval.
+   *
+   * `sendBatch` is the same packer the registration path uses: it chunks
+   * the instructions to fit a transaction, picks durable nonces when there
+   * are too many for one blockhash, and asks the wallet to sign exactly
+   * once regardless. Removing a full class was previously one approval per
+   * student.
+   */
+  const handleRemoveSelected = async () => {
+    if (!anchorWallet || !publicKey) {
+      log("error: connect a wallet first");
+      return;
+    }
+    const targets = roster.filter((r) => selected.has(r.rollNumber));
+    if (targets.length === 0) return;
+
+    // Emptying the roster resets `nextRollNumber` to 1, and a student's
+    // exam keypair is derived from (session, roll number) alone -- so the
+    // next person registered would inherit roll 1's existing submission,
+    // answers and all. Worth saying out loud before, not after.
+    const clearingRoster = targets.length === roster.length;
+    const reuseWarning = clearingRoster
+      ? "\n\nThis empties the roster, so the next student you register gets roll number 1 again. " +
+        "Anything already submitted under these roll numbers stays on-chain and would be picked up by " +
+        "whoever is given that roll number next. If anyone has already sat this test, create a new test instead."
+      : "";
+
+    if (
+      !window.confirm(
+        `Remove ${targets.length} registered student${targets.length === 1 ? "" : "s"}? ` +
+          `Each registration is deleted and its rent refunded to you. This can't be undone, ` +
+          `though you can register them again afterwards.${reuseWarning}`
+      )
+    ) {
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const program = programFor(anchorWallet);
+      const instructions = await Promise.all(
+        targets.map((r) =>
+          program.methods
+            .removeStudent(r.rollNumber)
+            // Explicit for the same reason as the single-student remove
+            // below: cnic_marker's PDA seeds include registration.cnic_hash,
+            // which Anchor can't resolve without an extra fetch.
+            .accountsPartial({
+              testSession: sessionPda,
+              registration: rosterPda(sessionPda, r.rollNumber),
+              cnicMarker: cnicMarkerPda(sessionPda, r.cnicHash),
+            })
+            .instruction()
+        )
+      );
+
+      await sendBatch(anchorWallet, instructions);
+
+      // The chain decides who actually went, not the send layer: a chunk
+      // reported `unknown` (we stopped waiting) may still have landed. Same
+      // reconcile-from-chain step the registration path does.
+      const after = await listRegistrations(sessionPda);
+      const stillThere = new Set(after.map((r) => r.rollNumber));
+      const kept = targets.filter((r) => stillThere.has(r.rollNumber));
+      const removedCount = targets.length - kept.length;
+
+      if (removedCount > 0) log(`removed ${removedCount} student${removedCount === 1 ? "" : "s"}`);
+      if (kept.length > 0) {
+        log(
+          `error: ${kept.length} of ${targets.length} could not be removed and are still listed -- ` +
+            `they stay selected, press Remove selected again to retry just those`
+        );
+      }
+      // Leave the failures ticked so a retry is one click, not a re-selection.
+      setSelected(new Set(kept.map((r) => r.rollNumber)));
+      await refreshNow();
+    } catch (err) {
+      log(`error: ${describeError(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleCloseSession = async () => {
     if (!anchorWallet || !publicKey) {
       log("error: connect a wallet first");
@@ -637,11 +751,48 @@ export default function RegisterStudents() {
         {roster.length === 0 ? (
           <EmptyState icon="users" title="No students registered yet" description="Register students above, or share the registration link with them." />
         ) : (
-          <div className="table-scroll">
+          <>
+            <div className="roster-toolbar">
+              <label className="roster-select-all">
+                <input
+                  type="checkbox"
+                  checked={allSelected}
+                  // Indeterminate is a property, not an attribute, so React
+                  // cannot set it from JSX -- it needs the DOM node.
+                  ref={(el) => {
+                    if (el) el.indeterminate = someSelected;
+                  }}
+                  onChange={toggleAll}
+                  disabled={busy}
+                />
+                Select all
+              </label>
+              <span className="hint">
+                {selected.size > 0 ? `${selected.size} selected` : "none selected"}
+              </span>
+              <button
+                type="button"
+                className="btn-danger-ghost"
+                disabled={busy || selected.size === 0}
+                onClick={handleRemoveSelected}
+              >
+                Remove selected{selected.size > 0 ? ` (${selected.size})` : ""}
+              </button>
+            </div>
+            <div className="table-scroll">
             <table>
               <tbody>
                 {roster.map((r) => (
                   <tr key={r.rollNumber}>
+                    <td>
+                      <input
+                        type="checkbox"
+                        checked={selected.has(r.rollNumber)}
+                        onChange={() => toggleOne(r.rollNumber)}
+                        disabled={busy}
+                        aria-label={`Select ${r.name} for removal`}
+                      />
+                    </td>
                     <td>{displayRoll(r.rollNumber, rollLabels)}</td>
                     <td>{r.name}</td>
                     <td className="mono">
@@ -659,7 +810,8 @@ export default function RegisterStudents() {
                 ))}
               </tbody>
             </table>
-          </div>
+            </div>
+          </>
         )}
       </section>
 

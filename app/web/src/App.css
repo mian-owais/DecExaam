@@ -6574,3 +6574,40 @@ a.next-test-link:hover .next-test-cta {
   margin: var(--space-compact) 0 0;
   text-align: center;
 }
+
+/* Bulk-selection bar above the registered-students table. Sits outside the
+   table rather than in a <thead> because that table deliberately has no
+   header row, and a header added just to hold one checkbox would read as a
+   column label for the roll-number column next to it. */
+.roster-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.roster-toolbar .hint {
+  margin: 0;
+}
+
+/* The generic `label` rule stacks label-above-input for form fields; a
+   checkbox and its text belong side by side. */
+.roster-select-all {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  cursor: pointer;
+}
+
+.roster-toolbar button {
+  margin-left: auto;
+}
+
+@media (max-width: 640px) {
+  .roster-toolbar button {
+    margin-left: 0;
+    width: 100%;
+  }
+}
