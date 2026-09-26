@@ -122,20 +122,37 @@ test("a cross-origin browser request is refused", async () => {
 test("the app's own origin is accepted", async () => {
   process.env.SOLANA_FALLBACK_RPC_URL = UPSTREAM;
   const { req, res, captured } = harness({
-    body: getSlot,
+    body: {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "getAccountInfo",
+      params: ["SameOriginAccount1111111111111111111111111111", { encoding: "base64" }],
+    },
     origin: "https://decexam-dev.vercel.app",
     host: "decexam-dev.vercel.app",
     ip: nextIp(),
   });
 
-  await withUpstream(() => rpcOk(), () => handler(req, res));
+  const seen = await withUpstream(() => rpcOk(), () => handler(req, res));
 
   assert.equal(captured.status, 200);
+  assert.equal(seen.length, 1, "reached upstream rather than a warm cache entry");
 });
 
 test("an upstream failure never leaks the provider url or its key", async () => {
   process.env.SOLANA_FALLBACK_RPC_URL = UPSTREAM;
-  const { req, res, captured } = harness({ body: getSlot, ip: nextIp() });
+  // Its own account pubkey, so this gets its own cache key and is
+  // guaranteed to reach upstream rather than being served a warm entry
+  // left behind by an earlier test.
+  const { req, res, captured } = harness({
+    body: {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "getAccountInfo",
+      params: ["LeakTestAccount11111111111111111111111111111", { encoding: "base64" }],
+    },
+    ip: nextIp(),
+  });
 
   await withUpstream(
     () => new Error(`connect ECONNREFUSED ${UPSTREAM}`),
@@ -216,4 +233,174 @@ test("one caller's flood does not throttle everyone else", async () => {
   await withUpstream(() => rpcOk(), () => handler(req, res));
 
   assert.equal(captured.status, 200, "the limit is per address, not global");
+});
+
+// --- caching / single-flight -------------------------------------------
+//
+// The cache is module-level and per-instance, so these tests use distinct
+// account pubkeys to get distinct cache keys and stay independent of each
+// other's entries.
+
+const accountRead = (pubkey: string) => ({
+  jsonrpc: "2.0",
+  id: 1,
+  method: "getAccountInfo",
+  params: [pubkey, { encoding: "base64" }],
+});
+
+test("the same account read by many students costs one upstream call", async () => {
+  process.env.SOLANA_FALLBACK_RPC_URL = UPSTREAM;
+  const session = accountRead("SessionPda111111111111111111111111111111111");
+
+  const seen = await withUpstream(
+    () => rpcOk(),
+    async () => {
+      // Sequential, so each one finds a warm cache rather than joining an
+      // in-flight call -- this is the cache, not the coalescing.
+      for (let i = 0; i < 12; i += 1) {
+        const { req, res, captured } = harness({ body: session, ip: nextIp() });
+        await handler(req, res);
+        assert.equal(captured.status, 200);
+      }
+    }
+  );
+
+  assert.equal(seen.length, 1, "12 students polling one session = 1 provider call");
+});
+
+test("a cache hit is labelled, and a miss is too", async () => {
+  process.env.SOLANA_FALLBACK_RPC_URL = UPSTREAM;
+  const session = accountRead("SessionPda222222222222222222222222222222222");
+  const statuses: string[] = [];
+
+  await withUpstream(
+    () => rpcOk(),
+    async () => {
+      for (let i = 0; i < 2; i += 1) {
+        const { req, res, captured } = harness({ body: session, ip: nextIp() });
+        await handler(req, res);
+        statuses.push(captured.headers["x-rpc-cache"]);
+      }
+    }
+  );
+
+  assert.deepEqual(statuses, ["MISS", "HIT"]);
+});
+
+test("different students' own accounts are never served each other's data", async () => {
+  process.env.SOLANA_FALLBACK_RPC_URL = UPSTREAM;
+  const a = accountRead("SubmissionAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+  const b = accountRead("SubmissionBbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+
+  const bodies: unknown[] = [];
+  const seen = await withUpstream(
+    (_url, init) => new Response(String(init.body), { status: 200 }),
+    async () => {
+      for (const body of [a, b, a, b]) {
+        const { req, res, captured } = harness({ body, ip: nextIp() });
+        await handler(req, res);
+        bodies.push(JSON.parse(String(captured.body)).params[0]);
+      }
+    }
+  );
+
+  // Two distinct accounts -> two upstream calls, and each caller gets its
+  // own account back. The pubkey is part of the cache key, so a collision
+  // here is structurally impossible rather than merely unobserved.
+  assert.equal(seen.length, 2);
+  assert.deepEqual(bodies, [
+    "SubmissionAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "SubmissionBbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "SubmissionAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "SubmissionBbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  ]);
+});
+
+test("simultaneous identical reads share one upstream call", async () => {
+  process.env.SOLANA_FALLBACK_RPC_URL = UPSTREAM;
+  const session = accountRead("SessionPda333333333333333333333333333333333");
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+
+  const original = globalThis.fetch;
+  let upstreamCalls = 0;
+  globalThis.fetch = (async () => {
+    upstreamCalls += 1;
+    await gate; // hold the first call open so the others must pile up
+    return rpcOk();
+  }) as typeof globalThis.fetch;
+
+  try {
+    // Nothing is awaited yet, so none of these can find a warm cache --
+    // they can only coalesce onto the one in-flight call. This is the
+    // realistic shape: a whole cohort's 6s polls landing together.
+    const running = Array.from({ length: 30 }, () => {
+      const { req, res, captured } = harness({ body: session, ip: nextIp() });
+      return handler(req, res).then(() => captured.status);
+    });
+    release();
+    const codes = await Promise.all(running);
+    assert.deepEqual(new Set(codes), new Set([200]));
+    assert.equal(upstreamCalls, 1, "30 concurrent identical polls = 1 provider call");
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("a write is never cached", async () => {
+  process.env.SOLANA_FALLBACK_RPC_URL = UPSTREAM;
+  const send = { jsonrpc: "2.0", id: 1, method: "sendTransaction", params: ["AQAB..."] };
+
+  const seen = await withUpstream(
+    () => rpcOk(),
+    async () => {
+      for (let i = 0; i < 3; i += 1) {
+        const { req, res } = harness({ body: send, ip: nextIp() });
+        await handler(req, res);
+      }
+    }
+  );
+
+  assert.equal(seen.length, 3, "every sendTransaction must reach the chain");
+});
+
+test("confirmation polling is never served stale", async () => {
+  process.env.SOLANA_FALLBACK_RPC_URL = UPSTREAM;
+  const statuses = { jsonrpc: "2.0", id: 1, method: "getSignatureStatuses", params: [["sig"]] };
+
+  const seen = await withUpstream(
+    () => rpcOk(),
+    async () => {
+      for (let i = 0; i < 3; i += 1) {
+        const { req, res } = harness({ body: statuses, ip: nextIp() });
+        await handler(req, res);
+      }
+    }
+  );
+
+  // Caching this would mean a student watching for their own transaction
+  // to confirm gets told "not yet" from a 5s-old answer.
+  assert.equal(seen.length, 3);
+});
+
+test("an upstream error is not cached", async () => {
+  process.env.SOLANA_FALLBACK_RPC_URL = UPSTREAM;
+  const session = accountRead("SessionPda444444444444444444444444444444444");
+  let failing = true;
+
+  const seen = await withUpstream(
+    () => (failing ? new Response("rate limited", { status: 429 }) : rpcOk()),
+    async () => {
+      const first = harness({ body: session, ip: nextIp() });
+      await handler(first.req, first.res);
+      assert.equal(first.captured.status, 429);
+
+      failing = false;
+      const second = harness({ body: session, ip: nextIp() });
+      await handler(second.req, second.res);
+      assert.equal(second.captured.status, 200, "a blip must not be re-served for 5s");
+    }
+  );
+
+  assert.equal(seen.length, 2);
 });

@@ -166,7 +166,7 @@ export default function TakeTest() {
   }, [sessionPda, activeRoll, onlineStatus, log]);
 
   const program = useMemo(() => (studentKeypair ? programForStudent(studentKeypair) : null), [studentKeypair]);
-  const { session, submission, now } = useTestSessionState(sessionPda, studentKeypair?.publicKey ?? null);
+  const { session, submission, now, refresh } = useTestSessionState(sessionPda, studentKeypair?.publicKey ?? null);
 
   // Smooth 1s countdown between the (once-a-minute) chain-clock syncs --
   // see useLocalClock.
@@ -368,6 +368,11 @@ export default function TakeTest() {
       // for. The "saved"/"unsaved changes" badge next to the button already
       // gives persistent (non-disappearing) feedback either way.
       log(`saved answer for question ${index + 1}`, { silent: true });
+      // Re-read the submission now rather than waiting for the background
+      // poll. The student just caused this change, so the "saved" badge
+      // should reflect it immediately -- and it is precisely this that lets
+      // that poll run at 30s instead of 6s (see SUBMISSION_POLL_INTERVAL_MS).
+      refresh();
       if (questions && index < questions.length - 1) {
         setCurrentIndex(index + 1);
       }
@@ -417,6 +422,7 @@ export default function TakeTest() {
   const handleSaveAll = () =>
     runExclusive(async () => {
       const count = await flushUnsavedAnswers();
+      if (count > 0) refresh();
       log(
         count > 0
           ? `saved ${count} answer${count === 1 ? "" : "s"}`
@@ -496,6 +502,9 @@ export default function TakeTest() {
       clearPending();
       clearExamAnswers(sessionPda);
       log("test submitted and locked", { silent: true });
+      // The locked flag drives the whole end-of-exam UI, so read it back
+      // straight away instead of leaving the screen stale for up to 30s.
+      refresh();
       // Nothing left for this keypair to ever sign again -- return whatever
       // funding headroom wasn't spent instead of leaving it stranded, back
       // to the session's own authority -- the creator who actually funded
@@ -509,6 +518,7 @@ export default function TakeTest() {
         clearPending();
         clearExamAnswers(sessionPda);
         log("test submitted and locked", { silent: true });
+        refresh();
         return;
       }
       if (code) {

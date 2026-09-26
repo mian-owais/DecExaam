@@ -65,6 +65,75 @@ const ALLOWED_RPC_METHODS = new Set([
   "simulateTransaction",
 ]);
 
+/**
+ * Methods whose answer may be served to a *different* caller from cache.
+ *
+ * All of them return public chain state, and the cache key includes the
+ * exact parameters, so one student's account read can never be handed to
+ * another -- their pubkeys differ, so their keys differ. What this does
+ * capture is the read every student makes of the *same* account: during an
+ * exam every candidate polls the one session account, which without this
+ * costs one upstream call per student per tick and with it costs one call
+ * per tick in total.
+ *
+ * Excluded on purpose: `getSignatureStatuses` and `isBlockhashValid`, where
+ * the caller is polling precisely for a change and staleness defeats the
+ * point; `getLatestBlockhash`, where a stale value shortens a transaction's
+ * validity window for no real saving; and both write methods, which are not
+ * reads at all.
+ */
+const CACHEABLE_RPC_METHODS = new Set([
+  "getAccountInfo",
+  "getBalance",
+  "getBlockHeight",
+  "getBlockTime",
+  "getEpochInfo",
+  "getGenesisHash",
+  "getHealth",
+  "getMinimumBalanceForRentExemption",
+  "getMultipleAccounts",
+  "getProgramAccounts",
+  "getRecentPrioritizationFees",
+  "getSignaturesForAddress",
+  "getSlot",
+  "getTransaction",
+  "getVersion",
+]);
+
+/**
+ * Short enough that nothing on screen is meaningfully staler than it
+ * already would be -- the exam page polls the session every 6s, so a 5s
+ * cache adds at most 5s to a number that was already up to 6s old.
+ */
+const CACHE_TTL_MS = 5_000;
+const CACHE_MAX_ENTRIES = 500;
+
+type CacheEntry = { expiresAt: number; status: number; text: string };
+
+/**
+ * Per-instance, like the rate limiter above: serverless functions scale
+ * out and each copy gets its own memory, so this collapses N students'
+ * identical reads down to one call *per warm instance*, not to one
+ * globally. That is still the difference between O(students) and O(a
+ * handful) of upstream calls, and it needs no shared store to get it.
+ */
+const cache = new Map<string, CacheEntry>();
+
+/**
+ * Requests already on their way upstream, so simultaneous identical reads
+ * share one call rather than racing to fill the same cache slot. This is
+ * what handles the realistic shape of the problem: thirty students whose
+ * polls land in the same instant, not thirty spread politely across a tick.
+ */
+const inFlight = new Map<string, Promise<CacheEntry>>();
+
+function cacheKeyFor(body: unknown): string | null {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const { method, params } = body as { method?: unknown; params?: unknown };
+  if (typeof method !== "string" || !CACHEABLE_RPC_METHODS.has(method)) return null;
+  return `${method}:${JSON.stringify(params ?? null)}`;
+}
+
 /** Generous next to a real request (a signed transaction is ~1.6KB base64) but far below Vercel's 4.5MB. */
 const MAX_BODY_BYTES = 128 * 1024;
 
@@ -193,15 +262,63 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
   }
 
-  const abort = AbortSignal.timeout(UPSTREAM_TIMEOUT_MS);
-  let upstreamResponse: Response;
-  try {
-    upstreamResponse = await fetch(upstream, {
+  const key = cacheKeyFor(req.body);
+  const now = Date.now();
+
+  if (key) {
+    const hit = cache.get(key);
+    if (hit && hit.expiresAt > now) {
+      res.setHeader("Content-Type", "application/json");
+      res.setHeader("X-Rpc-Cache", "HIT");
+      res.status(hit.status).send(hit.text);
+      return;
+    }
+  }
+
+  const call = async (): Promise<CacheEntry> => {
+    const upstreamResponse = await fetch(upstream, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: payload,
-      signal: abort,
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     });
+    return {
+      status: upstreamResponse.status,
+      text: await upstreamResponse.text(),
+      expiresAt: Date.now() + CACHE_TTL_MS,
+    };
+  };
+
+  let entry: CacheEntry;
+  try {
+    if (key) {
+      // Join an identical call already in flight rather than starting a
+      // second one. `inFlight` is cleared in `finally` so a failure never
+      // pins later callers to a rejected promise.
+      const existing = inFlight.get(key);
+      if (existing) {
+        entry = await existing;
+      } else {
+        const pending = call();
+        inFlight.set(key, pending);
+        try {
+          entry = await pending;
+        } finally {
+          inFlight.delete(key);
+        }
+      }
+      // Only successful answers are cached: an error is usually transient
+      // and re-serving it for 5s would multiply a blip into an outage.
+      if (entry.status === 200) {
+        if (cache.size >= CACHE_MAX_ENTRIES) {
+          for (const [k, v] of cache) if (v.expiresAt <= now) cache.delete(k);
+          if (cache.size >= CACHE_MAX_ENTRIES) cache.clear();
+        }
+        cache.set(key, entry);
+      }
+    } else {
+      entry = await call();
+    }
   } catch {
     // Never surface the upstream error: its message can contain the URL,
     // and the URL carries the key this whole endpoint exists to hide.
@@ -209,10 +326,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return;
   }
 
-  const text = await upstreamResponse.text();
   // Status is passed through so the client's failover can tell a rate
   // limit (retriable, try the primary again) from a real error.
-  res.status(upstreamResponse.status);
   res.setHeader("Content-Type", "application/json");
-  res.send(text);
+  if (key) res.setHeader("X-Rpc-Cache", "MISS");
+  res.status(entry.status).send(entry.text);
 }

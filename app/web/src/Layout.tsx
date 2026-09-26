@@ -43,12 +43,17 @@ function SidebarLink({
 // one.
 const NO_WALLET_ROUTE = /\/(join|take|results|certificate)(\/|$|\?)/;
 
+// The exam itself. A candidate mid-test isn't reading a connection pill,
+// and its poll would otherwise compete with the exam's own for the
+// fallback endpoint's request budget during a failover.
+const EXAM_ROUTE = /\/take(\/|$|\?)/;
+
 export default function Layout() {
   useAutoRefresh();
-  const healthy = useValidatorHealth();
   const { entries, toasts } = useLog();
   const { pda } = useParams();
   const { pathname } = useLocation();
+  const healthy = useValidatorHealth(!EXAM_ROUTE.test(pathname));
   const { role, setRole } = useRole();
   const { student, logout: studentLogout } = useStudentAuth();
   const { status: creatorStatus, tier } = useCreatorAuth();

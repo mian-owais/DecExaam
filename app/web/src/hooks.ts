@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import * as anchor from "@coral-xyz/anchor";
 import type { PublicKey } from "@solana/web3.js";
 import { useConnection } from "@solana/wallet-adapter-react";
-import { chainTime, connection as rpcConnection, readOnlyProgram, submissionPda } from "./solana";
+import { chainTime, connection as rpcConnection, readOnlyProgram, rpcFailoverStats, submissionPda } from "./solana";
 
 export type QuestionAnswerKeyAccount = {
   accepted: Buffer[];
@@ -103,31 +103,39 @@ function useVisiblePoll(run: () => void, intervalMs: number, deps: unknown[]): v
   }, [intervalMs, ...deps]);
 }
 
-export function useValidatorHealth(): boolean | null {
+/**
+ * `enabled: false` silences the check entirely (returns null, polls
+ * nothing). Layout passes false on the exam route: a student sitting a
+ * timed test is not consulting a connection pill, and during a failover
+ * every avoidable call is competing for the fallback's request budget with
+ * the poll that actually matters.
+ */
+export function useValidatorHealth(enabled = true): boolean | null {
   const { connection } = useConnection();
   const [healthy, setHealthy] = useState<boolean | null>(null);
 
   const check = useCallback(
     () =>
-      connection
-        .getVersion()
-        .then(() => setHealthy(true))
-        .catch(() => setHealthy(false)),
-    [connection]
+      enabled
+        ? connection
+            .getVersion()
+            .then(() => setHealthy(true))
+            .catch(() => setHealthy(false))
+        : Promise.resolve(),
+    [connection, enabled]
   );
 
   useEffect(() => {
     check();
   }, [check]);
 
-  // 60s, and only while the tab is on screen. This drives a status pill
-  // that says "connected" or "unreachable" -- nobody is watching it
-  // change, and it is mounted on every page in the app, so it was the
-  // single most-repeated call in the whole client for a two-word label.
-  // 180s: this backs a two-word status pill rendered on every page.
+  // 180s, and only while the tab is on screen. This drives a status pill
+  // that says "connected" or "unreachable" -- nobody is watching it change,
+  // and it is mounted on every page in the app, so it was the single
+  // most-repeated call in the whole client for a two-word label.
   useVisiblePoll(check, 180_000, [check]);
 
-  return healthy;
+  return enabled ? healthy : null;
 }
 
 export function useBalance(publicKey: PublicKey | null): number | null {
@@ -168,9 +176,37 @@ export function useBalance(publicKey: PublicKey | null): number | null {
 // allowance; the whole hook now costs about a twelfth of that.
 const POLL_INTERVAL_MS = 6_000;
 
-// Re-read the chain clock every Nth poll (10 x 6s = once a minute) instead
-// of on every one. See the comment at the call site.
-const CLOCK_SYNC_EVERY = 10;
+/**
+ * The session poll while the app is running on its fallback RPC endpoint.
+ *
+ * Failover means the primary is rate-limiting, and the fallback has its own
+ * (tighter) ceiling -- on the free tier, 10 requests/second for the whole
+ * deployment. At 6s each student costs ~0.2 req/s, so a 50-candidate exam
+ * saturates it and the failover stops helping anyone. Backing off while
+ * degraded is what keeps a large exam inside that ceiling; it costs nothing
+ * in normal operation, where this branch never runs.
+ */
+const FALLBACK_POLL_INTERVAL_MS = 15_000;
+
+/**
+ * How often the candidate's own submission is folded into the poll.
+ *
+ * It changes when *this* student saves an answer -- something they just did,
+ * and which now triggers an immediate `refresh()` at the call site. The
+ * background read only has to catch changes made elsewhere (a teacher
+ * finalizing, a save from another device), which no one is watching for
+ * second by second. The session account, by contrast, is what every student
+ * is waiting on for "unlocked" and "ended", so it is read on every tick.
+ */
+const SUBMISSION_POLL_INTERVAL_MS = 30_000;
+
+/**
+ * How often the chain clock is re-read, in wall-clock time rather than
+ * "every Nth poll" -- the poll interval is no longer fixed (see
+ * FALLBACK_POLL_INTERVAL_MS), so a tick count would silently stretch the
+ * sync to 7+ minutes whenever the app was degraded.
+ */
+const CLOCK_SYNC_INTERVAL_MS = 180_000;
 
 /**
  * A 1-second local clock, seeded from the polled chain time and re-seeded
@@ -238,93 +274,137 @@ export function useTestSessionState(sessionPda: PublicKey | null, candidate: Pub
     if (!sessionPda) return;
 
     let cancelled = false;
-    // Counts polls so the chain clock can be re-read on only some of them
-    // (see CLOCK_SYNC_EVERY).
-    let tick = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let lastClockSync = 0;
+    let lastSubmissionRead = 0;
 
-    const poll = async (force = false) => {
-      const subPda = candidate ? submissionPda(sessionPda, candidate) : null;
-      const keys = subPda ? [sessionPda, subPda] : [sessionPda];
+    const subPda = candidate ? submissionPda(sessionPda, candidate) : null;
 
-      // One getMultipleAccounts rather than two separate .fetch() calls.
-      // Anchor's per-account fetch helpers each cost a round trip; the two
-      // accounts are always wanted together, so they may as well arrive
-      // together. Decoded through the program's own coder, which is what
-      // .fetch() does internally once the bytes are in hand.
+    /**
+     * One request per tick, widened to include the candidate's own
+     * submission only when that is due.
+     *
+     * The session account is byte-identical for every candidate sitting the
+     * exam; the submission is personal. Asked for together every tick -- as
+     * this used to -- the parameters differ per student, so the session read
+     * can never be shared and costs one upstream call per student per tick.
+     * Asked for alone, it is the same request from all of them and collapses
+     * to a single call in api/rpc.ts's cache, which is what turns an
+     * O(students) cost into O(1).
+     *
+     * Note what this deliberately does NOT do: split them into two
+     * independent polls. That would make the session read shareable too, but
+     * at 6s and 30s it is twelve requests a minute instead of ten -- a 20%
+     * *increase* against the primary endpoint, which is the one whose rate
+     * limiting started all of this. Widening one request instead keeps the
+     * count exactly as it was and still leaves four in five of them
+     * shareable.
+     */
+    const readAccounts = async (includeSubmission: boolean) => {
+      const wantSubmission = includeSubmission && subPda !== null;
       try {
-        const infos = await rpcConnection.getMultipleAccountsInfo(keys);
-        if (!cancelled) {
-          if (infos[0]) {
+        const infos = wantSubmission
+          ? await rpcConnection.getMultipleAccountsInfo([sessionPda, subPda!])
+          : [await rpcConnection.getAccountInfo(sessionPda)];
+        if (cancelled) return;
+
+        if (infos[0]) {
+          try {
+            setSession(
+              readOnlyProgram.coder.accounts.decode("testSession", infos[0].data) as unknown as TestSessionAccount
+            );
+          } catch {
+            // present but undecodable -- leave the last good value alone
+          }
+        }
+        if (wantSubmission) {
+          lastSubmissionRead = Date.now();
+          let next: CandidateSubmissionAccount | null = null;
+          if (infos[1]) {
             try {
-              setSession(
-                readOnlyProgram.coder.accounts.decode("testSession", infos[0].data) as unknown as TestSessionAccount
-              );
+              next = readOnlyProgram.coder.accounts.decode(
+                "candidateSubmission",
+                infos[1].data
+              ) as unknown as CandidateSubmissionAccount;
             } catch {
-              // present but undecodable -- leave the last good value alone
+              next = null;
             }
           }
-          if (subPda) {
-            let next: CandidateSubmissionAccount | null = null;
-            if (infos[1]) {
-              try {
-                next = readOnlyProgram.coder.accounts.decode(
-                  "candidateSubmission",
-                  infos[1].data
-                ) as unknown as CandidateSubmissionAccount;
-              } catch {
-                next = null;
-              }
-            }
-            setSubmission(next);
-          }
+          setSubmission(next);
         }
       } catch {
         // RPC unreachable -- keep whatever was last known rather than
         // blanking the page mid-exam.
       }
+    };
 
-      // The chain clock is only re-read occasionally. TakeTest.tsx already
-      // runs a 1s local ticker seeded from this value (see `localNow`
-      // there), so polling it every tick bought nothing but bought it at
-      // two RPC calls a time -- getSlot plus getBlockTime were half of
-      // everything this hook spent. Drift between syncs is a second or two
-      // on a display-only countdown; the program itself gates on its own
-      // clock regardless of what the browser shows.
-      if (force || tick % CLOCK_SYNC_EVERY === 0) {
-        try {
-          const t = await chainTime();
-          if (!cancelled) setNow(t);
-        } catch {
-          // ignore
-        }
+    const submissionDue = () => Date.now() - lastSubmissionRead >= SUBMISSION_POLL_INTERVAL_MS;
+
+    // TakeTest.tsx runs a 1s local ticker seeded from this value (see
+    // `localNow` there), so re-reading it on every poll bought nothing and
+    // bought it at two RPC calls a time -- getSlot plus getBlockTime were
+    // half of everything this hook spent. Drift between syncs is a second
+    // or two on a display-only countdown; the program gates on its own
+    // clock regardless of what the browser shows.
+    const syncClock = async (force: boolean) => {
+      if (!force && Date.now() - lastClockSync < CLOCK_SYNC_INTERVAL_MS) return;
+      try {
+        const t = await chainTime();
+        lastClockSync = Date.now();
+        if (!cancelled) setNow(t);
+      } catch {
+        // ignore -- the local ticker carries on from the last good value
       }
-      tick += 1;
+    };
+
+    const pollIntervalMs = () =>
+      rpcFailoverStats?.().usingFallback ? FALLBACK_POLL_INTERVAL_MS : POLL_INTERVAL_MS;
+
+    // Self-scheduling rather than setInterval: the interval is now a
+    // function of whether the app is on its fallback endpoint, which a
+    // fixed timer set at mount could never notice changing.
+    const schedule = () => {
+      timer = setTimeout(async () => {
+        // Hidden tabs don't poll. This hook is mounted on the three busiest
+        // pages, so a backgrounded tab was quietly spending 600 RPC calls
+        // an hour on a session nobody could see.
+        if (document.visibilityState === "visible") {
+          await readAccounts(submissionDue());
+          await syncClock(false);
+        }
+        if (!cancelled) schedule();
+      }, pollIntervalMs());
+    };
+
+    // A forced refresh always re-reads the submission: it follows a
+    // mutation the caller just made, which is exactly the case the slow
+    // background cadence is no longer covering.
+    const refreshAll = async () => {
+      await readAccounts(true);
+      await syncClock(true);
       if (!cancelled) setLoaded(true);
     };
+
     pollRef.current = () => {
       // An out-of-band refresh follows a mutation the user just made, so it
       // re-syncs the clock too rather than waiting for the next scheduled
       // sync.
-      poll(true);
+      void refreshAll();
     };
-    poll(true);
 
-    // Hidden tabs don't poll. This hook is mounted on the three busiest
-    // pages, so a backgrounded tab was quietly spending 600 RPC calls an
-    // hour on a session nobody could see. Coming back to the tab forces a
-    // full poll (clock included) rather than waiting out the interval, so
-    // the returning view is never stale.
-    const scheduledPoll = () => {
-      if (document.visibilityState === "visible") poll();
-    };
+    void refreshAll().then(() => {
+      if (!cancelled) schedule();
+    });
+
+    // Coming back to a tab forces a full refresh rather than waiting out
+    // the interval, so the returning view is never stale.
     const onVisible = () => {
-      if (document.visibilityState === "visible") poll(true);
+      if (document.visibilityState === "visible") void refreshAll();
     };
-    const interval = setInterval(scheduledPoll, POLL_INTERVAL_MS);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
-      clearInterval(interval);
+      clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional, see comment above
