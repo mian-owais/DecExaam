@@ -52,6 +52,28 @@ const legacyRpcUrl = firstConfigured(import.meta.env.VITE_RPC_ENDPOINT);
 export const RPC_URL = configuredRpcUrl ?? legacyRpcUrl ?? PUBLIC_DEVNET_RPC_URL;
 
 /**
+ * A second JSON-RPC endpoint, reached for only when `RPC_URL` refuses to
+ * serve -- see rpcFailover.ts for the policy and why it matters.
+ *
+ * The intended arrangement is free public devnet as `VITE_SOLANA_RPC_URL`
+ * and a paid provider here: normal traffic costs nothing, and credits are
+ * spent only in the minutes the free endpoint is rate-limiting, which is
+ * when an exam is in progress and a stalled page is a real failure.
+ *
+ * Ignored when it equals the primary -- that configuration would double
+ * every failed call against the same endpoint that just refused it.
+ *
+ * SECURITY: this is a `VITE_` variable, so its value -- API key and all --
+ * is inlined into the public bundle, exactly like `VITE_SOLANA_RPC_URL`.
+ * That is unavoidable for any endpoint a browser calls directly; restrict
+ * the key to the deployment's domains at the provider instead.
+ */
+const configuredFallbackRpcUrl = firstConfigured(import.meta.env.VITE_SOLANA_FALLBACK_RPC_URL);
+
+export const FALLBACK_RPC_URL =
+  configuredFallbackRpcUrl && configuredFallbackRpcUrl !== RPC_URL ? configuredFallbackRpcUrl : undefined;
+
+/**
  * Whether the legacy variable pair is the one actually in force.
  *
  * The two legacy names are honoured together or not at all. Mixing them

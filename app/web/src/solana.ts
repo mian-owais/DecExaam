@@ -17,12 +17,14 @@ import {
   type VersionedTransaction,
 } from "@solana/web3.js";
 import type { Decexam } from "./idl/decexam";
+import { createFailoverFetch } from "./rpcFailover";
 import idl from "./idl/decexam.json";
 import type { TestSessionAccount } from "./hooks";
 import {
   CLUSTER,
   IS_LOCALNET,
   PUBLIC_DEVNET_RPC_URL,
+  FALLBACK_RPC_URL,
   RPC_URL,
   SUPPORTS_AIRDROP,
   WS_URL,
@@ -66,14 +68,27 @@ export const PROGRAM_ID = new PublicKey(idl.address);
  * subscriptions at the viewer's own machine unless a second variable was
  * remembered.
  *
+ * `fetch` is the primary/fallback failover described in rpcFailover.ts,
+ * installed here so it covers every call in the app -- including the ones
+ * made inside Anchor and inside `confirmTransaction`, which this codebase
+ * never routes by hand. WebSocket subscriptions are not covered.
+ *
  * web3.js's default confirmTransactionInitialTimeout is 30s -- too tight
  * for a public RPC under load, where a transaction can land well after
  * that but this Connection gives up and reports "not confirmed" anyway
  * even though it actually succeeded.
  */
+const rpcFailover = FALLBACK_RPC_URL ? createFailoverFetch(RPC_URL, FALLBACK_RPC_URL) : undefined;
+
+/** Counters for the primary/fallback split -- see rpcFailover.ts. Undefined when no fallback is configured. */
+export const rpcFailoverStats = rpcFailover?.stats;
+
 export const connection = new Connection(RPC_URL, {
   commitment: "confirmed",
   ...(WS_URL ? { wsEndpoint: WS_URL } : {}),
+  // Only present when a fallback endpoint is configured; without one this
+  // is absent and web3.js uses the global fetch exactly as before.
+  ...(rpcFailover ? { fetch: rpcFailover.fetch } : {}),
   confirmTransactionInitialTimeout: 60_000,
 });
 
