@@ -1,5 +1,6 @@
 import * as anchor from "@coral-xyz/anchor";
 import { Connection, PublicKey } from "@solana/web3.js";
+import type { Finality } from "@solana/web3.js";
 import type { Decexam } from "../src/idl/decexam.js";
 // Vercel's deployed Node runtime is strict ESM and requires an explicit
 // import attribute for a JSON module (unlike the frontend's Vite/bundler
@@ -37,8 +38,14 @@ function readOnlyProgram(): anchor.Program<Decexam> {
   // ever moved to a cluster other than devnet, since the two must agree.
   // `RPC_ENDPOINT` is the previous name, still honoured.
   const endpoint = process.env.SOLANA_RPC_URL || process.env.RPC_ENDPOINT || "https://api.devnet.solana.com";
-  const connection = new Connection(endpoint, { commitment: "confirmed" });
-  const provider = new anchor.AnchorProvider(connection, unsignableWallet, { commitment: "confirmed" });
+  // `finalized` for the same reason as the client's COMMITMENT (see
+  // src/rpcConfig.ts): since Alpenglow the two levels are the same slot, so
+  // the stronger one is free. Its own variable because this file
+  // deliberately cannot read `import.meta.env`.
+  const commitment: Finality =
+    process.env.SOLANA_COMMITMENT === "confirmed" ? "confirmed" : "finalized";
+  const connection = new Connection(endpoint, { commitment });
+  const provider = new anchor.AnchorProvider(connection, unsignableWallet, { commitment });
   return new anchor.Program<Decexam>(idl as Decexam, provider);
 }
 

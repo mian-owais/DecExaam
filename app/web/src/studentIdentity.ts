@@ -9,7 +9,7 @@ import {
 } from "@solana/web3.js";
 import type { Decexam } from "./idl/decexam";
 import { airdrop, connection, describeError, programFor, sendBatch, PRIORITY_FLOOR_STUDENT, type SigningWallet } from "./solana";
-import { IS_LOCALNET } from "./rpcConfig";
+import { COMMITMENT, IS_LOCALNET } from "./rpcConfig";
 import { STUDENT_ALREADY_FUNDED_THRESHOLD } from "./fundingConfig";
 import { deriveStudentKeypair } from "./rollNumber";
 
@@ -115,7 +115,7 @@ export async function sweepUnusedFunds(kp: Keypair, fundedBy: PublicKey): Promis
     const tx = new Transaction().add(
       SystemProgram.transfer({ fromPubkey: kp.publicKey, toPubkey: fundedBy, lamports: sweepLamports })
     );
-    await sendAndConfirmTransaction(connection, tx, [kp], { commitment: "confirmed" });
+    await sendAndConfirmTransaction(connection, tx, [kp], { commitment: COMMITMENT });
   } catch {
     // Best-effort cleanup -- swallow and move on.
   }

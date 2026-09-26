@@ -19,6 +19,8 @@
  * query.
  */
 
+import type { Finality } from "@solana/web3.js";
+
 export type SolanaCluster = "mainnet-beta" | "devnet" | "testnet" | "localnet";
 
 /**
@@ -105,6 +107,33 @@ export const WS_URL = firstConfigured(
   import.meta.env.VITE_SOLANA_WS_URL,
   usingLegacyVars ? import.meta.env.VITE_WS_ENDPOINT : undefined
 );
+
+/**
+ * The commitment every connection, provider and confirmation in the app
+ * uses.
+ *
+ * `finalized`, not `confirmed`, since Alpenglow. Under the old TowerBFT
+ * consensus `finalized` lagged `confirmed` by ~32 slots (~12.8s), so an app
+ * that wanted responsiveness had to accept the weaker guarantee. Alpenglow
+ * collapses the two -- measured on devnet, `getSlot` at either commitment
+ * returns the identical slot -- so the stronger guarantee is now free, and
+ * for an exam system a saved answer being *final* rather than merely
+ * confirmed is worth having on its own merits. Anza has also said
+ * `confirmed` will be deprecated and removed in a later release.
+ *
+ * `Finality` rather than `Commitment` deliberately: it admits only
+ * `confirmed` and `finalized`, which is what `getTransaction` accepts, and
+ * it rules out `processed` -- a level this app should never use, since a
+ * processed-but-dropped answer would look saved and not be.
+ *
+ * Override with `VITE_SOLANA_COMMITMENT` when pointing at a cluster where
+ * Alpenglow is NOT yet active: there `finalized` still costs ~12.8s, which
+ * would put that delay in front of every answer a candidate saves.
+ */
+const configuredCommitment = firstConfigured(import.meta.env.VITE_SOLANA_COMMITMENT);
+
+export const COMMITMENT: Finality =
+  configuredCommitment === "confirmed" || configuredCommitment === "finalized" ? configuredCommitment : "finalized";
 
 function normaliseCluster(value: string | undefined): SolanaCluster | undefined {
   switch (value?.trim().toLowerCase()) {

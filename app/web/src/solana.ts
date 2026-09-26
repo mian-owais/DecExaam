@@ -24,6 +24,7 @@ import {
   CLUSTER,
   IS_LOCALNET,
   PUBLIC_DEVNET_RPC_URL,
+  COMMITMENT,
   FALLBACK_RPC_URL,
   RPC_URL,
   SUPPORTS_AIRDROP,
@@ -84,7 +85,7 @@ const rpcFailover = FALLBACK_RPC_URL ? createFailoverFetch(RPC_URL, FALLBACK_RPC
 export const rpcFailoverStats = rpcFailover?.stats;
 
 export const connection = new Connection(RPC_URL, {
-  commitment: "confirmed",
+  commitment: COMMITMENT,
   ...(WS_URL ? { wsEndpoint: WS_URL } : {}),
   // Only present when a fallback endpoint is configured; without one this
   // is absent and web3.js uses the global fetch exactly as before.
@@ -123,7 +124,7 @@ const unsignableWallet: SigningWallet = {
  */
 export const readOnlyProgram: Program<Decexam> = new anchor.Program<Decexam>(
   idl as Decexam,
-  new anchor.AnchorProvider(connection, unsignableWallet, { commitment: "confirmed" })
+  new anchor.AnchorProvider(connection, unsignableWallet, { commitment: COMMITMENT })
 );
 
 function isBlockhashExpiredError(err: unknown): boolean {
@@ -243,7 +244,7 @@ class DriverAnchorProvider extends anchor.AnchorProvider {
  * `programForStudent` passes the lower student floor instead.
  */
 export function programFor(wallet: SigningWallet, priorityFloor = PRIORITY_FLOOR_CREATOR): Program<Decexam> {
-  const provider = new DriverAnchorProvider(connection, wallet, { commitment: "confirmed" }, priorityFloor);
+  const provider = new DriverAnchorProvider(connection, wallet, { commitment: COMMITMENT }, priorityFloor);
   return new anchor.Program<Decexam>(idl as Decexam, provider);
 }
 
@@ -273,7 +274,7 @@ export async function sha256(...parts: Uint8Array[]): Promise<Uint8Array> {
  */
 const airdropConnection = IS_LOCALNET
   ? connection
-  : new Connection(PUBLIC_DEVNET_RPC_URL, { commitment: "confirmed" });
+  : new Connection(PUBLIC_DEVNET_RPC_URL, { commitment: COMMITMENT });
 
 export async function airdrop(pubkey: PublicKey, sol = 5): Promise<void> {
   if (!SUPPORTS_AIRDROP) {
@@ -494,7 +495,7 @@ export async function fetchSessionEvents(sessionPda: PublicKey): Promise<Decoded
       const i = next++;
       const { signature, blockTime } = sigs[i];
       const tx = await connection
-        .getTransaction(signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 })
+        .getTransaction(signature, { commitment: COMMITMENT, maxSupportedTransactionVersion: 0 })
         .catch(() => null);
       const logs = tx?.meta?.logMessages;
       if (!logs) continue;
@@ -966,7 +967,7 @@ async function sendSignedBatch(
       lastExpiryCheck = Date.now();
       try {
         if (expiry.kind === "blockhash") {
-          const height = await connection.getBlockHeight("confirmed");
+          const height = await connection.getBlockHeight(COMMITMENT);
           if (height > expiry.lastValidBlockHeight) {
             for (const r of outstanding()) {
               r.status = "failed";
