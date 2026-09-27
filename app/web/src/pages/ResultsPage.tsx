@@ -358,7 +358,7 @@ export default function ResultsPage() {
       !window.confirm(
         `Remove roll number ${row.rollNumber} (${row.name}) and recover their unused exam funds?\n\n` +
           `This is for no-shows only -- students who registered but never took the exam. It unregisters them ` +
-          `permanently (their roll number and CNIC become free to register again) and cannot be undone.`
+          `permanently (their roll number becomes free to register again) and cannot be undone.`
       )
     ) {
       return;

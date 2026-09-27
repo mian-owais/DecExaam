@@ -71,7 +71,15 @@ function storageMiddlewarePlugin(): Plugin {
 // mkcert() serves over HTTPS with a locally-trusted cert -- crypto.subtle is
 // only available in a secure context (HTTPS or localhost), and this app is
 // tested over LAN IP from a phone, which plain HTTP can't satisfy.
+// A short, per-build identifier, surfaced in the sidebar. Exists because
+// several "it's still broken" reports were impossible to separate from a
+// stale cached build: sw.js serves /assets/*.js cache-first, so a browser
+// holding a stale index.html can run an entire old build offline with
+// nothing on screen to say so. Now one screenshot answers "which build?".
+const BUILD_ID = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
+
 export default defineConfig({
+  define: { __BUILD_ID__: JSON.stringify(BUILD_ID) },
   plugins: [
     react(),
     nodePolyfills({ globals: { Buffer: true, process: true } }),

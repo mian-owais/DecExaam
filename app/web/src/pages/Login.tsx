@@ -403,7 +403,7 @@ export default function Login() {
   // existing connect-wallet gateway (view your tests / open one by pubkey).
   // A taker's "Register" creates the newer self-service student account;
   // "Login" signs into that same account -- separate from the older
-  // teacher-registers-you + name/CNIC flow (TakerLogin.tsx), which is still
+  // teacher-registers-you + name/roll-number flow (TakerLogin.tsx), which is still
   // reachable from the student-login page for students using that instead.
   const go = (role: "creator" | "taker") => {
     setRole(role);
@@ -777,7 +777,7 @@ export default function Login() {
                   <h3>Test Taker</h3>
                   <p className="landing-grid-card-body">
                     Create a student account to browse and request tests yourself -- or, if a teacher already
-                    registered you, log in with just your name and CNIC instead. No wallet either way.
+                    registered you, log in with just your name and roll number instead. No wallet either way.
                   </p>
                   {/* Same landing-btn-outline/landing-btn-sm styling as
                       Login below, and as the Creator card's "Admin or
@@ -797,7 +797,7 @@ export default function Login() {
                       navigate("/login/taker");
                     }}
                   >
-                    Join a test
+                    Find my test
                   </button>
                   <div className="landing-role-actions">
                     <button className="landing-btn-primary landing-btn-sm" onClick={() => goRegister("taker")}>

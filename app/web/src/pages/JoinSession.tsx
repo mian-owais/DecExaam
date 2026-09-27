@@ -37,7 +37,7 @@ export default function JoinSession() {
     <section className="card">
       <PageHeader
         title="Join a test"
-        description="Pick the test your teacher registered you for, then enter the same name and CNIC they registered you with to begin -- no wallet needed, no roll number to remember."
+        description="Pick the test your teacher registered you for, then enter the same name and roll number they registered you with to begin -- no wallet needed."
       />
 
       {sessions === null && <Skeleton height={140} />}

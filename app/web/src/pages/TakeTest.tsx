@@ -745,11 +745,11 @@ export default function TakeTest() {
               onChange={(e) => setNameInput(e.target.value)}
               placeholder="full name"
             />
-            <label className="sr-only" htmlFor="take-cnic">
+            <label className="sr-only" htmlFor="take-roll">
               Roll number
             </label>
             <input
-              id="take-cnic"
+              id="take-roll"
               value={rollInput}
               onChange={(e) => setRollInput(e.target.value)}
               placeholder="roll number (e.g. 12 or 9A-07)"

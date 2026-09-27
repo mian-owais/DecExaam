@@ -28,6 +28,24 @@ export function fetchRollLabels(sessionPda: PublicKey): Promise<RollLabelMap> {
   );
 }
 
+/** One test's roll number, as found by searching every test for a label. */
+export type RollLabelMatch = { testPda: string; rollNumber: number };
+
+/**
+ * Every `(test, roll number)` carrying this label, across all tests -- one
+ * request, however many tests exist.
+ *
+ * Replaces fetching each candidate session's whole label map separately.
+ * See api/tests/meta.ts's handleRollLabelSearch for why that fan-out had
+ * to go. Deliberately NOT wrapped in a catch here: a failed search is not
+ * "no matches", and callers must be able to tell the difference.
+ */
+export function searchRollLabel(label: string): Promise<RollLabelMatch[]> {
+  return fetch(`/api/tests/meta?resource=rollLabelSearch&label=${encodeURIComponent(label)}`).then((r) =>
+    asJson<RollLabelMatch[]>(r)
+  );
+}
+
 /** Bulk-saves labels for a test -- the caller must be signed in as that test's on-chain authority wallet (enforced server-side). */
 export function saveRollLabels(
   sessionPda: PublicKey,

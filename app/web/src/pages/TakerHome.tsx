@@ -186,11 +186,21 @@ function LookupForm({ onResults }: { onResults: (attempts: TakerAttempt[]) => vo
     setError(null);
     setFound(null);
     try {
-      const matches = await findStudentSessions(name, typedRoll);
-      if (matches.length === 0) {
-        setError("No registration found for that name and roll number. Ask your teacher to register you.");
+      const outcome = await findStudentSessions(name, typedRoll);
+      if (!outcome.ok) {
+        setError(
+          outcome.reason === "no-such-name"
+            ? `No one is registered as "${name}" for any test. Check the spelling of your name, or ask your ` +
+              `teacher to register you.`
+            : `"${name}" is registered, but not under roll number "${typedRoll}". ` +
+              (outcome.registeredRolls.length > 0
+                ? `Registered under ${outcome.registeredRolls.length === 1 ? "roll number" : "roll numbers"} ` +
+                  `${outcome.registeredRolls.join(", ")} -- try one of those, or the label your teacher gave you.`
+                : `Check the roll number your teacher gave you.`)
+        );
         return;
       }
+      const matches = outcome.matches;
       const attempts = await buildTakerAttempts(matches);
       setFound(attempts.length);
       onResults(attempts);
@@ -214,11 +224,11 @@ function LookupForm({ onResults }: { onResults: (attempts: TakerAttempt[]) => vo
           onChange={(e) => setNameInput(e.target.value)}
           placeholder="full name"
         />
-        <label className="sr-only" htmlFor="home-taker-cnic">
+        <label className="sr-only" htmlFor="home-taker-roll">
           Roll number
         </label>
         <input
-          id="home-taker-cnic"
+          id="home-taker-roll"
           value={rollInput}
           onChange={(e) => setRollInput(e.target.value)}
           placeholder="roll number (e.g. 12)"

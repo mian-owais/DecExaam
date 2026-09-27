@@ -1,5 +1,5 @@
 import { Keypair, PublicKey } from "@solana/web3.js";
-import { fetchRollLabels, type RollLabelMap } from "./rollLabels";
+import { searchRollLabel } from "./rollLabels";
 import { normalizeStudentName } from "./studentName";
 import { certificatePda, getAccountsInfoChunked, PROGRAM_ID, readOnlyProgram, submissionPda } from "./solana";
 import type { CandidateSubmissionAccount, CertificateAccount } from "./hooks";
@@ -213,47 +213,60 @@ export type StudentSessionMatch = { sessionPda: PublicKey; rollNumber: number };
  * off-chain, so they can only be resolved after the name has narrowed
  * things down to a few sessions.
  */
-export async function findStudentSessions(name: string, rollInput: string): Promise<StudentSessionMatch[]> {
+export type StudentSessionLookup =
+  | { ok: true; matches: StudentSessionMatch[] }
+  /**
+   * Nobody is registered under that name anywhere. Distinct from an empty
+   * `matches`, which means the name exists but not at that roll number.
+   */
+  | { ok: false; reason: "no-such-name" }
+  /** The name is registered, but not under the roll number/label typed. */
+  | { ok: false; reason: "no-such-roll"; registeredRolls: string[] };
+
+export async function findStudentSessions(name: string, rollInput: string): Promise<StudentSessionLookup> {
   const typed = rollInput.trim();
-  if (!typed) return [];
+  if (!typed) return { ok: false, reason: "no-such-name" };
   const normalizedName = normalizeStudentName(name);
 
   const all = await readOnlyProgram.account.studentRegistration.all();
-  // Narrow by name first. A creator-chosen label ("BC1", "9A-07") only
-  // exists per session and only off-chain, so resolving it means an API
-  // call per candidate session -- filtering by name first keeps that to
-  // the handful of sessions this person is actually in, rather than every
-  // session the program has ever seen.
   const byName = all
     .map(({ account }) => account as unknown as StudentRegistrationAccount)
     .filter((reg) => normalizeStudentName(reg.name) === normalizedName);
-  if (byName.length === 0) return [];
+  if (byName.length === 0) return { ok: false, reason: "no-such-name" };
 
   const asNumber = /^\d+$/.test(typed) ? Number(typed) : null;
   const numericMatches = asNumber === null ? [] : byName.filter((reg) => reg.rollNumber === asNumber);
   if (numericMatches.length > 0) {
-    return numericMatches.map((reg) => ({ sessionPda: reg.testSession, rollNumber: reg.rollNumber }));
+    return {
+      ok: true,
+      matches: numericMatches.map((reg) => ({ sessionPda: reg.testSession, rollNumber: reg.rollNumber })),
+    };
   }
 
-  // Nothing matched numerically, so try what they typed as a label. This
-  // is the ordinary case whenever a creator numbered their class anything
-  // other than 1..n -- before this, "BC1" simply became NaN and every such
-  // candidate was told no registration existed.
-  const sessions = [...new Map(byName.map((reg) => [reg.testSession.toBase58(), reg.testSession])).values()];
-  const labelMaps = await Promise.all(
-    sessions.map(
-      async (session) =>
-        [session.toBase58(), await fetchRollLabels(session).catch((): RollLabelMap => ({}))] as const
-    )
-  );
-  const labelsBySession = new Map(labelMaps);
-  const needle = typed.toLowerCase();
-  return byName
-    .filter((reg) => {
-      const label = labelsBySession.get(reg.testSession.toBase58())?.[reg.rollNumber];
-      return !!label && label.trim().toLowerCase() === needle;
-    })
+  // Not a roll number they hold, so try what they typed as a label. ONE
+  // request for the label across every test, then intersect with the
+  // name-matched registrations already in hand. This used to fetch each
+  // candidate session's label map separately -- 22 parallel requests for
+  // one real student -- with every failure swallowed into "no labels",
+  // which is how a correctly-registered candidate got told no
+  // registration existed. A failure here now propagates: the caller's
+  // catch reports a connection problem rather than a wrong roll number.
+  const labelled = await searchRollLabel(typed);
+  const byTestAndRoll = new Set(labelled.map((m) => `${m.testPda}:${m.rollNumber}`));
+  const matches = byName
+    .filter((reg) => byTestAndRoll.has(`${reg.testSession.toBase58()}:${reg.rollNumber}`))
     .map((reg) => ({ sessionPda: reg.testSession, rollNumber: reg.rollNumber }));
+
+  if (matches.length > 0) return { ok: true, matches };
+
+  // The name is registered somewhere, just not under what they typed.
+  // Naming the roll numbers they DO hold is safe -- a roll number and a
+  // name are both already printed on the class result sheet -- and it is
+  // the difference between fixing a typo and filing a bug.
+  const registeredRolls = [...new Set(byName.map((reg) => String(reg.rollNumber)))].sort(
+    (a, b) => Number(a) - Number(b)
+  );
+  return { ok: false, reason: "no-such-roll", registeredRolls };
 }
 
 export type CandidatePdas = { rollNumber: number; submission: PublicKey; certificate: PublicKey };

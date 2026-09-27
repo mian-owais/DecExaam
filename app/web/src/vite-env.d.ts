@@ -24,3 +24,6 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
+
+/** Injected by vite.config.ts -- a short per-build id, shown in the sidebar so a stale cached build is visible rather than guessed at. */
+declare const __BUILD_ID__: string;

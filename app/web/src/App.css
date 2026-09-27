@@ -6611,3 +6611,16 @@ a.next-test-link:hover .next-test-cta {
     width: 100%;
   }
 }
+
+/* Build identifier under the sidebar's logout control -- deliberately
+   quiet: it exists to be readable in a screenshot when something is
+   wrong, not to be noticed the rest of the time. */
+.sidebar-build-id {
+  margin: 8px 0 0;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  opacity: 0.65;
+  text-align: center;
+  user-select: all;
+}

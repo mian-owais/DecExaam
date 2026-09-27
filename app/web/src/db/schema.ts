@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { pgTable, text, timestamp, uuid, integer, jsonb, index, uniqueIndex } from "drizzle-orm/pg-core";
 import type { IdType } from "../idFormat.js";
 import type { Tier } from "../pricingRules.js";
@@ -235,6 +236,13 @@ export const rollLabels = pgTable("roll_labels", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [
   uniqueIndex("roll_labels_test_roll_idx").on(t.testPda, t.rollNumber),
+  // Searched by label value across every test, for the cross-session
+  // login (api/tests/meta.ts's handleRollLabelSearch). The unique index
+  // above leads with test_pda and so cannot serve a label-only filter.
+  // On `lower(label)`, not `label`: the search is case-insensitive
+  // (`WHERE lower(label) = lower($1)`), and a plain index on the column
+  // cannot serve a call on it.
+  index("roll_labels_label_lower_idx").on(sql`lower(${t.label})`),
 ]);
 
 export const auditLog = pgTable("audit_log", {

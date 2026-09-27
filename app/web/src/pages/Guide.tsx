@@ -48,7 +48,7 @@ const CREATOR_STEPS: Step[] = [
     icon: "users",
     title: "6. Register students",
     body:
-      "Paste names and CNICs directly or upload a CSV -- hundreds at once. The page shows the total SOL needed before you commit, and the whole roster goes through in a single wallet approval no matter how many transactions it takes. Registering also funds each student's exam wallet from your own, so students taking the test never need a wallet of their own.",
+      "Paste names and roll numbers directly or upload a CSV -- hundreds at once. The page shows the total SOL needed before you commit, and the whole roster goes through in a single wallet approval no matter how many transactions it takes. Registering also funds each student's exam wallet from your own, so students taking the test never need a wallet of their own.",
   },
   {
     icon: "shield",
@@ -171,7 +171,7 @@ const TAKER_FLOW: FlowStep[] = [
   {
     title: "Results",
     caption:
-      "Once your teacher finalizes the test, log back in with the same name and CNIC -- the page independently re-derives the answer key's commitment hash and confirms it matches what was locked in at test creation.",
+      "Once your teacher finalizes the test, log back in with the same name and roll number -- the page independently re-derives the answer key's commitment hash and confirms it matches what was locked in at test creation.",
     img: "/guide/g-taker-3-results.png",
   },
   {
