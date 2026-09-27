@@ -54,7 +54,12 @@ export default function TakerLogin() {
       const withNames = await Promise.all(
         matches.map(async (m) => {
           const acc = await readOnlyProgram.account.testSession.fetch(m.sessionPda).catch(() => null);
-          return { ...m, sessionName: (acc as { name?: string } | null)?.name || m.sessionPda.toBase58() };
+          const pda = m.sessionPda.toBase58();
+          // Falling back to the raw 44-character pubkey made a button no
+          // phone could fit, which pushed the entire card wider than the
+          // viewport and cut off every other line on the page.
+          const named = (acc as { name?: string } | null)?.name?.trim();
+          return { ...m, sessionName: named || `Untitled test ${pda.slice(0, 4)}...${pda.slice(-4)}` };
         })
       );
       setChoices(withNames);
@@ -124,10 +129,11 @@ export default function TakerLogin() {
       {choices && (
         <div style={{ marginTop: 12 }}>
           <p className="hint">You're registered under this name and roll number for more than one test -- pick one:</p>
-          <div className="row wrap">
+          <div className="test-picker">
             {choices.map((c) => (
               <button key={c.sessionPda.toBase58()} type="button" onClick={() => goToTest(c)}>
-                {c.sessionName}
+                <span className="test-picker-name">{c.sessionName}</span>
+                <span className="test-picker-roll">Roll number {c.rollNumber}</span>
               </button>
             ))}
           </div>
