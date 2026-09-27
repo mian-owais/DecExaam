@@ -136,14 +136,25 @@ export default function TakeTest() {
         );
         return;
       }
-      const rollNumber = resolved === null ? null : await resolveStudentLogin(sessionPda, name, resolved);
-      if (rollNumber === null) {
+      if (resolved === null) {
         setLoginError(
-          "Name and roll number don't match our records for this test. Check both and try again, or ask your teacher to register you."
+          `No one is registered as "${typedRoll}" for this test. Check the roll number your teacher gave ` +
+            `you, or ask them to register you.`
         );
         return;
       }
-      setActiveRoll(rollNumber);
+      const outcome = await resolveStudentLogin(sessionPda, name, resolved);
+      if (!outcome.ok) {
+        setLoginError(
+          outcome.reason === "no-such-roll"
+            ? `No one is registered under roll number ${resolved} for this test. Check the roll number your ` +
+              `teacher gave you, or ask them to register you.`
+            : `Roll number ${resolved} is registered to "${outcome.registeredName}", not "${name}". Check the ` +
+              `spelling of your name, or ask your teacher which roll number is yours.`
+        );
+        return;
+      }
+      setActiveRoll(outcome.rollNumber);
     } catch (err) {
       // Distinct from the credentials message above, and shown in the form
       // rather than only in the activity log -- which is collapsed by

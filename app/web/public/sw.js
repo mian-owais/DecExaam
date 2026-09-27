@@ -9,7 +9,15 @@
 // individually-justified cases -- everything else passes through to a
 // plain, unintercepted fetch. Registration breadth and behavioral scope
 // are deliberately different things here.
-const CACHE_NAME = "decexam-cache-v1";
+// Bump this to purge every cached asset on the next activation. The
+// `activate` handler below deletes any cache whose name isn't this one,
+// so changing the name is the only way a stale chunk ever leaves the
+// cache -- and stale chunks are reachable: `/assets/*.js` below is
+// cache-first, so a browser that serves a stale `index.html` from its own
+// HTTP cache (which happens when revalidation fails on a bad connection)
+// gets the old chunk hashes, finds them all here, and runs an entire old
+// build with no network involved. v2 clears the CNIC-era builds.
+const CACHE_NAME = "decexam-cache-v2";
 
 self.addEventListener("install", () => {
   self.skipWaiting();

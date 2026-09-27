@@ -104,9 +104,13 @@ export async function lookupRegistrationsByRoll(
  * The roll number names the registration directly -- it is the PDA seed --
  * so this is a single account read, and the name on that registration is
  * checked against what was typed as a second factor. Returns the roll
- * number on success, or null for either kind of mismatch (nothing
- * registered at that roll number, or a different name there), so a wrong
- * guess can't be used to probe who is registered.
+ * Says *which* half failed rather than collapsing both into one answer.
+ * That used to be deliberate -- a single "no match" stopped a stranger
+ * probing which government IDs were registered. With identity now being a
+ * name and a sequential roll number, both already printed on the class
+ * result sheet, there is nothing left to protect, and "roll 1 is
+ * registered to someone else" is the difference between a candidate
+ * fixing their own typo and filing a bug.
  *
  * Be clear about what this is and isn't: a roll number is sequential and
  * printed on the class result sheet, and a name is public, so this
@@ -116,17 +120,27 @@ export async function lookupRegistrationsByRoll(
  * instead, which was a weak shared secret at best and locked students out
  * constantly when it didn't match what the teacher had typed.
  */
+export type StudentLoginResult =
+  | { ok: true; rollNumber: number }
+  /** Nothing is registered at that roll number in this session. */
+  | { ok: false; reason: "no-such-roll" }
+  /** That roll number exists, but under a different name. */
+  | { ok: false; reason: "name-mismatch"; registeredName: string };
+
 export async function resolveStudentLogin(
   sessionPda: PublicKey,
   name: string,
   rollNumber: number
-): Promise<number | null> {
-  if (!Number.isInteger(rollNumber) || rollNumber <= 0) return null;
+): Promise<StudentLoginResult> {
+  if (!Number.isInteger(rollNumber) || rollNumber <= 0) return { ok: false, reason: "no-such-roll" };
   // OrThrow: a failed read must not be reported to the candidate as a
   // wrong name -- see fetchRegistrationOrThrow's own doc comment.
   const reg = await fetchRegistrationOrThrow(sessionPda, rollNumber);
-  if (!reg || normalizeStudentName(reg.name) !== normalizeStudentName(name)) return null;
-  return rollNumber;
+  if (!reg) return { ok: false, reason: "no-such-roll" };
+  if (normalizeStudentName(reg.name) !== normalizeStudentName(name)) {
+    return { ok: false, reason: "name-mismatch", registeredName: reg.name };
+  }
+  return { ok: true, rollNumber };
 }
 
 /** Fetches a roll number's registration, or null if that roll number isn't registered for this session. */
