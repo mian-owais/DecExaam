@@ -10,6 +10,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fc from "fast-check";
 import { idColumnLooksLikeRowNumbers, normalizeId } from "./idFormat.ts";
+import { normalizeStudentName } from "./studentName.ts";
 
 // Not importing the real normalizeCnic from rollNumber.ts: that module
 // transitively imports solana.ts, which reads import.meta.env.VITE_* at
@@ -111,4 +112,59 @@ test("a mix of short numbers and real IDs is not flagged", () => {
 test("zero-padded serials are still caught", () => {
   const entries = ["001", "002", "003", "004", "005"].map((cnic) => ({ cnic }));
   assert.equal(idColumnLooksLikeRowNumbers(entries), true);
+});
+
+// --- student-name matching ----------------------------------------------
+//
+// The name sits beside an ID that is normalized hard (every
+// non-alphanumeric stripped), while the name used to be only trimmed and
+// lowercased. A name pasted from a spreadsheet or a messaging app carries
+// non-breaking spaces, zero-width spaces or doubled spaces, and the
+// student was told "no registration found" while typing their name exactly
+// as it appears on the roster.
+
+test("the variants that silently locked students out now match", () => {
+  const stored = "HADIA ASIF";
+  for (const typed of [
+    "Hadia Asif",
+    "hadia asif",
+    "  Hadia Asif  ",
+    "Hadia  Asif", // doubled space
+    "Hadia Asif", // non-breaking space, the common paste artefact
+    "Hadia​Asif", // zero-width space
+    "Hadia Asif.", // stray punctuation
+    "HadiaAsif",
+  ]) {
+    assert.equal(
+      normalizeStudentName(typed),
+      normalizeStudentName(stored),
+      `${JSON.stringify(typed)} should match ${JSON.stringify(stored)}`
+    );
+  }
+});
+
+test("genuinely different names still do not match", () => {
+  const stored = normalizeStudentName("HADIA ASIF");
+  for (const other of ["Hadia Asifa", "Hadia", "Kalsoom Asif", "Asif Hadia", ""]) {
+    assert.notEqual(normalizeStudentName(other), stored, `${JSON.stringify(other)} must not match`);
+  }
+});
+
+test("non-Latin names survive normalization", () => {
+  // An [A-Z0-9] filter would erase these entirely, collapsing every
+  // Urdu/Arabic/Chinese name to the empty string -- and therefore to
+  // each other.
+  for (const name of ["ہادیہ آصف", "李雷", "Ольга"]) {
+    assert.notEqual(normalizeStudentName(name), "", `${name} must not normalize away`);
+  }
+  assert.notEqual(normalizeStudentName("ہادیہ آصف"), normalizeStudentName("李雷"));
+});
+
+test("name normalization is idempotent and never throws", () => {
+  fc.assert(
+    fc.property(fc.string(), (s) => {
+      const once = normalizeStudentName(s);
+      return normalizeStudentName(once) === once;
+    })
+  );
 });

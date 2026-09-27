@@ -1,4 +1,5 @@
 import { Keypair, PublicKey } from "@solana/web3.js";
+import { normalizeStudentName } from "./studentName";
 import { certificatePda, getAccountsInfoChunked, PROGRAM_ID, readOnlyProgram, submissionPda } from "./solana";
 import type { CandidateSubmissionAccount, CertificateAccount } from "./hooks";
 
@@ -162,7 +163,7 @@ export async function resolveStudentLogin(sessionPda: PublicKey, name: string, c
   const rollNumber = await fetchRollNumberByCnic(sessionPda, cnicHash);
   if (rollNumber === null) return null;
   const reg = await fetchRegistration(sessionPda, rollNumber);
-  if (!reg || reg.name.trim().toLowerCase() !== name.trim().toLowerCase()) return null;
+  if (!reg || normalizeStudentName(reg.name) !== normalizeStudentName(name)) return null;
   return rollNumber;
 }
 
@@ -235,12 +236,12 @@ export type StudentSessionMatch = { sessionPda: PublicKey; rollNumber: number };
  */
 export async function findStudentSessions(name: string, cnic: string): Promise<StudentSessionMatch[]> {
   const cnicHash = await hashCnic(cnic);
-  const normalizedName = name.trim().toLowerCase();
+  const normalizedName = normalizeStudentName(name);
   const all = await readOnlyProgram.account.studentRegistration.all();
   const matches: StudentSessionMatch[] = [];
   for (const { account } of all) {
     const reg = account as unknown as StudentRegistrationAccount;
-    if (reg.name.trim().toLowerCase() !== normalizedName) continue;
+    if (normalizeStudentName(reg.name) !== normalizedName) continue;
     if (reg.cnicHash.length !== cnicHash.length || !reg.cnicHash.every((b, i) => b === cnicHash[i])) continue;
     matches.push({ sessionPda: reg.testSession, rollNumber: reg.rollNumber });
   }
