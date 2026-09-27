@@ -93,8 +93,16 @@ export async function fetchRollNumberByCnic(sessionPda: PublicKey, cnicHash: Uin
   try {
     const acc = await readOnlyProgram.account.cnicMarker.fetch(cnicMarkerPda(sessionPda, cnicHash));
     return (acc as unknown as { rollNumber: number }).rollNumber;
-  } catch {
-    return null;
+  } catch (err) {
+    // Null means "this ID is genuinely not registered here", and nothing
+    // else. A bare `catch { return null }` used to fold a 429, a timeout
+    // and a dropped connection into that same answer, which the exam page
+    // then showed the candidate as "Name and CNIC don't match our
+    // records" -- telling someone their own name is wrong because the
+    // network wobbled, in the minutes they are trying to sit an exam.
+    // Same distinction `fetchRegistrationOrThrow` below already makes.
+    if (err instanceof Error && /does not exist|has no data/i.test(err.message)) return null;
+    throw err;
   }
 }
 
@@ -162,7 +170,9 @@ export async function resolveStudentLogin(sessionPda: PublicKey, name: string, c
   const cnicHash = await hashCnic(cnic);
   const rollNumber = await fetchRollNumberByCnic(sessionPda, cnicHash);
   if (rollNumber === null) return null;
-  const reg = await fetchRegistration(sessionPda, rollNumber);
+  // OrThrow, for the same reason as above: a failed read must not be
+  // reported to the candidate as a wrong name.
+  const reg = await fetchRegistrationOrThrow(sessionPda, rollNumber);
   if (!reg || normalizeStudentName(reg.name) !== normalizeStudentName(name)) return null;
   return rollNumber;
 }

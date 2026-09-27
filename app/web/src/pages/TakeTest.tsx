@@ -122,6 +122,14 @@ export default function TakeTest() {
       }
       setActiveRoll(rollNumber);
     } catch (err) {
+      // Distinct from the credentials message above, and shown in the form
+      // rather than only in the activity log -- which is collapsed by
+      // default, so a failure here used to leave the candidate staring at
+      // a button that did nothing.
+      setLoginError(
+        `Couldn't check your registration just now -- ${describeError(err)}. ` +
+          `This is a connection problem, not your name or CNIC. Wait a moment and press Start again.`
+      );
       log(`error: ${describeError(err)}`);
     } finally {
       setChecking(false);
