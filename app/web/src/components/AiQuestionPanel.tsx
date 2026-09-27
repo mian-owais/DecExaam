@@ -91,7 +91,7 @@ export default function AiQuestionPanel({
         <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">
           aistudio.google.com/apikey
         </a>
-        . Generates a mix of multiple-choice and true/false questions. Generated questions land in the list below
+        . Generates multiple-choice questions -- add any true/false ones yourself. Generated questions land in the list below
         with everything else, fully editable -- review, edit, or remove any of them before creating the test.
       </p>
       <label>

@@ -1,5 +1,4 @@
 import type { Draft } from "./components/QuestionEditor";
-import type { QuestionType } from "./questionTypes";
 
 /**
  * Google's Interactions API (GA as of mid-2026, superseding the older
@@ -48,7 +47,6 @@ type RawGenerated = {
   prompt?: unknown;
   options?: unknown;
   correctOptionIndex?: unknown;
-  correct?: unknown;
 };
 
 // The schema Gemini's structured-output feature enforces on its own reply
@@ -79,59 +77,38 @@ const RESPONSE_SCHEMA = {
       items: {
         type: "object",
         properties: {
-          type: { type: "string", enum: ["mcq", "trueFalse"] },
+          type: { type: "string", enum: ["mcq"] },
           prompt: { type: "string" },
           options: { type: "array", items: { type: "string" } },
           correctOptionIndex: { type: "integer" },
-          correct: { type: "boolean" },
         },
-        required: ["type", "prompt", "options", "correctOptionIndex", "correct"],
+        required: ["type", "prompt", "options", "correctOptionIndex"],
       },
     },
   },
   required: ["questions"],
 };
 
-// Only mcq and trueFalse exist as question types (fill-in-the-blank and
-// matching were removed -- both allowed long/variable-length free-text
-// answers, which is exactly what forced every question to reserve the full
-// on-chain answer-byte ceiling regardless of type; see
-// TestSession.answer_byte_cap in state.rs).
-const TYPE_SHARE: { type: QuestionType; share: number }[] = [
-  { type: "mcq", share: 0.8 },
-  { type: "trueFalse", share: 0.2 },
-];
-
-const TYPE_LABEL: Record<QuestionType, string> = {
-  mcq: "multiple-choice",
-  trueFalse: "true/false",
-};
-
 /**
- * Splits `total` into per-type counts matching TYPE_SHARE as closely as
- * integers allow, via the largest-remainder method: floor each share's
- * raw (fractional) count, then hand out the few leftover slots -- however
- * many `total` didn't divide evenly into -- to whichever types were
- * closest to rounding up, largest fractional part first. Simply
- * `Math.round`-ing each share independently doesn't guarantee the counts
- * sum back to `total` at all (each can round up independently); this
- * does, by construction. Giving the model exact per-type counts up front
- * is far more reliable than asking it to hit a percentage on its own.
+ * Generation is multiple-choice only, by product decision.
+ *
+ * `trueFalse` still exists as a question type and creators add them by
+ * hand in the editor -- this is about what the model is allowed to
+ * produce, not what the app supports. A true/false item is a coin flip
+ * worth 50% to a guesser, and a model asked for a "mix" reliably pads the
+ * quota with trivially-true statements rather than discriminating ones.
+ * An MCQ the creator can weaken into a true/false by hand is a better
+ * starting draft than a true/false they have to rewrite.
+ *
+ * The schema enum above enforces this; the prompt below only restates it.
+ * Both matter: the enum is what makes a stray type impossible rather than
+ * merely discouraged, and `validateItem` drops anything that slips past.
+ *
+ * This deliberately replaced a share table (80/20), a largest-remainder
+ * split that turned shares into exact per-type counts, and an interleave
+ * pass that stopped the model's type-grouped output from reading as
+ * stacked sections. With one type, all three were identity operations.
  */
-function typeCounts(total: number): { type: QuestionType; count: number }[] {
-  const withRemainders = TYPE_SHARE.map(({ type, share }) => {
-    const exact = total * share;
-    return { type, count: Math.floor(exact), remainder: exact - Math.floor(exact) };
-  });
-
-  let remaining = total - withRemainders.reduce((sum, t) => sum + t.count, 0);
-  const byRemainderDesc = [...withRemainders].sort((a, b) => b.remainder - a.remainder);
-  for (let i = 0; i < byRemainderDesc.length && remaining > 0; i++, remaining--) {
-    byRemainderDesc[i].count += 1;
-  }
-
-  return withRemainders.filter((t) => t.count > 0);
-}
 
 function buildPrompt(topic: string, difficulty: Difficulty, count: number, hasPdf: boolean): string {
   const source = hasPdf
@@ -142,18 +119,15 @@ function buildPrompt(topic: string, difficulty: Difficulty, count: number, hasPd
   const grounding = hasPdf
     ? "Base every question strictly on content actually present in the attached document -- don't invent facts it doesn't contain. "
     : "";
-  const breakdown = typeCounts(count)
-    .map((t) => `${t.count} ${TYPE_LABEL[t.type]}`)
-    .join(", ");
   return (
-    `Generate exactly ${count} quiz questions based on ${source} at ${difficulty} difficulty, with exactly this ` +
-    `mix of question types: ${breakdown}. ` +
+    `Generate exactly ${count} multiple-choice quiz questions based on ${source} at ${difficulty} difficulty. ` +
     grounding +
-    `Every item needs a "type" field set to either "mcq" or "trueFalse" (matching the exact counts above), plus a ` +
-    `"prompt". Every item must also include ALL of these fields, even on a type that doesn't use them -- put an ` +
-    `empty array [], false, or 0 in whichever ones don't apply to that item's type:\n` +
-    `- "options" (mcq: exactly 4 short, distinct answer strings) and "correctOptionIndex" (mcq: 0-based index of the correct one).\n` +
-    `- "correct" (trueFalse: true or false).\n` +
+    `Every item needs:\n` +
+    `- "type": the exact string "mcq".\n` +
+    `- "prompt": the question itself.\n` +
+    `- "options": exactly 4 short, distinct answer strings.\n` +
+    `- "correctOptionIndex": the 0-based index of the correct option.\n` +
+    `Do not produce true/false questions, or any item with fewer than 4 options. ` +
     `Keep prompts and options concise. Return only the structured data requested.`
   );
 }
@@ -228,50 +202,12 @@ function validateItem(raw: RawGenerated): Draft | null {
       };
     }
 
-    case "trueFalse": {
-      if (typeof raw.correct !== "boolean") return null;
-      return {
-        question: { type: "trueFalse", prompt },
-        answerKey: { type: "trueFalse", correct: raw.correct },
-      };
-    }
-
+    // No trueFalse branch: generation is mcq-only, so an item declaring
+    // any other type is a model that ignored both the schema and the
+    // prompt, and is dropped rather than accepted.
     default:
       return null;
   }
-}
-
-/**
- * Spreads each type evenly across the sequence instead of leaving
- * same-type questions clustered together -- models tend to emit items
- * grouped by type even when the prompt asks for a mix (e.g. all 7 mcq
- * first, then the single blank/trueFalse/matching at the end), which
- * reads as separate stacked sections rather than a shuffled test.
- *
- * For each type, item i of n is given a fractional "ideal position"
- * (i + 0.5) / n in [0, 1) -- e.g. the lone item in a 1-question group
- * lands at the midpoint (0.5), the first of 7 mcq questions lands near
- * the start (~0.07), the last near the end (~0.93). Merging all items
- * across every type by that position (stable sort, so ties keep their
- * relative order) spreads each type across the full range in proportion
- * to how many of it there are, rather than leaving any type confined to
- * one contiguous block.
- */
-function interleaveByType(drafts: Draft[]): Draft[] {
-  const groups = new Map<QuestionType, Draft[]>();
-  for (const draft of drafts) {
-    const list = groups.get(draft.question.type);
-    if (list) list.push(draft);
-    else groups.set(draft.question.type, [draft]);
-  }
-
-  const positioned: { draft: Draft; position: number }[] = [];
-  for (const group of groups.values()) {
-    const n = group.length;
-    group.forEach((draft, i) => positioned.push({ draft, position: (i + 0.5) / n }));
-  }
-  positioned.sort((a, b) => a.position - b.position);
-  return positioned.map((p) => p.draft);
 }
 
 function shuffleArray<T>(items: T[]): T[] {
@@ -415,5 +351,5 @@ export async function generateQuestionDrafts({
   }
 
   const shuffled = rebalanceMcqAnswerPositions(drafts);
-  return { drafts: interleaveByType(shuffled), requested: count };
+  return { drafts: shuffled, requested: count };
 }
