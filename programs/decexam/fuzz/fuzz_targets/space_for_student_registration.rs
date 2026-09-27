@@ -26,7 +26,6 @@ fuzz_target!(|raw: RawInput| {
         test_session: Pubkey::default(),
         roll_number: raw.roll_number,
         name: "x".repeat(name_len),
-        cnic_hash: [0u8; 32],
         bump: 0,
     };
 

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
+import { fetchRollLabels, resolveRollInput } from "../rollLabels";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import AnswerInput from "../components/AnswerInput";
 import Badge from "../components/Badge";
@@ -75,12 +76,12 @@ export default function TakeTest() {
   // `?roll=N` (set by the teacher's roster links in RegisterStudents.tsx,
   // TakerLogin.tsx's multi-session picker, or a student's own dashboard once
   // their self-service join request is approved -- see StudentDashboard.tsx)
-  // skips the name/CNIC login below entirely, going straight to that roll
+  // skips the name/roll login below entirely, going straight to that roll
   // number's exam. A student arriving with no query param starts at
   // `activeRoll === null` and has to log in below instead.
   const [activeRoll, setActiveRoll] = useState<number | null>(() => parseRoll(searchParams.get("roll") ?? ""));
   const [nameInput, setNameInput] = useState("");
-  const [cnicInput, setCnicInput] = useState("");
+  const [rollInput, setRollInput] = useState("");
   const [loginError, setLoginError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [registration, setRegistration] = useState<StudentRegistrationAccount | null>(null);
@@ -97,26 +98,31 @@ export default function TakeTest() {
 
   /**
    * A student never learns their own roll number -- only their name and
-   * CNIC, same as what the teacher registered them with. `resolveStudentLogin`
-   * does the reverse lookup (CNIC -> roll number via `CnicMarker`) and the
+   * roll number, same as what the teacher registered them under.
+   * `resolveStudentLogin` checks the name on that roll number and the
    * case-insensitive name check as a second factor.
    */
   const handleStart = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!sessionPda) return;
     const name = nameInput.trim();
-    const cnic = cnicInput.trim();
-    if (!name || !cnic) {
-      log("error: enter your name and CNIC");
+    const typedRoll = rollInput.trim();
+    if (!name || !typedRoll) {
+      log("error: enter your name and roll number");
       return;
     }
     setChecking(true);
     setLoginError(null);
     try {
-      const rollNumber = await resolveStudentLogin(sessionPda, name, cnic);
+      // A candidate types the roll number as it was shown to them, which
+      // may be a creator-chosen label ("9A-07") rather than the on-chain
+      // integer -- resolveRollInput maps either onto the real one.
+      const labels = await fetchRollLabels(sessionPda).catch(() => ({}));
+      const resolved = resolveRollInput(typedRoll, labels);
+      const rollNumber = resolved === null ? null : await resolveStudentLogin(sessionPda, name, resolved);
       if (rollNumber === null) {
         setLoginError(
-          "Name and CNIC don't match our records for this test. Check both and try again, or ask your teacher to register you."
+          "Name and roll number don't match our records for this test. Check both and try again, or ask your teacher to register you."
         );
         return;
       }
@@ -128,7 +134,7 @@ export default function TakeTest() {
       // a button that did nothing.
       setLoginError(
         `Couldn't check your registration just now -- ${describeError(err)}. ` +
-          `This is a connection problem, not your name or CNIC. Wait a moment and press Start again.`
+          `This is a connection problem, not your name or roll number. Wait a moment and press Start again.`
       );
       log(`error: ${describeError(err)}`);
     } finally {
@@ -695,7 +701,7 @@ export default function TakeTest() {
     return (
       <section className="card">
         <h2>Take test</h2>
-        <p className="hint">Enter your name and CNIC to begin -- no wallet needed.</p>
+        <p className="hint">Enter your name and roll number to begin -- no wallet needed.</p>
         {/* sr-only labels for the same reason as TakerLogin's: the
             placeholders vanish on first keystroke and are not announced
             as the fields' names. */}
@@ -712,13 +718,13 @@ export default function TakeTest() {
               placeholder="full name"
             />
             <label className="sr-only" htmlFor="take-cnic">
-              CNIC
+              Roll number
             </label>
             <input
               id="take-cnic"
-              value={cnicInput}
-              onChange={(e) => setCnicInput(e.target.value)}
-              placeholder="CNIC (e.g. 42101-1234567-1)"
+              value={rollInput}
+              onChange={(e) => setRollInput(e.target.value)}
+              placeholder="roll number (e.g. 12 or 9A-07)"
             />
             <button type="submit" disabled={checking}>
               Start

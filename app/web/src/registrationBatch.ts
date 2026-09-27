@@ -12,7 +12,7 @@ import {
   type BatchSendResult,
   type SigningWallet,
 } from "./solana";
-import { deriveStudentKeypair, listRegistrations, lookupRegistrationsByCnic, MAX_STUDENT_NAME_LEN, toHex } from "./rollNumber";
+import { deriveStudentKeypair, listRegistrations, lookupRegistrationsByRoll, MAX_STUDENT_NAME_LEN, toHex } from "./rollNumber";
 import { STUDENT_FUND_LAMPORTS } from "./fundingConfig";
 import { fetchTestUsage } from "./creatorApi";
 import { estimateRegistrationCost } from "./rentEstimate";
@@ -33,7 +33,18 @@ import { estimateRegistrationCost } from "./rentEstimate";
  */
 export type RegistrationCandidate = {
   name: string;
-  cnicHash: Uint8Array;
+  /**
+   * The on-chain roll number to register this candidate under.
+   *
+   * Supplied when the caller has one in mind (a numeric roll typed or
+   * imported by the teacher), omitted to have the next free one assigned.
+   * Supplying it is what makes a retry idempotent: the roll number is the
+   * registration PDA's seed, so "already registered" is answerable before
+   * sending. Auto-assigned rolls cannot offer that -- a retry would pick
+   * fresh numbers and register everyone twice -- so callers that care
+   * about resumability should pass one.
+   */
+  rollNumber?: number;
   /**
    * A creator-chosen display roll number (rollLabels.ts), carried through
    * untouched -- this core never reads it, only ever spreads `{...c, ...}`
@@ -59,8 +70,8 @@ export type RegisterProgress = { phase: string; note?: string; batch?: BatchProg
 
 export type RegistrationBatchOutcome = {
   /** Already registered before this batch ran, so untouched -- best-effort roll number, same "may be null" contract as CnicRegistrationLookup. */
-  alreadyRegistered: (RegistrationCandidate & { rollNumber: number | null })[];
-  landed: (RegistrationCandidate & { rollNumber: number | null })[];
+  alreadyRegistered: (RegistrationCandidate & { rollNumber: number })[];
+  landed: (RegistrationCandidate & { rollNumber: number })[];
   missed: RegistrationCandidate[];
   /** Null when every candidate was already registered -- sendBatch never ran, so there's nothing to report. */
   sendResult: BatchSendResult | null;
@@ -106,7 +117,7 @@ async function assertCanAfford(payer: PublicKey, entries: { name: string }[]): P
  * instructions in as few wallet approvals as Solana's size limit allows,
  * then reconcile again against what actually landed. Idempotent: calling
  * it twice with the same candidates only ever registers the ones still
- * missing (see `lookupRegistrationsByCnic`'s own doc comment for why
+ * missing (see `lookupRegistrationsByRoll`'s own doc comment for why
  * this makes retrying safe).
  *
  * Deliberately validates name shape (non-empty, under
@@ -138,44 +149,56 @@ export async function runRegistrationBatch(
       throw new Error(`"${c.name}" exceeds ${MAX_STUDENT_NAME_LEN} characters`);
     }
   }
-  const seenHashes = new Set<string>();
-  const deduped = candidates.filter((c) => {
-    const hex = toHex(c.cnicHash);
-    if (seenHashes.has(hex)) return false;
-    seenHashes.add(hex);
+  const program: Program<Decexam> = programFor(anchorWallet);
+
+  // --- One roster read drives both assignment and reconciliation. ---
+  // A *fresh* read, never a polled or cached one: a stale roster is
+  // exactly how two concurrent calls hand out the same roll number.
+  onProgress?.({ phase: "preparing", note: "Reading the current roster..." });
+  const freshRoster = await listRegistrations(sessionPda);
+  const taken = new Set(freshRoster.map((r) => r.rollNumber));
+
+  // Assign before filtering, so an explicit roll number keeps its value
+  // and auto-assigned ones fill the gaps after the highest taken roll.
+  // Note auto-assignment deliberately continues past the maximum rather
+  // than reusing freed numbers: a roll number is what a candidate's exam
+  // keypair is derived from, so reusing one would hand a new student the
+  // previous holder's submission.
+  let nextAuto = freshRoster.length > 0 ? Math.max(...freshRoster.map((r) => r.rollNumber)) + 1 : 1;
+  const claimed = new Set<number>();
+  const assigned = candidates.map((c) => {
+    let rollNumber = c.rollNumber;
+    if (rollNumber === undefined) {
+      while (taken.has(nextAuto) || claimed.has(nextAuto)) nextAuto += 1;
+      rollNumber = nextAuto;
+    }
+    claimed.add(rollNumber);
+    return { ...c, rollNumber };
+  });
+
+  // Dedupe within the batch by roll number -- two instructions for the
+  // same roll would fail the second one's `init` and take the whole
+  // transaction with it.
+  const seenRolls = new Set<number>();
+  const deduped = assigned.filter((c) => {
+    if (seenRolls.has(c.rollNumber)) return false;
+    seenRolls.add(c.rollNumber);
     return true;
   });
 
-  const program: Program<Decexam> = programFor(anchorWallet);
-
-  // --- Reconcile against the chain BEFORE building anything. ---
-  // registerStudent creates a CnicMarker PDA with `init`, so re-registering
-  // someone fails the entire transaction they're batched into, taking ~5
-  // innocent students down with it. Skipping anyone already on-chain is
-  // what makes calling this twice safe, and is the only thing that breaks
-  // the retry cascade a wrongly-reported failure used to cause.
-  onProgress?.({
-    phase: "preparing",
-    note: `Checking which of ${deduped.length} students are already registered...`,
-  });
-  const existing = await lookupRegistrationsByCnic(
-    sessionPda,
-    deduped.map((c) => c.cnicHash)
-  );
-  const pending = deduped.filter((_, i) => !existing[i].registered);
+  // Anyone whose roll number is already on-chain is skipped rather than
+  // re-sent. `register_student` creates its PDA with `init`, so a repeat
+  // fails the entire transaction it is batched into, taking the innocent
+  // students alongside it down too -- skipping is what makes calling this
+  // twice safe.
+  const pending = deduped.filter((c) => !taken.has(c.rollNumber));
   const alreadyRegistered = deduped
-    .map((c, i) => ({ ...c, rollNumber: existing[i].rollNumber }))
-    .filter((_, i) => existing[i].registered);
+    .filter((c) => taken.has(c.rollNumber))
+    .map((c) => ({ ...c }));
 
   if (pending.length === 0) {
     return { alreadyRegistered, landed: [], missed: [], sendResult: null };
   }
-
-  // Roll numbers come from a *fresh* roster read, not a polled/cached one --
-  // a stale read there is exactly how two concurrent calls could hand out
-  // the same starting roll number.
-  onProgress?.({ phase: "preparing", note: "Reading the current roster for the next roll number..." });
-  const freshRoster = await listRegistrations(sessionPda);
 
   // Free-tier student cap -- client-side only, and deliberately so: this
   // whole flow is pure on-chain registration and the on-chain program
@@ -200,7 +223,6 @@ export async function runRegistrationBatch(
     );
   }
 
-  const startRoll = freshRoster.length > 0 ? Math.max(...freshRoster.map((r) => r.rollNumber)) + 1 : 1;
   onPending?.(pending);
 
   // Registering also funds each student's derived exam keypair directly
@@ -211,11 +233,11 @@ export async function runRegistrationBatch(
   // there's no self-registration and no shared treasury/relay fallback.
   onProgress?.({ phase: "preparing", note: `Preparing ${pending.length} registrations...` });
   const instructions = await Promise.all(
-    pending.map(async (c, i) => {
-      const rollNumber = startRoll + i;
+    pending.map(async (c) => {
+      const rollNumber = c.rollNumber;
       const { publicKey: studentPubkey } = await deriveStudentKeypair(sessionPda, rollNumber);
       return program.methods
-        .registerStudent(rollNumber, c.name, Array.from(c.cnicHash), new anchor.BN(STUDENT_FUND_LAMPORTS))
+        .registerStudent(rollNumber, c.name, new anchor.BN(STUDENT_FUND_LAMPORTS))
         .accounts({ testSession: sessionPda, candidate: studentPubkey })
         .instruction();
     })
@@ -247,12 +269,12 @@ export async function runRegistrationBatch(
   // A chunk reported `unknown` (we stopped waiting) or even `failed` may
   // still have made it; re-reading CnicMarker is authoritative.
   onProgress?.({ phase: "preparing", note: "Confirming what landed..." });
-  const after = await lookupRegistrationsByCnic(
+  const after = await lookupRegistrationsByRoll(
     sessionPda,
-    pending.map((c) => c.cnicHash)
+    pending.map((c) => c.rollNumber)
   );
   const landed = pending
-    .map((c, i) => ({ ...c, rollNumber: after[i].rollNumber ?? startRoll + i, ok: after[i].registered }))
+    .map((c, i) => ({ ...c, rollNumber: c.rollNumber, ok: after[i].registered }))
     .filter((c) => c.ok)
     .map(({ ok: _ok, ...c }) => c);
   const missed = pending.filter((_, i) => !after[i].registered);

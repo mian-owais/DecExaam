@@ -14,7 +14,6 @@ export type ClassResultRow = {
   /** The roll number as a human should see it -- a creator-chosen label (rollLabels.ts) if one was set, otherwise `String(rollNumber)`. Purely cosmetic; every identity/lookup use in this app keeps using `rollNumber` itself. */
   displayRoll: string;
   name: string;
-  cnicHash: number[];
   /** Marks obtained, or null when the submission hasn't been scored. */
   score: number | null;
   questionCount: number;

@@ -6,7 +6,7 @@ import type { CandidateSubmissionAccount, CertificateAccount } from "./hooks";
 // Mirrors MAX_STUDENT_NAME_LEN in programs/decexam/src/state.rs.
 export const MAX_STUDENT_NAME_LEN = 64;
 
-/** Lowercase hex, e.g. for a hash-set membership check against a `cnicHash` -- promoted out of RegisterStudents.tsx, which used to keep this private, once registrationBatch.ts and CopyFromPreviousTestPanel.tsx also needed it. */
+/** Lowercase hex, for showing raw bytes (commitments, hashes) to a human. */
 export function toHex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
@@ -15,7 +15,6 @@ export type StudentRegistrationAccount = {
   testSession: PublicKey;
   rollNumber: number;
   name: string;
-  cnicHash: number[];
 };
 
 function rollNumberBytes(rollNumber: number): Buffer {
@@ -31,35 +30,6 @@ export function rosterPda(sessionPda: PublicKey, rollNumber: number): PublicKey 
   )[0];
 }
 
-/**
- * Strips everything but letters/digits and uppercases, so "42101-1234567-1"
- * and "42101 1234567 1" (or a lowercase paste) hash identically -- the
- * point of hashing is to catch the *same* ID registering twice, which only
- * works if formatting differences don't produce different hashes.
- */
-export function normalizeCnic(cnic: string): string {
-  return cnic.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
-}
-
-/**
- * sha256 of the normalized ID -- this is what goes on-chain (in
- * `StudentRegistration.cnicHash` and as the `CnicMarker` PDA seed), never
- * the raw ID itself. See `cnicStore.ts` for where the plaintext actually
- * lives (the registering browser's own localStorage, nowhere else).
- */
-export async function hashCnic(cnic: string): Promise<Uint8Array> {
-  const bytes = new TextEncoder().encode(normalizeCnic(cnic));
-  const digest = await crypto.subtle.digest("SHA-256", bytes as BufferSource);
-  return new Uint8Array(digest);
-}
-
-/** PDA that makes a given CNIC hash's registration unique *within this session* -- see CnicMarker in state.rs. */
-export function cnicMarkerPda(sessionPda: PublicKey, cnicHash: Uint8Array | number[]): PublicKey {
-  return PublicKey.findProgramAddressSync(
-    [Buffer.from("cnic"), sessionPda.toBuffer(), Buffer.from(cnicHash)],
-    PROGRAM_ID
-  )[0];
-}
 
 /**
  * Deterministically derives a student's signing identity from
@@ -81,97 +51,78 @@ export async function deriveStudentKeypair(sessionPda: PublicKey, rollNumber: nu
   return Keypair.fromSeed(new Uint8Array(digest));
 }
 
-/**
- * Looks up which roll number a CNIC hash was registered under, for a given
- * session -- the reverse direction of `fetchRegistration` (which needs the
- * roll number already). This is what lets a student log in with just their
- * name and CNIC instead of needing to already know their roll number: the
- * `CnicMarker` PDA is seeded on `(sessionPda, cnicHash)` specifically so
- * this lookup is a single direct account fetch, not a scan.
- */
-export async function fetchRollNumberByCnic(sessionPda: PublicKey, cnicHash: Uint8Array): Promise<number | null> {
-  try {
-    const acc = await readOnlyProgram.account.cnicMarker.fetch(cnicMarkerPda(sessionPda, cnicHash));
-    return (acc as unknown as { rollNumber: number }).rollNumber;
-  } catch (err) {
-    // Null means "this ID is genuinely not registered here", and nothing
-    // else. A bare `catch { return null }` used to fold a 429, a timeout
-    // and a dropped connection into that same answer, which the exam page
-    // then showed the candidate as "Name and CNIC don't match our
-    // records" -- telling someone their own name is wrong because the
-    // network wobbled, in the minutes they are trying to sit an exam.
-    // Same distinction `fetchRegistrationOrThrow` below already makes.
-    if (err instanceof Error && /does not exist|has no data/i.test(err.message)) return null;
-    throw err;
-  }
-}
 
-export type CnicRegistrationLookup = {
-  cnicHash: Uint8Array;
-  /**
-   * Whether this CNIC is already registered for this session. Driven by the
-   * `CnicMarker` account *existing*, not by decoding it -- an existing
-   * marker means `register_student`'s `init` will fail for this CNIC no
-   * matter what, so this is the authoritative "skip them" signal even in
-   * the (unexpected) case where the account can't be decoded.
-   */
+
+export type RollRegistrationLookup = {
+  rollNumber: number;
+  /** Whether this roll number is already taken in this session. */
   registered: boolean;
-  /** Best-effort attribution: which roll number they hold. */
-  rollNumber: number | null;
+  /** The name it's registered under, when it is. */
+  name: string | null;
 };
 
 /**
- * Bulk version of `fetchRollNumberByCnic`: for each CNIC hash, whether it's
- * already registered for this session and under which roll number.
+ * For each roll number, whether it is already registered in this session.
  *
- * This is what makes registration idempotent. `CnicMarker`'s PDA is seeded
- * on `(session, cnicHash)` and created with `init`, so a second attempt to
- * register the same person fails the *whole transaction it's batched into*
- * -- taking ~5 innocent students down with it. Previously a chunk that was
- * wrongly reported as failed (see the confirmation false-negatives fixed in
- * solana.ts) would be retried under fresh roll numbers and hit exactly that,
- * cascading on every subsequent attempt. Checking first turns "click
- * Register again" into a safe, cheap no-op for anyone already on-chain.
+ * This is what makes registration idempotent. The registration PDA is
+ * seeded on `(session, roll_number)` and created with `init`, so a second
+ * attempt at a roll number already taken fails the whole transaction it
+ * is batched into -- taking the innocent students batched alongside it
+ * down too. Checking first is what lets a partly-failed batch be retried
+ * safely, and what makes "register again" skip whoever already landed.
  *
- * One `getMultipleAccounts` per 100 students (chunked), so ~2 RPC calls for
- * a 150-student roster.
+ * Existence is the answer, not the decoded contents: an account being
+ * there is precisely what makes `init` fail, whether or not its bytes
+ * decode. Replaces a version of this keyed on a hashed government ID,
+ * which no longer exists on-chain.
  */
-export async function lookupRegistrationsByCnic(
+export async function lookupRegistrationsByRoll(
   sessionPda: PublicKey,
-  cnicHashes: Uint8Array[]
-): Promise<CnicRegistrationLookup[]> {
-  if (cnicHashes.length === 0) return [];
-  const infos = await getAccountsInfoChunked(cnicHashes.map((hash) => cnicMarkerPda(sessionPda, hash)));
-  return cnicHashes.map((cnicHash, i) => {
+  rollNumbers: number[]
+): Promise<RollRegistrationLookup[]> {
+  if (rollNumbers.length === 0) return [];
+  const infos = await getAccountsInfoChunked(rollNumbers.map((roll) => rosterPda(sessionPda, roll)));
+  return rollNumbers.map((rollNumber, i) => {
     const info = infos[i];
-    if (!info) return { cnicHash, registered: false, rollNumber: null };
+    if (!info) return { rollNumber, registered: false, name: null };
     try {
-      const decoded = readOnlyProgram.coder.accounts.decode("cnicMarker", info.data) as unknown as {
-        rollNumber: number;
+      const decoded = readOnlyProgram.coder.accounts.decode("studentRegistration", info.data) as unknown as {
+        name: string;
       };
-      return { cnicHash, registered: true, rollNumber: decoded.rollNumber };
+      return { rollNumber, registered: true, name: decoded.name };
     } catch {
-      return { cnicHash, registered: true, rollNumber: null };
+      return { rollNumber, registered: true, name: null };
     }
   });
 }
 
 /**
- * Resolves a student's roll number from the name and CNIC they log in
- * with -- the CNIC hash finds a candidate roll number via `CnicMarker`,
- * then the name on that roll number's registration is checked against the
- * entered name, case-insensitively, as a second factor. Returns null for
- * every kind of mismatch (CNIC not registered here, or name doesn't match
- * that CNIC's registration) -- deliberately the same null either way, so a
- * wrong guess can't be used to probe which CNICs are registered for this
- * session.
+ * Confirms a candidate's identity for one session from the name and roll
+ * number they log in with.
+ *
+ * The roll number names the registration directly -- it is the PDA seed --
+ * so this is a single account read, and the name on that registration is
+ * checked against what was typed as a second factor. Returns the roll
+ * number on success, or null for either kind of mismatch (nothing
+ * registered at that roll number, or a different name there), so a wrong
+ * guess can't be used to probe who is registered.
+ *
+ * Be clear about what this is and isn't: a roll number is sequential and
+ * printed on the class result sheet, and a name is public, so this
+ * identifies a candidate rather than authenticating them. It is the
+ * invigilator in the room who establishes that the person sitting at the
+ * desk is the person named. An earlier version asked for a government ID
+ * instead, which was a weak shared secret at best and locked students out
+ * constantly when it didn't match what the teacher had typed.
  */
-export async function resolveStudentLogin(sessionPda: PublicKey, name: string, cnic: string): Promise<number | null> {
-  const cnicHash = await hashCnic(cnic);
-  const rollNumber = await fetchRollNumberByCnic(sessionPda, cnicHash);
-  if (rollNumber === null) return null;
-  // OrThrow, for the same reason as above: a failed read must not be
-  // reported to the candidate as a wrong name.
+export async function resolveStudentLogin(
+  sessionPda: PublicKey,
+  name: string,
+  rollNumber: number
+): Promise<number | null> {
+  if (!Number.isInteger(rollNumber) || rollNumber <= 0) return null;
+  // OrThrow: a failed read must not be reported to the candidate as a
+  // wrong name -- see fetchRegistrationOrThrow's own doc comment.
   const reg = await fetchRegistrationOrThrow(sessionPda, rollNumber);
   if (!reg || normalizeStudentName(reg.name) !== normalizeStudentName(name)) return null;
   return rollNumber;
@@ -230,29 +181,27 @@ export async function listRegistrations(sessionPda: PublicKey): Promise<StudentR
 export type StudentSessionMatch = { sessionPda: PublicKey; rollNumber: number };
 
 /**
- * Finds every session a given name+CNIC is registered under, with no
- * session already known -- unlike `resolveStudentLogin`/`fetchRollNumberByCnic`,
- * which both need the session first to derive `CnicMarker`'s PDA.
- * `CnicMarker` only exists to make a duplicate CNIC *within one session* a
- * PDA-uniqueness violation; it was never meant as a cross-session index,
- * and a PDA can't be reversed back to the seed (the session) that produced
- * it. So this scans every `StudentRegistration` on the program instead and
- * filters client-side by CNIC hash and case-insensitive name -- the only
- * way to answer "which session(s) is this person registered for" without
- * already knowing the answer. Fine at this app's scale (a testing tool
- * with, realistically, dozens to a few hundred registrations total); a
- * large multi-tenant deployment would want a real off-chain index instead
- * of scanning every registration on every login.
+ * Finds every session a given name + roll number is registered under,
+ * with no session known in advance -- what the cross-session login needs,
+ * where `resolveStudentLogin` handles the case where the session is
+ * already known.
+ *
+ * Scans every `StudentRegistration` the program owns and filters
+ * client-side. A roll number is only unique *within* a session, so this
+ * can legitimately return several sessions, and the caller then asks
+ * which test the candidate means. There is no index to narrow it: the
+ * registration PDA is seeded on `(session, roll_number)`, and a PDA can't
+ * be reversed back to the session that produced it.
  */
-export async function findStudentSessions(name: string, cnic: string): Promise<StudentSessionMatch[]> {
-  const cnicHash = await hashCnic(cnic);
+export async function findStudentSessions(name: string, rollNumber: number): Promise<StudentSessionMatch[]> {
+  if (!Number.isInteger(rollNumber) || rollNumber <= 0) return [];
   const normalizedName = normalizeStudentName(name);
   const all = await readOnlyProgram.account.studentRegistration.all();
   const matches: StudentSessionMatch[] = [];
   for (const { account } of all) {
     const reg = account as unknown as StudentRegistrationAccount;
+    if (reg.rollNumber !== rollNumber) continue;
     if (normalizeStudentName(reg.name) !== normalizedName) continue;
-    if (reg.cnicHash.length !== cnicHash.length || !reg.cnicHash.every((b, i) => b === cnicHash[i])) continue;
     matches.push({ sessionPda: reg.testSession, rollNumber: reg.rollNumber });
   }
   return matches;

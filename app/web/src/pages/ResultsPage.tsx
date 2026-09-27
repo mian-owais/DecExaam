@@ -17,7 +17,6 @@ import { describeError, programFor, readOnlyProgram, sha256, statusLabel, submis
 import { storage } from "../storage";
 import { downloadBlob } from "../certificateImage";
 import {
-  cnicMarkerPda,
   deriveStudentKeypair,
   fetchRegistration,
   listRegistrations,
@@ -293,7 +292,6 @@ export default function ResultsPage() {
             return {
               rollNumber: entry.rollNumber,
               name: entry.name,
-              cnicHash: entry.cnicHash,
               submission: submissionPda(sessionPda, kp.publicKey),
             };
           })
@@ -308,7 +306,6 @@ export default function ResultsPage() {
               rollNumber: c.rollNumber,
               displayRoll: displayRoll(c.rollNumber, rollLabelMap),
               name: c.name,
-              cnicHash: c.cnicHash,
               score: sub?.scored ? sub.score : null,
               questionCount: session.questionCount,
               scored: !!sub?.scored,
@@ -376,7 +373,6 @@ export default function ResultsPage() {
           .accountsPartial({
             testSession: sessionPda,
             registration: rosterPda(sessionPda, row.rollNumber),
-            cnicMarker: cnicMarkerPda(sessionPda, row.cnicHash),
           })
           .rpc();
         const recoveredSol = (recoveredLamports / 1_000_000_000).toFixed(4);

@@ -16,7 +16,7 @@ import type { PublicKey } from "@solana/web3.js";
  */
 const STORAGE_KEY = "decexam:pending-registrations";
 
-export type PendingEntry = { name: string; cnic: string };
+export type PendingEntry = { name: string; roll: string };
 export type PendingBatch = { startedAt: number; entries: PendingEntry[] };
 
 type Stored = Record<string, PendingBatch>; // sessionPda -> batch

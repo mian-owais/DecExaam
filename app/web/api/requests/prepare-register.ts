@@ -3,7 +3,6 @@ import { eq, inArray } from "drizzle-orm";
 import { db } from "../_db.js";
 import { joinRequests, students, testListings } from "../../src/db/schema.js";
 import { requireTeacherWallet } from "../_auth.js";
-import { decryptId, onChainCnicHash } from "../_crypto.js";
 import { fetchNextRollNumber } from "../_solana.js";
 
 // Mirrors batch-register.ts's MAX_BATCH -- kept in sync manually since
@@ -64,7 +63,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       requestId: r.requestId,
       studentId: r.studentId,
       fullName: r.fullName,
-      cnicHash: onChainCnicHash(decryptId(r.idNumberEncrypted)),
       rollNumber: startRoll + i,
     };
   });

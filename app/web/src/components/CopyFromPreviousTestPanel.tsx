@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { normalizeStudentName } from "../studentName";
 import { PublicKey } from "@solana/web3.js";
 import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
 import { useLog } from "../log";
@@ -117,13 +118,13 @@ export default function CopyFromPreviousTestPanel({
   // shown-disabled, since the common case (a brand-new test) has zero
   // overlap anyway, and this keeps "select all filtered" trivially
   // correct with nothing dead to skip.
-  const destHashSet = useMemo(
-    () => new Set(destinationRoster.map((r) => toHex(new Uint8Array(r.cnicHash)))),
+  const destNameSet = useMemo(
+    () => new Set(destinationRoster.map((r) => normalizeStudentName(r.name))),
     [destinationRoster]
   );
   const eligible = useMemo(
-    () => (sourceRoster ?? []).filter((r) => !destHashSet.has(toHex(new Uint8Array(r.cnicHash)))),
-    [sourceRoster, destHashSet]
+    () => (sourceRoster ?? []).filter((r) => !destNameSet.has(normalizeStudentName(r.name))),
+    [sourceRoster, destNameSet]
   );
   const alreadyInDestCount = (sourceRoster?.length ?? 0) - eligible.length;
 
@@ -163,7 +164,7 @@ export default function CopyFromPreviousTestPanel({
     setBusy(true);
     setProgress(null);
     try {
-      const candidates = rows.map((r) => ({ name: r.name, cnicHash: Uint8Array.from(r.cnicHash) }));
+      const candidates = rows.map((r) => ({ name: r.name, rollNumber: r.rollNumber }));
       const outcome = await runRegistrationBatch(anchorWallet, sessionPda, candidates, (p) => setProgress(p));
 
       if (outcome.sendResult === null) {
@@ -175,7 +176,7 @@ export default function CopyFromPreviousTestPanel({
 
       // Only what didn't land stays selected, so a partial failure is a one-click retry.
       const missedRollNumbers = new Set(
-        outcome.missed.map((m) => rows.find((r) => toHex(Uint8Array.from(r.cnicHash)) === toHex(m.cnicHash))?.rollNumber).filter((n): n is number => n !== undefined)
+        outcome.missed.map((m) => m.rollNumber).filter((n): n is number => n !== undefined)
       );
       setSelected(missedRollNumbers);
 

@@ -159,7 +159,7 @@ function HistoryTable({ attempts, titleFor }: HistoryPanelProps) {
 }
 
 /**
- * A name+CNIC lookup, on demand only -- never automatic, never polled.
+ * A name+roll-number lookup, on demand only -- never automatic, never polled.
  * Serves two audiences from one form: the sole entry point for a
  * teacher-registered student with no persistent identity at all (no
  * cookie, no localStorage -- their only credential is the roll number
@@ -169,7 +169,7 @@ function HistoryTable({ attempts, titleFor }: HistoryPanelProps) {
  */
 function LookupForm({ onResults }: { onResults: (attempts: TakerAttempt[]) => void }) {
   const [nameInput, setNameInput] = useState("");
-  const [cnicInput, setCnicInput] = useState("");
+  const [rollInput, setRollInput] = useState("");
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [found, setFound] = useState<number | null>(null);
@@ -177,18 +177,18 @@ function LookupForm({ onResults }: { onResults: (attempts: TakerAttempt[]) => vo
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const name = nameInput.trim();
-    const cnic = cnicInput.trim();
-    if (!name || !cnic) {
-      setError("enter your name and CNIC");
+    const typedRoll = rollInput.trim();
+    if (!name || !typedRoll) {
+      setError("enter your name and roll number");
       return;
     }
     setChecking(true);
     setError(null);
     setFound(null);
     try {
-      const matches = await findStudentSessions(name, cnic);
+      const matches = await findStudentSessions(name, Number(typedRoll));
       if (matches.length === 0) {
-        setError("No registration found for that name and CNIC. Ask your teacher to register you.");
+        setError("No registration found for that name and roll number. Ask your teacher to register you.");
         return;
       }
       const attempts = await buildTakerAttempts(matches);
@@ -215,13 +215,13 @@ function LookupForm({ onResults }: { onResults: (attempts: TakerAttempt[]) => vo
           placeholder="full name"
         />
         <label className="sr-only" htmlFor="home-taker-cnic">
-          CNIC
+          Roll number
         </label>
         <input
           id="home-taker-cnic"
-          value={cnicInput}
-          onChange={(e) => setCnicInput(e.target.value)}
-          placeholder="CNIC (e.g. 42101-1234567-1)"
+          value={rollInput}
+          onChange={(e) => setRollInput(e.target.value)}
+          placeholder="roll number (e.g. 12)"
         />
         <button type="submit" disabled={checking} className="auth-inline-submit">
           {checking && <span className="btn-spinner" aria-hidden="true" />}

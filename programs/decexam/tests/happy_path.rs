@@ -187,9 +187,9 @@ fn large_exam_at_max_questions_reveals_and_scores_correctly() {
 fn student_registration_allots_unique_roll_numbers() {
     let mut ctx = common::new_session(3, 2, 1, 60, 0);
 
-    let res = ctx.register_student(1, "Alice", "11111-1111111-1");
+    let res = ctx.register_student(1, "Alice");
     assert!(res.is_ok(), "register_student(1) failed: {res:?}");
-    let res = ctx.register_student(2, "Bob", "22222-2222222-2");
+    let res = ctx.register_student(2, "Bob");
     assert!(res.is_ok(), "register_student(2) failed: {res:?}");
 
     assert_eq!(ctx.registration(1).name, "Alice");
@@ -198,7 +198,7 @@ fn student_registration_allots_unique_roll_numbers() {
 
     // Registration still works after unlock, up until the test ends.
     ctx.unlock_fully();
-    let res = ctx.register_student(3, "Carol", "33333-3333333-3");
+    let res = ctx.register_student(3, "Carol");
     assert!(res.is_ok(), "register_student(3) after unlock failed: {res:?}");
 }
 
@@ -217,7 +217,7 @@ fn register_student_funds_candidate_in_the_same_instruction() {
     assert_eq!(ctx.svm.get_balance(&candidate), None, "test setup: candidate should start with no account at all");
 
     let authority = ctx.authority.insecure_clone();
-    let res = ctx.register_student_as_with_funding(&authority, 1, "Alice", "11111-1111111-1", candidate, fund_lamports);
+    let res = ctx.register_student_as_with_funding(&authority, 1, "Alice", candidate, fund_lamports);
     assert!(res.is_ok(), "register_student with funding failed: {res:?}");
 
     assert_eq!(
@@ -232,7 +232,7 @@ fn register_student_funds_candidate_in_the_same_instruction() {
 fn self_register_student_succeeds() {
     let mut ctx = common::new_session(3, 2, 1, 60, 0);
     let candidate = ctx.new_candidate();
-    let res = ctx.self_register_student_as(&candidate, 1, "Alice", "11111-1111111-1");
+    let res = ctx.self_register_student_as(&candidate, 1, "Alice");
     assert!(res.is_ok(), "self_register_student failed: {res:?}");
     assert_eq!(ctx.registration(1).name, "Alice");
 }

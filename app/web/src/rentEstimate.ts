@@ -41,7 +41,7 @@ export type RegistrationCostEstimate = {
  * balance. Registering 150 students needs ~2.3 SOL, which is easy to be
  * short of on devnet without realising.
  *
- * Mirrors `StudentRegistration::space_for(name_len)` and `CnicMarker` from
+ * Mirrors `StudentRegistration::space_for(name_len)` from
  * programs/decexam/src/state.rs, per student, at their real name lengths.
  */
 export function estimateRegistrationCost(
@@ -55,9 +55,7 @@ export function estimateRegistrationCost(
     (sum, nameLen) =>
       sum +
       // StudentRegistration::space_for(name_len)
-      rentLamports(8 + 32 + 4 + (4 + nameLen) + 32 + 1) +
-      // CnicMarker (fixed)
-      rentLamports(8 + 32 + 4 + 1),
+      rentLamports(8 + 32 + 4 + (4 + nameLen) + 1),
     0
   );
   const feeLamports = transactionCount * (5000 + priorityLamportsPerTransaction);
@@ -146,15 +144,14 @@ export function estimateSessionCost({
   const safeCap = Math.max(1, answerByteCap);
 
   const sessionLamports = rentLamports(testSessionSize(safeSigners, safeQuestions, safeCap, nameLen, uriLen));
-  // StudentRegistration (name-length-dependent) + CnicMarker (fixed 45
-  // bytes), one pair per registered student, both creator-paid.
-  const registrationLamports = rentLamports(8 + 32 + 4 + (4 + 20) + 32 + 1); // ~20-byte average name
-  const cnicMarkerLamports = rentLamports(8 + 32 + 4 + 1);
+  // StudentRegistration, one per registered student, creator-paid. The
+  // paired CnicMarker this used to price alongside it no longer exists.
+  const registrationLamports = rentLamports(8 + 32 + 4 + (4 + 20) + 1); // ~20-byte average name
   const certificateLamports = rentLamports(8 + 32 + 32 + 2 + 1 + 8 + 1);
   const submissionLamports = rentLamports(candidateSubmissionSize(safeQuestions, safeCap));
 
   const creatorLamports =
-    sessionLamports + registeredStudents * (registrationLamports + cnicMarkerLamports + certificateLamports);
+    sessionLamports + registeredStudents * (registrationLamports + certificateLamports);
 
   return {
     creatorSol: creatorLamports / LAMPORTS_PER_SOL,

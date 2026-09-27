@@ -9,35 +9,21 @@ use solana_signer::Signer;
 fn register_student_rejects_non_authority() {
     let mut ctx = common::new_session(3, 2, 1, 60, 0);
     let outsider = ctx.new_candidate();
-    let res = ctx.register_student_as(&outsider, 1, "Alice", "11111-1111111-1");
+    let res = ctx.register_student_as(&outsider, 1, "Alice");
     assert_error(res, DecExamError::UnauthorizedSigner);
 }
 
 #[test]
 fn register_student_rejects_duplicate_roll_number() {
     let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    let res = ctx.register_student(1, "Alice", "11111-1111111-1");
+    let res = ctx.register_student(1, "Alice");
     assert!(res.is_ok());
     // Different CNIC, same roll number -- isolates the failure to the roll
     // number collision, not a CNIC collision.
-    let res = ctx.register_student(1, "Bob", "22222-2222222-2");
+    let res = ctx.register_student(1, "Bob");
     assert!(res.is_err(), "duplicate roll number should be rejected: {res:?}");
     // Original registration must be untouched.
     assert_eq!(ctx.registration(1).name, "Alice");
-}
-
-#[test]
-fn register_student_rejects_duplicate_cnic() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    let res = ctx.register_student(1, "Alice", "11111-1111111-1");
-    assert!(res.is_ok());
-    // Different roll number, same CNIC -- isolates the failure to the ID
-    // collision, not a roll number collision.
-    let res = ctx.register_student(2, "Alice Again", "11111-1111111-1");
-    assert!(res.is_err(), "duplicate CNIC should be rejected: {res:?}");
-    // The first registration must be untouched, and no second one exists.
-    assert_eq!(ctx.registration(1).name, "Alice");
-    assert!(ctx.svm.get_account(&ctx.roster_pda(2)).is_none());
 }
 
 #[test]
@@ -45,7 +31,7 @@ fn register_student_rejects_after_test_ended() {
     let mut ctx = common::new_session(3, 2, 1, 60, 0);
     ctx.unlock_fully();
     ctx.end_test_after_window();
-    let res = ctx.register_student(1, "Alice", "11111-1111111-1");
+    let res = ctx.register_student(1, "Alice");
     assert_error(res, DecExamError::RegistrationClosed);
 }
 

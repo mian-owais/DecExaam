@@ -5,7 +5,7 @@ import { useAnchorWallet } from "@solana/wallet-adapter-react";
 import Modal from "./Modal";
 import Badge from "./Badge";
 import { describeError, programFor, sendBatch, type BatchProgress } from "../solana";
-import { deriveStudentKeypair, lookupRegistrationsByCnic } from "../rollNumber";
+import { deriveStudentKeypair, lookupRegistrationsByRoll } from "../rollNumber";
 import { STUDENT_FUND_LAMPORTS } from "../fundingConfig";
 import { batchRegister, prepareRegister, type BatchRegisterResult } from "../testListingApi";
 import type { TeacherRequestRow } from "../testListingApi";
@@ -53,7 +53,7 @@ export default function BatchRegisterModal({ open, onClose, testPda, items, onRe
         prepared.map(async (p) => {
           const { publicKey: candidate } = await deriveStudentKeypair(sessionPda, p.rollNumber);
           return program.methods
-            .registerStudent(p.rollNumber, p.fullName, p.cnicHash, new anchor.BN(STUDENT_FUND_LAMPORTS))
+            .registerStudent(p.rollNumber, p.fullName, new anchor.BN(STUDENT_FUND_LAMPORTS))
             .accounts({ testSession: sessionPda, candidate })
             .instruction();
         })
@@ -72,19 +72,16 @@ export default function BatchRegisterModal({ open, onClose, testPda, items, onRe
       // `unknown` (we stopped waiting) may still have made it. Previously any
       // failure here skipped batchRegister entirely, leaving students
       // registered on-chain but still `pending` in Postgres forever.
-      const onChain = await lookupRegistrationsByCnic(
+      const onChain = await lookupRegistrationsByRoll(
         sessionPda,
-        prepared.map((p) => Uint8Array.from(p.cnicHash))
+        prepared.map((p) => p.rollNumber)
       );
       const landed = prepared
         .map((p, i) => ({ p, i }))
         .filter(({ i }) => onChain[i].registered)
         .map(({ p, i }) => ({
           requestId: p.requestId,
-          // The on-chain roll number is what the student will actually log in
-          // with; it can differ from the prepared one if another batch
-          // interleaved.
-          rollNumber: onChain[i].rollNumber ?? p.rollNumber,
+          rollNumber: p.rollNumber,
           txSignature: result.signatureForItem[i] ?? undefined,
         }));
 

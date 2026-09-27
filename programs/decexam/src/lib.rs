@@ -72,17 +72,15 @@ pub mod decexam {
 
     /// Authority allots a unique roll number to a student ahead of the
     /// exam. The roll number's PDA seeding means a duplicate simply fails
-    /// to register -- no separate uniqueness check needed. Same trick for
-    /// `cnic_hash`: a sha256 of the student's government ID, hashed
-    /// client-side so the raw ID never touches the chain.
+    /// to register -- no separate uniqueness check needed. A student is
+    /// identified by `(test_session, roll_number)` and nothing else.
     pub fn register_student(
         ctx: Context<RegisterStudent>,
         roll_number: u32,
         name: String,
-        cnic_hash: [u8; 32],
         fund_lamports: u64,
     ) -> Result<()> {
-        instructions::register_student::handler(ctx, roll_number, name, cnic_hash, fund_lamports)
+        instructions::register_student::handler(ctx, roll_number, name, fund_lamports)
     }
 
     /// Permissionless: a candidate registers themselves for an existing
@@ -93,13 +91,12 @@ pub mod decexam {
         ctx: Context<SelfRegisterStudent>,
         roll_number: u32,
         name: String,
-        cnic_hash: [u8; 32],
     ) -> Result<()> {
-        instructions::self_register_student::handler(ctx, roll_number, name, cnic_hash)
+        instructions::self_register_student::handler(ctx, roll_number, name)
     }
 
     /// Authority removes a student's registration, freeing their roll
-    /// number and CNIC hash to register again.
+    /// number to register again.
     pub fn remove_student(ctx: Context<RemoveStudent>, _roll_number: u32) -> Result<()> {
         instructions::remove_student::handler(ctx)
     }

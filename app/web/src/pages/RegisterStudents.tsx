@@ -7,10 +7,7 @@ import { usePoll } from "../usePoll";
 import { describeError, programFor, readOnlyProgram, sendBatch, statusLabel } from "../solana";
 import type { TestSessionAccount } from "../hooks";
 import {
-  cnicMarkerPda,
-  hashCnic,
   listRegistrations,
-  normalizeCnic,
   rosterPda,
   toHex,
   MAX_STUDENT_NAME_LEN,
@@ -25,10 +22,9 @@ import {
   ROLL_LABEL_RE,
   type RollLabelMap,
 } from "../rollLabels";
-import { idColumnLooksLikeRowNumbers } from "../idFormat";
+import { parseRollInput } from "../rollLabels";
 import { STUDENT_FUND_LAMPORTS } from "../fundingConfig";
 import { estimateRegistrationCost } from "../rentEstimate";
-import { loadAllCnics, saveCnic } from "../cnicStore";
 import { clearPendingBatch, loadPendingBatch, savePendingBatch, type PendingBatch } from "../pendingBatchStore";
 import { buildCsv, parseCsv } from "../csv";
 import { downloadBlob } from "../certificateImage";
@@ -36,7 +32,7 @@ import EmptyState from "../components/EmptyState";
 import BatchProgressPanel from "../components/BatchProgressPanel";
 import CopyFromPreviousTestPanel from "../components/CopyFromPreviousTestPanel";
 
-type StudentEntry = { name: string; cnic: string; roll: string };
+type StudentEntry = { name: string; roll: string };
 
 /**
  * One manual-entry row. Every cell is always editable.
@@ -88,13 +84,6 @@ const StudentRow = memo(function StudentRow({
         />
       </td>
       <td>
-        <input
-          value={entry.cnic}
-          onChange={(e) => onChange(index, { cnic: stripCnicDashes(e.target.value) })}
-          placeholder="CNIC (e.g. 4210112345671)"
-        />
-      </td>
-      <td>
         <button type="button" disabled={!canRemove} onClick={() => onRemove(index)}>
           x
         </button>
@@ -103,7 +92,7 @@ const StudentRow = memo(function StudentRow({
   );
 });
 
-const EMPTY_ENTRY: StudentEntry = { name: "", cnic: "", roll: "" };
+const EMPTY_ENTRY: StudentEntry = { name: "", roll: "" };
 
 /**
  * The only two states `register_student` accepts -- see the `require!` at
@@ -152,11 +141,9 @@ function studentsFromCsv(text: string): { entries: StudentEntry[]; skipped: stri
   const skipped: string[] = [];
   for (const row of dataRows) {
     const name = row[0]?.trim();
-    const cnic = stripCnicDashes(row[1]?.trim() ?? "");
-    const roll = row[2]?.trim() ?? "";
-    if (!name && !cnic) continue;
-    if (!name || !cnic) {
-      skipped.push(name || cnic || "(blank)");
+    const roll = row[1]?.trim() ?? "";
+    if (!name) {
+      if (roll) skipped.push(roll);
       continue;
     }
     if (name.length > MAX_STUDENT_NAME_LEN) {
@@ -167,7 +154,7 @@ function studentsFromCsv(text: string): { entries: StudentEntry[]; skipped: stri
       skipped.push(name);
       continue;
     }
-    entries.push({ name, cnic, roll });
+    entries.push({ name, roll });
   }
   return { entries, skipped };
 }
@@ -220,7 +207,6 @@ export default function RegisterStudents() {
     if (sessionResult.status === "fulfilled") {
       setSession(sessionResult.value as unknown as TestSessionAccount);
     }
-    setLocalCnics(loadAllCnics(sessionPda));
   }, [sessionPda, log]);
 
   const refresh = useCallback(() => {
@@ -262,7 +248,7 @@ export default function RegisterStudents() {
   // Pure computation from what's typed -- no RPC, so it can update live as
   // rows are added. The real transaction count comes from the packer at
   // send time; this is a preview so the cost isn't a surprise at the popup.
-  const validEntries = students.filter((s) => s.name.trim() && s.cnic.trim());
+  const validEntries = students.filter((s) => s.name.trim());
   const costPreview =
     validEntries.length > 0
       ? {
@@ -289,7 +275,7 @@ export default function RegisterStudents() {
   const removeRow = useCallback((i: number) => setStudents((ss) => ss.filter((_, si) => si !== i)), []);
 
   const handleDownloadTemplate = () => {
-    const csv = buildCsv([["Name", "CNIC", "Roll No. (optional)"]]);
+    const csv = buildCsv([["Name", "Roll No. (optional)"]]);
     downloadBlob(new Blob([csv], { type: "text/csv;charset=utf-8;" }), "decexam-student-names.csv");
   };
 
@@ -301,17 +287,8 @@ export default function RegisterStudents() {
         return;
       }
       // Keep anything already typed manually, drop the blank placeholder rows, append the upload.
-      setStudents((ss) => [...ss.filter((s) => s.name.trim() || s.cnic.trim()), ...entries]);
+      setStudents((ss) => [...ss.filter((s) => s.name.trim() || s.roll.trim()), ...entries]);
       log(`loaded ${entries.length} student(s) from file -- review below, then click Register`);
-      if (idColumnLooksLikeRowNumbers(entries)) {
-        log(
-          `error: the CNIC column looks like row numbers (${entries
-            .slice(0, 3)
-            .map((e) => e.cnic)
-            .join(", ")}...). The template is Name, CNIC, Roll No. -- check your columns. ` +
-            `Registering these means students must type that number as their CNIC to log in.`
-        );
-      }
       if (skipped.length > 0) {
         log(`error: skipped ${skipped.length} row(s) missing a name/CNIC or over ${MAX_STUDENT_NAME_LEN} characters: ${skipped.join(", ")}`);
       }
@@ -322,10 +299,7 @@ export default function RegisterStudents() {
 
   const handleResume = () => {
     if (!resumable) return;
-    // Crash-resume doesn't carry roll labels across a reload -- they're
-    // not part of pendingBatchStore.ts's saved shape -- so a resumed
-    // batch's roll boxes come back blank, same as retyping a fresh batch.
-    setStudents(resumable.entries.map((e) => ({ name: e.name, cnic: e.cnic, roll: "" })));
+    setStudents(resumable.entries.map((e) => ({ name: e.name, roll: e.roll })));
     setResumable(null);
     log(`restored ${resumable.entries.length} unregistered student(s) -- click Register to finish`);
   };
@@ -341,33 +315,16 @@ export default function RegisterStudents() {
       return;
     }
     const toRegister = students
-      .map((s) => ({ name: s.name.trim(), cnic: stripCnicDashes(s.cnic.trim()), roll: s.roll.trim() }))
-      .filter((s) => s.name || s.cnic);
+      .map((s) => ({ name: s.name.trim(), roll: s.roll.trim() }))
+      .filter((s) => s.name || s.roll);
     if (toRegister.length === 0) {
       log("error: add at least one student");
       return;
     }
-    const incomplete = toRegister.find((s) => !s.name || !s.cnic);
-    if (incomplete) {
-      log(`error: "${incomplete.name || incomplete.cnic}" is missing a name or CNIC`);
+    const unnamed = toRegister.find((s) => !s.name);
+    if (unnamed) {
+      log(`error: the row with roll number "${unnamed.roll}" is missing a name`);
       return;
-    }
-    // Last chance before this is hashed on-chain and can only be undone by
-    // removing and re-registering everyone.
-    if (idColumnLooksLikeRowNumbers(toRegister)) {
-      const sample = toRegister.slice(0, 3).map((s) => `${s.name} -> ${s.cnic}`).join(", ");
-      if (
-        !window.confirm(
-          `The CNIC column looks like row numbers, not ID numbers (${sample}...).\n\n` +
-            `The CSV template is Name, CNIC, Roll No. -- a sheet of just Name and Roll puts the roll ` +
-            `number in the CNIC column.\n\n` +
-            `If you register these, each student must type that number as their CNIC to log in, and ` +
-            `fixing it later means removing and re-registering everyone.\n\n` +
-            `Register anyway?`
-        )
-      ) {
-        return;
-      }
     }
 
     const tooLong = toRegister.find((s) => s.name.length > MAX_STUDENT_NAME_LEN);
@@ -383,46 +340,24 @@ export default function RegisterStudents() {
       );
       return;
     }
-    // Catch an obvious mistake before it wastes a transaction: the program
-    // rejects a duplicate CNIC anyway (CnicMarker's PDA uniqueness), but
-    // that fails the whole batch it's in -- easy to spot client-side first.
-    const seenCnics = new Map<string, string>();
+    // Catch an obvious mistake before it wastes a transaction: two rows
+    // claiming the same roll number can't both register (it's the PDA
+    // seed), and the second one's failure takes its whole transaction --
+    // and the innocent students batched alongside it -- down with it.
     const seenRolls = new Map<string, string>();
     for (const s of toRegister) {
-      const normalized = normalizeCnic(s.cnic);
-      const dupe = seenCnics.get(normalized);
-      if (dupe) {
-        log(`error: "${dupe}" and "${s.name}" have the same CNIC -- each student needs a unique one`);
+      if (!s.roll) continue;
+      const rollKey = s.roll.toLowerCase();
+      const rollDupe = seenRolls.get(rollKey);
+      if (rollDupe) {
+        log(`error: "${rollDupe}" and "${s.name}" have the same roll number "${s.roll}" -- each needs a unique one`);
         return;
       }
-      seenCnics.set(normalized, s.name);
-      if (s.roll) {
-        const rollKey = s.roll.toLowerCase();
-        const rollDupe = seenRolls.get(rollKey);
-        if (rollDupe) {
-          log(`error: "${rollDupe}" and "${s.name}" have the same roll number "${s.roll}" -- each needs a unique one`);
-          return;
-        }
-        seenRolls.set(rollKey, s.name);
-      }
+      seenRolls.set(rollKey, s.name);
     }
 
-    setBusy(true);
-    setProgress(null);
-    // Plaintext CNIC lookup by hash-hex -- runRegistrationBatch only ever
-    // deals in {name, cnicHash}, so this is what lets the manual-entry
-    // path still cache plaintext locally (cnicStore.ts) and resume a
-    // crashed batch (pendingBatchStore.ts) by plaintext CNIC, neither of
-    // which the shared core knows or needs to know anything about.
-    const cnicByHashHex = new Map<string, string>();
     try {
-      const candidates = await Promise.all(
-        toRegister.map(async (s) => {
-          const cnicHash = await hashCnic(s.cnic);
-          cnicByHashHex.set(toHex(cnicHash), s.cnic);
-          return { name: s.name, cnicHash, label: s.roll || undefined };
-        })
-      );
+      const candidates = toRegister.map((s) => ({ name: s.name, ...parseRollInput(s.roll) }));
 
       const outcome = await runRegistrationBatch(
         anchorWallet,
@@ -432,16 +367,9 @@ export default function RegisterStudents() {
         (pending) =>
           savePendingBatch(
             sessionPda,
-            pending.map((c) => ({ name: c.name, cnic: cnicByHashHex.get(toHex(c.cnicHash)) ?? "" }))
+            pending.map((c) => ({ name: c.name, roll: c.label ?? String(c.rollNumber ?? "") }))
           )
       );
-
-      // Repair any localStorage divergence an earlier partial failure left:
-      // these students are on-chain but their plaintext ID may never have
-      // been saved (or saved under a roll number they didn't end up with).
-      for (const a of outcome.alreadyRegistered) {
-        if (a.rollNumber !== null) saveCnic(sessionPda, a.rollNumber, cnicByHashHex.get(toHex(a.cnicHash)) ?? "");
-      }
 
       // Any typed roll label, for whoever ended up with a real roll number
       // this round -- landed just now, or already registered from an
@@ -450,7 +378,7 @@ export default function RegisterStudents() {
       // labels-save failure is logged, not thrown -- the creator can
       // re-type the label later rather than lose the registration itself.
       const toLabel = [...outcome.landed, ...outcome.alreadyRegistered]
-        .filter((c): c is typeof c & { rollNumber: number; label: string } => c.rollNumber !== null && !!c.label)
+        .filter((c): c is typeof c & { label: string } => !!c.label)
         .map((c) => ({ rollNumber: c.rollNumber, label: c.label }));
       if (toLabel.length > 0) {
         try {
@@ -468,14 +396,10 @@ export default function RegisterStudents() {
         return;
       }
 
-      for (const l of outcome.landed) {
-        if (l.rollNumber !== null) saveCnic(sessionPda, l.rollNumber, cnicByHashHex.get(toHex(l.cnicHash)) ?? "");
-      }
 
       const missedEntries = outcome.missed.map((c) => ({
         name: c.name,
-        cnic: cnicByHashHex.get(toHex(c.cnicHash)) ?? "",
-        roll: c.label ?? "",
+        roll: c.label ?? String(c.rollNumber ?? ""),
       }));
       setStudents(missedEntries.length > 0 ? missedEntries : [EMPTY_ENTRY]);
       if (missedEntries.length === 0) clearPendingBatch(sessionPda);
@@ -519,18 +443,11 @@ export default function RegisterStudents() {
     setBusy(true);
     try {
       const program = programFor(anchorWallet);
-      // Explicit, not auto-resolved: cnic_marker's PDA depends on
-      // `registration.cnic_hash`, an on-chain account field the client
-      // can't derive without an extra fetch that Anchor's account
-      // resolution doesn't reliably do here (same reasoning as
-      // `scoreCandidate`'s accountsPartial above) -- we already have
-      // `cnicHash` from the roster row in hand, so just use it directly.
       await program.methods
         .removeStudent(r.rollNumber)
         .accountsPartial({
           testSession: sessionPda,
           registration: rosterPda(sessionPda, r.rollNumber),
-          cnicMarker: cnicMarkerPda(sessionPda, r.cnicHash),
         })
         .rpc();
       log(`removed roll number ${r.rollNumber} (${r.name})`);
@@ -615,13 +532,9 @@ export default function RegisterStudents() {
         targets.map((r) =>
           program.methods
             .removeStudent(r.rollNumber)
-            // Explicit for the same reason as the single-student remove
-            // below: cnic_marker's PDA seeds include registration.cnic_hash,
-            // which Anchor can't resolve without an extra fetch.
             .accountsPartial({
               testSession: sessionPda,
               registration: rosterPda(sessionPda, r.rollNumber),
-              cnicMarker: cnicMarkerPda(sessionPda, r.cnicHash),
             })
             .instruction()
         )
@@ -835,9 +748,6 @@ export default function RegisterStudents() {
                     </td>
                     <td>{displayRoll(r.rollNumber, rollLabels)}</td>
                     <td>{r.name}</td>
-                    <td className="mono">
-                      {localCnics[r.rollNumber] ?? `hash ${toHex(new Uint8Array(r.cnicHash)).slice(0, 10)}...`}
-                    </td>
                     <td className="mono">
                       <Link to={`/session/${sessionPda.toBase58()}/results?roll=${r.rollNumber}`}>results</Link>
                     </td>

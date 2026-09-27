@@ -65,3 +65,30 @@ export function resolveRollInput(input: string, labels: RollLabelMap | null | un
   }
   return null;
 }
+
+/**
+ * Turns what a creator typed in the "Roll No." box into either an on-chain
+ * roll number or a display label.
+ *
+ * A plain positive integer is taken as the real roll number and used as
+ * the registration PDA's seed. Anything else -- "9A-07", "24BSCS046" --
+ * stays a display label over an auto-assigned number, which is what the
+ * label layer has always been for.
+ *
+ * The distinction earns its keep in retries. A roll number the creator
+ * supplied is stable, so "is this student already registered?" is
+ * answerable before sending and a half-failed batch can be re-run safely.
+ * An auto-assigned one isn't: re-running would hand out fresh numbers and
+ * register everybody a second time. That guarantee used to come from
+ * hashing a government ID; the roll number carries it now.
+ */
+export function parseRollInput(raw: string): { rollNumber?: number; label?: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) return {};
+  if (/^\d+$/.test(trimmed)) {
+    const n = Number(trimmed);
+    // u32 on-chain, and 0 is not a roll number anyone uses.
+    if (Number.isSafeInteger(n) && n > 0 && n <= 4_294_967_295) return { rollNumber: n };
+  }
+  return { label: trimmed };
+}

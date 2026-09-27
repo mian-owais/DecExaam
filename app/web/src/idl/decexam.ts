@@ -339,9 +339,8 @@ export type Decexam = {
       "docs": [
         "Authority allots a unique roll number to a student ahead of the",
         "exam. The roll number's PDA seeding means a duplicate simply fails",
-        "to register -- no separate uniqueness check needed. Same trick for",
-        "`cnic_hash`: a sha256 of the student's government ID, hashed",
-        "client-side so the raw ID never touches the chain."
+        "to register -- no separate uniqueness check needed. A student is",
+        "identified by `(test_session, roll_number)` and nothing else."
       ],
       "discriminator": [
         108,
@@ -393,31 +392,6 @@ export type Decexam = {
           }
         },
         {
-          "name": "cnicMarker",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  99,
-                  110,
-                  105,
-                  99
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "testSession"
-              },
-              {
-                "kind": "arg",
-                "path": "cnicHash"
-              }
-            ]
-          }
-        },
-        {
           "name": "candidate",
           "docs": [
             "The student's derived exam keypair (rollNumber.ts's",
@@ -425,7 +399,7 @@ export type Decexam = {
             "System-owned address that receives `fund_lamports`. Not a PDA of",
             "this program, so it can't be constrained by seeds here; the client",
             "is trusted to pass the right address the same way it's already",
-            "trusted for `name`/`cnic_hash`."
+            "trusted for `name`."
           ],
           "writable": true
         },
@@ -444,15 +418,6 @@ export type Decexam = {
           "type": "string"
         },
         {
-          "name": "cnicHash",
-          "type": {
-            "array": [
-              "u8",
-              32
-            ]
-          }
-        },
-        {
           "name": "fundLamports",
           "type": "u64"
         }
@@ -462,7 +427,7 @@ export type Decexam = {
       "name": "removeStudent",
       "docs": [
         "Authority removes a student's registration, freeing their roll",
-        "number and CNIC hash to register again."
+        "number to register again."
       ],
       "discriminator": [
         211,
@@ -509,32 +474,6 @@ export type Decexam = {
               {
                 "kind": "arg",
                 "path": "rollNumber"
-              }
-            ]
-          }
-        },
-        {
-          "name": "cnicMarker",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  99,
-                  110,
-                  105,
-                  99
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "testSession"
-              },
-              {
-                "kind": "account",
-                "path": "registration.cnicHash",
-                "account": "studentRegistration"
               }
             ]
           }
@@ -730,31 +669,6 @@ export type Decexam = {
           }
         },
         {
-          "name": "cnicMarker",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  99,
-                  110,
-                  105,
-                  99
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "testSession"
-              },
-              {
-                "kind": "arg",
-                "path": "cnicHash"
-              }
-            ]
-          }
-        },
-        {
           "name": "systemProgram",
           "address": "11111111111111111111111111111111"
         }
@@ -767,15 +681,6 @@ export type Decexam = {
         {
           "name": "name",
           "type": "string"
-        },
-        {
-          "name": "cnicHash",
-          "type": {
-            "array": [
-              "u8",
-              32
-            ]
-          }
         }
       ]
     },
@@ -965,19 +870,6 @@ export type Decexam = {
         20,
         74,
         67
-      ]
-    },
-    {
-      "name": "cnicMarker",
-      "discriminator": [
-        14,
-        131,
-        99,
-        232,
-        38,
-        172,
-        2,
-        20
       ]
     },
     {
@@ -1443,43 +1335,6 @@ export type Decexam = {
       }
     },
     {
-      "name": "cnicMarker",
-      "docs": [
-        "A marker account whose only purpose is to make \"this CNIC hash is",
-        "already registered for this session\" a PDA-uniqueness violation, the",
-        "same trick `StudentRegistration` itself uses for roll numbers. Seeded on",
-        "`(test_session, cnic_hash)`, so `init` alone rejects a duplicate ID --",
-        "no extra bookkeeping or lookup needed. The same ID *can* register again",
-        "in a *different* session (a student sitting multiple exams), since the",
-        "seed includes `test_session`."
-      ],
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "testSession",
-            "type": "pubkey"
-          },
-          {
-            "name": "rollNumber",
-            "docs": [
-              "The roll number this ID was registered under, so the marker is",
-              "independently useful as a hash -> roll-number lookup, not just an",
-              "existence check."
-            ],
-            "type": "u32"
-          },
-          {
-            "name": "bump",
-            "docs": [
-              "PDA bump."
-            ],
-            "type": "u8"
-          }
-        ]
-      }
-    },
-    {
       "name": "contentKeyRevealed",
       "type": {
         "kind": "struct",
@@ -1661,24 +1516,6 @@ export type Decexam = {
           {
             "name": "name",
             "type": "string"
-          },
-          {
-            "name": "cnicHash",
-            "docs": [
-              "sha256 of a normalized government ID (CNIC or equivalent), hashed",
-              "client-side -- the raw ID never touches the chain, only this fixed-",
-              "size commitment. Paired with `CnicMarker`'s `init` constraint below",
-              "to reject a second registration under the same ID within this",
-              "session, without exposing the ID itself on a public, permanent",
-              "ledger. The plaintext is kept only in the registering browser's",
-              "local storage, for the teacher's own physical ID check at exam time."
-            ],
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
           },
           {
             "name": "bump",

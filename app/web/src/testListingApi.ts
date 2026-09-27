@@ -127,7 +127,7 @@ export const batchRegister = (
   txSignature: string
 ) => send<{ results: BatchRegisterResult[] }>("/api/requests/batch-register", "POST", { testPda, items, txSignature });
 
-export type PreparedRegistration = { requestId: string; studentId: string; fullName: string; cnicHash: number[]; rollNumber: number };
+export type PreparedRegistration = { requestId: string; studentId: string; fullName: string; rollNumber: number };
 export const prepareRegister = (testPda: string, requestIds: string[]) =>
   send<{ items: PreparedRegistration[] }>("/api/requests/prepare-register", "POST", { testPda, requestIds });
 

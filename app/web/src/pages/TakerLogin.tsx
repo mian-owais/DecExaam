@@ -9,7 +9,7 @@ type MatchWithName = StudentSessionMatch & { sessionName: string };
 export default function TakerLogin() {
   const navigate = useNavigate();
   const [nameInput, setNameInput] = useState("");
-  const [cnicInput, setCnicInput] = useState("");
+  const [rollInput, setRollInput] = useState("");
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [choices, setChoices] = useState<MatchWithName[] | null>(null);
@@ -20,25 +20,25 @@ export default function TakerLogin() {
   const continueLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     const name = nameInput.trim();
-    const cnic = cnicInput.trim();
-    if (!name || !cnic) {
-      setError("enter your name and CNIC");
+    const typedRoll = rollInput.trim();
+    if (!name || !typedRoll) {
+      setError("enter your name and roll number");
       return;
     }
     setChecking(true);
     setError(null);
     setChoices(null);
     try {
-      const matches = await findStudentSessions(name, cnic);
+      const matches = await findStudentSessions(name, Number(typedRoll));
       if (matches.length === 0) {
-        setError("No registration found for that name and CNIC. Ask your teacher to register you.");
+        setError("No registration found for that name and roll number. Ask your teacher to register you.");
         return;
       }
       if (matches.length === 1) {
         goToTest(matches[0]);
         return;
       }
-      // Registered under this name+CNIC in more than one session -- fetch
+      // Registered under this name+roll in more than one session -- fetch
       // each one's display name so they can be told apart, rather than
       // guessing which test to open.
       const withNames = await Promise.all(
@@ -67,7 +67,7 @@ export default function TakerLogin() {
     >
       <h2>Welcome back</h2>
       <p className="hint">
-        Enter the same name and CNIC your teacher registered you with -- you'll go straight to your test, no
+        Enter the same name your teacher registered you with, and your roll number -- you'll go straight to your test, no
         test pubkey or roll number to remember.
       </p>
       {/* Labels are sr-only rather than absent: the two fields read
@@ -87,13 +87,13 @@ export default function TakerLogin() {
             placeholder="full name"
           />
           <label className="sr-only" htmlFor="taker-cnic">
-            CNIC
+            Roll number
           </label>
           <input
             id="taker-cnic"
-            value={cnicInput}
-            onChange={(e) => setCnicInput(e.target.value)}
-            placeholder="CNIC (e.g. 42101-1234567-1)"
+            value={rollInput}
+            onChange={(e) => setRollInput(e.target.value)}
+            placeholder="roll number (e.g. 12)"
           />
           <button type="submit" disabled={checking} className="auth-inline-submit">
             {checking && <span className="btn-spinner" aria-hidden="true" />}
@@ -113,7 +113,7 @@ export default function TakerLogin() {
       )}
       {choices && (
         <div style={{ marginTop: 12 }}>
-          <p className="hint">You're registered under this name and CNIC for more than one test -- pick one:</p>
+          <p className="hint">You're registered under this name and roll number for more than one test -- pick one:</p>
           <div className="row wrap">
             {choices.map((c) => (
               <button key={c.sessionPda.toBase58()} type="button" onClick={() => goToTest(c)}>

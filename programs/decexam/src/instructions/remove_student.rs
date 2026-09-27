@@ -13,7 +13,7 @@ use crate::state::*;
 /// scoped to the exam itself and this instruction is about roster
 /// membership, not exam results.
 pub fn handler(ctx: Context<RemoveStudent>) -> Result<()> {
-    // `close = authority` on `registration`/`cnic_marker` runs at the end of
+    // `close = authority` on `registration` runs at the end of
     // the instruction (after this handler returns), so reading their data
     // here -- before that happens -- is safe.
     emit!(StudentRemoved {
@@ -43,11 +43,4 @@ pub struct RemoveStudent<'info> {
     )]
     pub registration: Account<'info, StudentRegistration>,
 
-    #[account(
-        mut,
-        close = authority,
-        seeds = [b"cnic", test_session.key().as_ref(), registration.cnic_hash.as_ref()],
-        bump = cnic_marker.bump,
-    )]
-    pub cnic_marker: Account<'info, CnicMarker>,
 }
