@@ -76,13 +76,28 @@ export function recordTest(input: { testPda: string; mcqCount: number }): Promis
   }).then((r) => asJson(r));
 }
 
-/** Unauthenticated on purpose -- see handleTestUsage's doc comment. Used by RegisterStudents.tsx's client-side free-tier cap guard. */
+/**
+ * Unauthenticated on purpose -- see handleTestUsage's doc comment. Used by
+ * RegisterStudents.tsx's client-side free-tier cap guard.
+ *
+ * Deadlined, unlike the other calls here, because of where it sits: it is
+ * awaited in the middle of `runRegistrationBatch`, and its caller treats a
+ * failure as "no cap" and carries on. A value we are willing to do without
+ * must not be able to hold up a registration indefinitely -- and this one
+ * reaches Postgres, which is deliberately allowed to autosuspend when idle,
+ * so a cold start is the normal case rather than the exceptional one. On
+ * timeout this rejects, the caller's `.catch(() => null)` takes over, and
+ * registration proceeds uncapped.
+ */
+const TEST_USAGE_TIMEOUT_MS = 8_000;
+
 export function fetchTestUsage(testPda: string): Promise<TestUsage | null> {
-  return fetch(`/api/auth/test-usage?testPda=${encodeURIComponent(testPda)}`)
-    .then((r) => {
-      if (r.status === 404) return null;
-      return asJson<TestUsage>(r);
-    });
+  return fetch(`/api/auth/test-usage?testPda=${encodeURIComponent(testPda)}`, {
+    signal: AbortSignal.timeout(TEST_USAGE_TIMEOUT_MS),
+  }).then((r) => {
+    if (r.status === 404) return null;
+    return asJson<TestUsage>(r);
+  });
 }
 
 /**

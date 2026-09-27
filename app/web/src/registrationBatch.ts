@@ -154,7 +154,10 @@ export async function runRegistrationBatch(
   // innocent students down with it. Skipping anyone already on-chain is
   // what makes calling this twice safe, and is the only thing that breaks
   // the retry cascade a wrongly-reported failure used to cause.
-  onProgress?.({ phase: "preparing", note: "Checking who's already registered..." });
+  onProgress?.({
+    phase: "preparing",
+    note: `Checking which of ${deduped.length} students are already registered...`,
+  });
   const existing = await lookupRegistrationsByCnic(
     sessionPda,
     deduped.map((c) => c.cnicHash)
@@ -171,6 +174,7 @@ export async function runRegistrationBatch(
   // Roll numbers come from a *fresh* roster read, not a polled/cached one --
   // a stale read there is exactly how two concurrent calls could hand out
   // the same starting roll number.
+  onProgress?.({ phase: "preparing", note: "Reading the current roster for the next roll number..." });
   const freshRoster = await listRegistrations(sessionPda);
 
   // Free-tier student cap -- client-side only, and deliberately so: this
@@ -182,6 +186,11 @@ export async function runRegistrationBatch(
   // it stops the normal UI from letting it happen by accident, nothing
   // more. fetchTestUsage returns null for any test with no recorded tier
   // (paid, or created before this feature shipped) -- null means no cap.
+  onProgress?.({ phase: "preparing", note: "Checking the plan's student limit..." });
+  // Best-effort by design: a null means "no cap", so a failure here must
+  // not stop a registration. `fetchTestUsage` enforces its own timeout for
+  // exactly that reason -- without one, an unreachable or cold database
+  // could hang this await forever on a value we are willing to do without.
   const usage = await fetchTestUsage(sessionPda.toBase58()).catch(() => null);
   if (usage?.maxStudents != null && freshRoster.length + pending.length > usage.maxStudents) {
     const room = Math.max(0, usage.maxStudents - freshRoster.length);
@@ -200,6 +209,7 @@ export async function runRegistrationBatch(
   // sent as a second, separate transfer instruction, so a batch fits twice
   // as many students per transaction). This is the only funding path --
   // there's no self-registration and no shared treasury/relay fallback.
+  onProgress?.({ phase: "preparing", note: `Preparing ${pending.length} registrations...` });
   const instructions = await Promise.all(
     pending.map(async (c, i) => {
       const rollNumber = startRoll + i;
