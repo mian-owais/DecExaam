@@ -1,4 +1,5 @@
 import { Keypair, PublicKey } from "@solana/web3.js";
+import { fetchRollLabels, type RollLabelMap } from "./rollLabels";
 import { normalizeStudentName } from "./studentName";
 import { certificatePda, getAccountsInfoChunked, PROGRAM_ID, readOnlyProgram, submissionPda } from "./solana";
 import type { CandidateSubmissionAccount, CertificateAccount } from "./hooks";
@@ -192,19 +193,53 @@ export type StudentSessionMatch = { sessionPda: PublicKey; rollNumber: number };
  * which test the candidate means. There is no index to narrow it: the
  * registration PDA is seeded on `(session, roll_number)`, and a PDA can't
  * be reversed back to the session that produced it.
+ *
+ * `rollInput` is whatever the candidate typed, which may be a label
+ * ("BC1") rather than the on-chain integer -- labels are per-session and
+ * off-chain, so they can only be resolved after the name has narrowed
+ * things down to a few sessions.
  */
-export async function findStudentSessions(name: string, rollNumber: number): Promise<StudentSessionMatch[]> {
-  if (!Number.isInteger(rollNumber) || rollNumber <= 0) return [];
+export async function findStudentSessions(name: string, rollInput: string): Promise<StudentSessionMatch[]> {
+  const typed = rollInput.trim();
+  if (!typed) return [];
   const normalizedName = normalizeStudentName(name);
+
   const all = await readOnlyProgram.account.studentRegistration.all();
-  const matches: StudentSessionMatch[] = [];
-  for (const { account } of all) {
-    const reg = account as unknown as StudentRegistrationAccount;
-    if (reg.rollNumber !== rollNumber) continue;
-    if (normalizeStudentName(reg.name) !== normalizedName) continue;
-    matches.push({ sessionPda: reg.testSession, rollNumber: reg.rollNumber });
+  // Narrow by name first. A creator-chosen label ("BC1", "9A-07") only
+  // exists per session and only off-chain, so resolving it means an API
+  // call per candidate session -- filtering by name first keeps that to
+  // the handful of sessions this person is actually in, rather than every
+  // session the program has ever seen.
+  const byName = all
+    .map(({ account }) => account as unknown as StudentRegistrationAccount)
+    .filter((reg) => normalizeStudentName(reg.name) === normalizedName);
+  if (byName.length === 0) return [];
+
+  const asNumber = /^\d+$/.test(typed) ? Number(typed) : null;
+  const numericMatches = asNumber === null ? [] : byName.filter((reg) => reg.rollNumber === asNumber);
+  if (numericMatches.length > 0) {
+    return numericMatches.map((reg) => ({ sessionPda: reg.testSession, rollNumber: reg.rollNumber }));
   }
-  return matches;
+
+  // Nothing matched numerically, so try what they typed as a label. This
+  // is the ordinary case whenever a creator numbered their class anything
+  // other than 1..n -- before this, "BC1" simply became NaN and every such
+  // candidate was told no registration existed.
+  const sessions = [...new Map(byName.map((reg) => [reg.testSession.toBase58(), reg.testSession])).values()];
+  const labelMaps = await Promise.all(
+    sessions.map(
+      async (session) =>
+        [session.toBase58(), await fetchRollLabels(session).catch((): RollLabelMap => ({}))] as const
+    )
+  );
+  const labelsBySession = new Map(labelMaps);
+  const needle = typed.toLowerCase();
+  return byName
+    .filter((reg) => {
+      const label = labelsBySession.get(reg.testSession.toBase58())?.[reg.rollNumber];
+      return !!label && label.trim().toLowerCase() === needle;
+    })
+    .map((reg) => ({ sessionPda: reg.testSession, rollNumber: reg.rollNumber }));
 }
 
 export type CandidatePdas = { rollNumber: number; submission: PublicKey; certificate: PublicKey };

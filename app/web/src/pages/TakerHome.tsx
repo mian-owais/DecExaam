@@ -186,7 +186,7 @@ function LookupForm({ onResults }: { onResults: (attempts: TakerAttempt[]) => vo
     setError(null);
     setFound(null);
     try {
-      const matches = await findStudentSessions(name, Number(typedRoll));
+      const matches = await findStudentSessions(name, typedRoll);
       if (matches.length === 0) {
         setError("No registration found for that name and roll number. Ask your teacher to register you.");
         return;

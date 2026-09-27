@@ -117,8 +117,25 @@ export default function TakeTest() {
       // A candidate types the roll number as it was shown to them, which
       // may be a creator-chosen label ("9A-07") rather than the on-chain
       // integer -- resolveRollInput maps either onto the real one.
-      const labels = await fetchRollLabels(sessionPda).catch(() => ({}));
+      let labels: Awaited<ReturnType<typeof fetchRollLabels>> | null = null;
+      let labelsUnavailable = false;
+      try {
+        labels = await fetchRollLabels(sessionPda);
+      } catch {
+        labelsUnavailable = true;
+      }
       const resolved = resolveRollInput(typedRoll, labels);
+      // A label can only be resolved from that fetch, so if it failed and
+      // what they typed isn't a plain number, we genuinely don't know --
+      // which is not the same as "wrong roll number" and must not be
+      // reported as one. Same mistake the CnicMarker read used to make.
+      if (resolved === null && labelsUnavailable && !/^\d+$/.test(typedRoll)) {
+        setLoginError(
+          "Couldn't look up roll numbers for this test just now. This is a connection problem, not your " +
+            "name or roll number -- wait a moment and press Start again."
+        );
+        return;
+      }
       const rollNumber = resolved === null ? null : await resolveStudentLogin(sessionPda, name, resolved);
       if (rollNumber === null) {
         setLoginError(
