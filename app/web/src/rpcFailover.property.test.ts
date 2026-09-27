@@ -173,3 +173,69 @@ test("a non-replayable body is never sent twice", async () => {
 
   assert.deepEqual(calls, [PRIMARY]);
 });
+
+// --- hung endpoints ------------------------------------------------------
+//
+// The failure mode the failover was originally blind to: a 429 is a
+// response and a refused connection throws, but an endpoint that accepts
+// the request and never answers is neither, so it used to hang forever
+// with the fallback never tried.
+
+/** A fetch that never settles for `hangingUrl`, honouring the abort signal. */
+function hangingFetch(hangingUrl: string, onOther: () => Response) {
+  const calls: string[] = [];
+  const fetchImpl = ((url: unknown, init: RequestInit) => {
+    calls.push(String(url));
+    if (String(url) !== hangingUrl) return Promise.resolve(onOther());
+    return new Promise<Response>((_resolve, reject) => {
+      init.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+    });
+  }) as unknown as typeof globalThis.fetch;
+  return { calls, fetchImpl };
+}
+
+test("a primary that hangs is abandoned and the fallback answers", async () => {
+  const { calls, fetchImpl } = hangingFetch(PRIMARY, ok);
+  const { fetch, stats } = createFailoverFetch(PRIMARY, FALLBACK, { fetchImpl, timeoutMs: 60 });
+
+  const started = Date.now();
+  const res = await fetch(PRIMARY, POST);
+
+  assert.equal(res.status, 200);
+  assert.deepEqual(calls, [PRIMARY, FALLBACK]);
+  assert.ok(Date.now() - started < 3000, "must not wait on the hung endpoint");
+  assert.equal(stats().failovers, 1);
+});
+
+test("when both endpoints hang, it rejects instead of hanging forever", async () => {
+  const calls: string[] = [];
+  const fetchImpl = ((url: unknown, init: RequestInit) => {
+    calls.push(String(url));
+    return new Promise<Response>((_r, reject) => {
+      init.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+    });
+  }) as unknown as typeof globalThis.fetch;
+  const { fetch } = createFailoverFetch(PRIMARY, FALLBACK, { fetchImpl, timeoutMs: 60 });
+
+  // Rejecting lets web3.js surface an error the UI can show. Hanging is
+  // what left a registration stuck on one progress message indefinitely.
+  await assert.rejects(() => fetch(PRIMARY, POST));
+  assert.deepEqual(calls, [PRIMARY, FALLBACK]);
+});
+
+test("with no fallback configured, a hung endpoint still times out", async () => {
+  const { calls, fetchImpl } = hangingFetch(PRIMARY, ok);
+  const { fetch } = createFailoverFetch(PRIMARY, null, { fetchImpl, timeoutMs: 60 });
+
+  await assert.rejects(() => fetch(PRIMARY, POST));
+  assert.deepEqual(calls, [PRIMARY], "nowhere to fail over to, but still bounded");
+});
+
+test("with no fallback configured, a healthy endpoint is untouched", async () => {
+  const { calls, fetchImpl } = recorder(() => ok());
+  const { fetch, stats } = createFailoverFetch(PRIMARY, null, { fetchImpl });
+
+  assert.equal((await fetch(PRIMARY, POST)).status, 200);
+  assert.deepEqual(calls, [PRIMARY]);
+  assert.equal(stats().usingFallback, false);
+});

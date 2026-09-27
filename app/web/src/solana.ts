@@ -79,17 +79,19 @@ export const PROGRAM_ID = new PublicKey(idl.address);
  * that but this Connection gives up and reports "not confirmed" anyway
  * even though it actually succeeded.
  */
-const rpcFailover = FALLBACK_RPC_URL ? createFailoverFetch(RPC_URL, FALLBACK_RPC_URL) : undefined;
+// Always installed, even with no fallback configured: the second argument
+// being null means "no second endpoint", but the per-request deadline
+// inside still applies. A hung endpoint with nowhere to fail over to
+// should surface as an error, not as a page that waits forever.
+const rpcFailover = createFailoverFetch(RPC_URL, FALLBACK_RPC_URL ?? null);
 
-/** Counters for the primary/fallback split -- see rpcFailover.ts. Undefined when no fallback is configured. */
-export const rpcFailoverStats = rpcFailover?.stats;
+/** Counters for the primary/fallback split -- see rpcFailover.ts. `usingFallback` is always false when none is configured. */
+export const rpcFailoverStats = rpcFailover.stats;
 
 export const connection = new Connection(RPC_URL, {
   commitment: COMMITMENT,
   ...(WS_URL ? { wsEndpoint: WS_URL } : {}),
-  // Only present when a fallback endpoint is configured; without one this
-  // is absent and web3.js uses the global fetch exactly as before.
-  ...(rpcFailover ? { fetch: rpcFailover.fetch } : {}),
+  fetch: rpcFailover.fetch,
   confirmTransactionInitialTimeout: 60_000,
 });
 

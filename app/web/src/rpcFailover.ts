@@ -53,9 +53,32 @@ const RETRIABLE_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 
 const DEFAULT_COOLDOWN_MS = 60_000;
 
+/**
+ * How long one endpoint gets before the request is abandoned and the next
+ * is tried.
+ *
+ * This exists because `fetch` has no default timeout. Without it the whole
+ * failover was blind to the most disabling failure mode there is: an
+ * endpoint that accepts the connection and then never answers. A 429 or a
+ * 5xx is a *response*, and a refused connection *throws* -- both were
+ * handled. A request that simply hangs is neither, so it would sit there
+ * forever and the fallback would never be reached. That is what a creator
+ * saw as a registration stuck on one progress message indefinitely.
+ *
+ * Generous on purpose: the slowest call the app makes is
+ * `getProgramAccounts`, measured at well under a second against devnet, so
+ * 15s only fires on something genuinely wrong rather than merely slow.
+ *
+ * Aborting is safe even mid-`sendTransaction`, for the same reason a 5xx
+ * retry is: a Solana transaction is idempotent by signature.
+ */
+const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+
 export type FailoverOptions = {
   /** How long to route straight to the fallback after the primary fails. */
   cooldownMs?: number;
+  /** Per-endpoint deadline; a hung endpoint is abandoned and the next tried. */
+  timeoutMs?: number;
   /** Injectable for tests; defaults to the global `fetch`. */
   fetchImpl?: typeof globalThis.fetch;
   /** Injectable for tests; defaults to `Date.now`. */
@@ -78,10 +101,12 @@ export type FailoverStats = {
  */
 export function createFailoverFetch(
   primary: string,
-  fallback: string,
+  /** `null` installs the deadline below with no second endpoint to fall back to. */
+  fallback: string | null,
   options: FailoverOptions = {}
 ): { fetch: typeof globalThis.fetch; stats: () => FailoverStats } {
   const cooldownMs = options.cooldownMs ?? DEFAULT_COOLDOWN_MS;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
   const now = options.now ?? Date.now;
   // Read lazily rather than captured at build time so a test (or a
   // polyfill loaded after this module) sees its own global.
@@ -91,6 +116,19 @@ export function createFailoverFetch(
   let fallbackUntil = 0;
   let failovers = 0;
   let recoveries = 0;
+
+  /** Adds the per-endpoint deadline without discarding a caller's own signal. */
+  const withDeadline = (init: RequestInit | undefined, ms: number): RequestInit => {
+    const deadline = AbortSignal.timeout(ms);
+    const caller = init?.signal;
+    if (!caller) return { ...init, signal: deadline };
+    // Combine when the runtime can. Where it can't, the deadline wins:
+    // dropping it would restore the exact hang this exists to prevent,
+    // whereas dropping the caller's signal costs only a late cancellation
+    // -- and web3.js passes none here anyway.
+    const signal = typeof AbortSignal.any === "function" ? AbortSignal.any([caller, deadline]) : deadline;
+    return { ...init, signal };
+  };
 
   const failoverFetch: typeof globalThis.fetch = async (input, init) => {
     // Only this app's own primary endpoint is ever rerouted. web3.js
@@ -109,8 +147,8 @@ export function createFailoverFetch(
     // still the second choice -- if both are struggling, the free one is
     // as good a bet as any, and this is also what recovers when the
     // fallback is the endpoint that's down.
-    const coolingDown = now() < fallbackUntil;
-    const order = coolingDown ? [fallback, primary] : [primary, fallback];
+    const coolingDown = fallback !== null && now() < fallbackUntil;
+    const order = fallback === null ? [primary] : coolingDown ? [fallback, primary] : [primary, fallback];
 
     let lastResponse: Response | undefined;
     let lastError: unknown;
@@ -119,8 +157,11 @@ export function createFailoverFetch(
       const endpoint = order[i];
       let response: Response;
       try {
-        response = await doFetch(endpoint, init);
+        response = await doFetch(endpoint, withDeadline(init, timeoutMs));
       } catch (err) {
+        // An abort from the deadline arrives here exactly like a refused
+        // connection, and is treated the same: move on to the next
+        // endpoint rather than waiting on one that has stopped answering.
         lastError = err;
         continue;
       }
