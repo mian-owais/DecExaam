@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { PublicKey } from "@solana/web3.js";
 import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
@@ -36,6 +36,71 @@ import BatchProgressPanel from "../components/BatchProgressPanel";
 import CopyFromPreviousTestPanel from "../components/CopyFromPreviousTestPanel";
 
 type StudentEntry = { name: string; cnic: string; roll: string };
+
+/**
+ * One manual-entry row. Every cell is always editable.
+ *
+ * This previously rendered as read-only text until you clicked "Edit",
+ * meant to stop a 100-row CSV review being a wall of live inputs. The
+ * condition was `editingIndex === i || the row is blank`, and nothing set
+ * `editingIndex` when you began typing into a blank row -- so the first
+ * character made the row non-blank, flipped it to read-only mid-keystroke,
+ * and unmounted the input from under the cursor. Entering a name meant one
+ * character per click on "Edit".
+ *
+ * Memoised instead, which addresses the original concern properly: only
+ * the row being typed in re-renders, rather than all of them on every
+ * keystroke. Needs `onChange`/`onRemove` to be stable -- see the
+ * `useCallback`s at their definitions.
+ */
+const StudentRow = memo(function StudentRow({
+  index,
+  entry,
+  autoRoll,
+  canRemove,
+  onChange,
+  onRemove,
+}: {
+  index: number;
+  entry: StudentEntry;
+  autoRoll: number;
+  canRemove: boolean;
+  onChange: (i: number, patch: Partial<StudentEntry>) => void;
+  onRemove: (i: number) => void;
+}) {
+  return (
+    <tr>
+      <td>
+        <input
+          value={entry.roll}
+          onChange={(e) => onChange(index, { roll: e.target.value })}
+          placeholder={`${autoRoll} (auto)`}
+          maxLength={MAX_ROLL_LABEL_LEN}
+          style={{ width: 90 }}
+        />
+      </td>
+      <td>
+        <input
+          value={entry.name}
+          onChange={(e) => onChange(index, { name: e.target.value })}
+          placeholder="student name"
+        />
+      </td>
+      <td>
+        <input
+          value={entry.cnic}
+          onChange={(e) => onChange(index, { cnic: stripCnicDashes(e.target.value) })}
+          placeholder="CNIC (e.g. 4210112345671)"
+        />
+      </td>
+      <td>
+        <button type="button" disabled={!canRemove} onClick={() => onRemove(index)}>
+          x
+        </button>
+      </td>
+    </tr>
+  );
+});
 
 const EMPTY_ENTRY: StudentEntry = { name: "", cnic: "", roll: "" };
 
@@ -122,7 +187,6 @@ export default function RegisterStudents() {
   const { log } = useLog();
   const [busy, setBusy] = useState(false);
   const [students, setStudents] = useState<StudentEntry[]>([EMPTY_ENTRY]);
-  const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [roster, setRoster] = useState<StudentRegistrationAccount[]>([]);
   const [localCnics, setLocalCnics] = useState<Record<number, string>>({});
   const [rollLabels, setRollLabels] = useState<RollLabelMap>({});
@@ -210,15 +274,18 @@ export default function RegisterStudents() {
         }
       : null;
 
-  const updateEntry = (i: number, patch: Partial<StudentEntry>) =>
-    setStudents((ss) => ss.map((s, si) => (si === i ? { ...s, ...patch } : s)));
+  // useCallback with no deps (functional setState needs none) so the
+  // memoised StudentRow below actually gets a stable prop and can skip
+  // re-rendering -- without it every row re-renders on every keystroke,
+  // which is the wall-of-inputs sluggishness the old "click Edit first"
+  // gate was trying to avoid.
+  const updateEntry = useCallback(
+    (i: number, patch: Partial<StudentEntry>) =>
+      setStudents((ss) => ss.map((s, si) => (si === i ? { ...s, ...patch } : s))),
+    []
+  );
   const addRow = () => setStudents((ss) => [...ss, EMPTY_ENTRY]);
-  const removeRow = (i: number) => {
-    setStudents((ss) => ss.filter((_, si) => si !== i));
-    // Row indices shift after a removal -- a stale index would otherwise
-    // point at a different row than the one that was actually being edited.
-    setEditingIndex(null);
-  };
+  const removeRow = useCallback((i: number) => setStudents((ss) => ss.filter((_, si) => si !== i)), []);
 
   const handleDownloadTemplate = () => {
     const csv = buildCsv([["Name", "CNIC", "Roll No. (optional)"]]);
@@ -249,7 +316,6 @@ export default function RegisterStudents() {
     // not part of pendingBatchStore.ts's saved shape -- so a resumed
     // batch's roll boxes come back blank, same as retyping a fresh batch.
     setStudents(resumable.entries.map((e) => ({ name: e.name, cnic: e.cnic, roll: "" })));
-    setEditingIndex(null);
     setResumable(null);
     log(`restored ${resumable.entries.length} unregistered student(s) -- click Register to finish`);
   };
@@ -368,7 +434,6 @@ export default function RegisterStudents() {
 
       if (outcome.sendResult === null) {
         setStudents([EMPTY_ENTRY]);
-        setEditingIndex(null);
         clearPendingBatch(sessionPda);
         log(`all ${toRegister.length} student(s) are already registered -- nothing to do`);
         await refreshNow();
@@ -385,7 +450,6 @@ export default function RegisterStudents() {
         roll: c.label ?? "",
       }));
       setStudents(missedEntries.length > 0 ? missedEntries : [EMPTY_ENTRY]);
-      setEditingIndex(null);
       if (missedEntries.length === 0) clearPendingBatch(sessionPda);
       else savePendingBatch(sessionPda, missedEntries);
 
@@ -653,69 +717,17 @@ export default function RegisterStudents() {
         <div className="table-scroll">
           <table>
             <tbody>
-              {students.map((s, i) => {
-                // A blank row (nothing typed yet) always stays in edit mode --
-                // otherwise adding a row would show an empty, un-clickable
-                // read-only row with nothing to click "Edit" on. Everything
-                // else (typed manually or loaded from a CSV) renders as plain
-                // text until explicitly clicked into -- 100+ rows of live
-                // `<input>`s was the actual "unwieldy to review" problem this
-                // replaces; a review pass over that many rows shouldn't also
-                // have to fight a text cursor in every cell.
-                const editing = editingIndex === i || (!s.name.trim() && !s.cnic.trim());
-                return (
-                  <tr key={i}>
-                    {editing ? (
-                      <>
-                        <td>
-                          <input
-                            value={s.roll}
-                            onChange={(e) => updateEntry(i, { roll: e.target.value })}
-                            placeholder={`${nextRollNumber + i} (auto)`}
-                            maxLength={MAX_ROLL_LABEL_LEN}
-                            style={{ width: 90 }}
-                          />
-                        </td>
-                        <td>
-                          <input
-                            value={s.name}
-                            onChange={(e) => updateEntry(i, { name: e.target.value })}
-                            placeholder="student name"
-                          />
-                        </td>
-                        <td>
-                          <input
-                            value={s.cnic}
-                            onChange={(e) => updateEntry(i, { cnic: stripCnicDashes(e.target.value) })}
-                            placeholder="CNIC (e.g. 4210112345671)"
-                          />
-                        </td>
-                        <td>
-                          <button type="button" onClick={() => setEditingIndex(null)}>
-                            Done
-                          </button>
-                        </td>
-                      </>
-                    ) : (
-                      <>
-                        <td>{s.roll || `${nextRollNumber + i} (auto)`}</td>
-                        <td>{s.name}</td>
-                        <td className="mono">{s.cnic}</td>
-                        <td>
-                          <button type="button" onClick={() => setEditingIndex(i)}>
-                            Edit
-                          </button>
-                        </td>
-                      </>
-                    )}
-                    <td>
-                      <button type="button" disabled={students.length <= 1} onClick={() => removeRow(i)}>
-                        x
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
+              {students.map((s, i) => (
+                <StudentRow
+                  key={i}
+                  index={i}
+                  entry={s}
+                  autoRoll={nextRollNumber + i}
+                  canRemove={students.length > 1}
+                  onChange={updateEntry}
+                  onRemove={removeRow}
+                />
+              ))}
             </tbody>
           </table>
         </div>
