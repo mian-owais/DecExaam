@@ -85,3 +85,33 @@ export function validatePassword(raw: string): IdValidation {
   if (raw.length < 8) return { valid: false, message: "Password must be at least 8 characters" };
   return { valid: true };
 }
+
+/**
+ * Flags an ID column that is really a row/serial number.
+ *
+ * The CSV template is `Name, CNIC, Roll No. (optional)`. A sheet that is
+ * only `Name, Roll` puts the roll number in the ID column, and nothing
+ * downstream notices: the ID is hashed, not parsed, so "1" is a perfectly
+ * valid ID as far as the chain is concerned. It registers cleanly and the
+ * student is then permanently unable to log in, because they type their
+ * real ID and the hash never matches. That has now happened to a whole
+ * class of 36.
+ *
+ * Deliberately not a format rule. IDs here are per-country (see
+ * idFormat.ts) and at least one real session legitimately uses
+ * enrolment numbers like "24BSCS046", so "must be 13 digits" would reject
+ * valid rosters. What is unmistakable is a *run of small integers*: nobody
+ * has a two-digit national ID, and the odds of a genuine roster's IDs
+ * being 1..n in row order are nil.
+ *
+ * A warning, not a block -- if someone really does key students as 1..n,
+ * that is their call to confirm.
+ */
+export function idColumnLooksLikeRowNumbers(entries: { cnic: string }[]): boolean {
+  const ids = entries.map((e) => e.cnic.trim()).filter(Boolean);
+  if (ids.length < 3) return false;
+  if (!ids.every((id) => /^\d{1,4}$/.test(id))) return false;
+  // Distinct, so a column of a repeated constant isn't caught by this
+  // particular message (it's wrong too, but for a different reason).
+  return new Set(ids).size === ids.length;
+}

@@ -25,6 +25,7 @@ import {
   ROLL_LABEL_RE,
   type RollLabelMap,
 } from "../rollLabels";
+import { idColumnLooksLikeRowNumbers } from "../idFormat";
 import { STUDENT_FUND_LAMPORTS } from "../fundingConfig";
 import { estimateRegistrationCost } from "../rentEstimate";
 import { loadAllCnics, saveCnic } from "../cnicStore";
@@ -302,6 +303,15 @@ export default function RegisterStudents() {
       // Keep anything already typed manually, drop the blank placeholder rows, append the upload.
       setStudents((ss) => [...ss.filter((s) => s.name.trim() || s.cnic.trim()), ...entries]);
       log(`loaded ${entries.length} student(s) from file -- review below, then click Register`);
+      if (idColumnLooksLikeRowNumbers(entries)) {
+        log(
+          `error: the CNIC column looks like row numbers (${entries
+            .slice(0, 3)
+            .map((e) => e.cnic)
+            .join(", ")}...). The template is Name, CNIC, Roll No. -- check your columns. ` +
+            `Registering these means students must type that number as their CNIC to log in.`
+        );
+      }
       if (skipped.length > 0) {
         log(`error: skipped ${skipped.length} row(s) missing a name/CNIC or over ${MAX_STUDENT_NAME_LEN} characters: ${skipped.join(", ")}`);
       }
@@ -342,6 +352,24 @@ export default function RegisterStudents() {
       log(`error: "${incomplete.name || incomplete.cnic}" is missing a name or CNIC`);
       return;
     }
+    // Last chance before this is hashed on-chain and can only be undone by
+    // removing and re-registering everyone.
+    if (idColumnLooksLikeRowNumbers(toRegister)) {
+      const sample = toRegister.slice(0, 3).map((s) => `${s.name} -> ${s.cnic}`).join(", ");
+      if (
+        !window.confirm(
+          `The CNIC column looks like row numbers, not ID numbers (${sample}...).\n\n` +
+            `The CSV template is Name, CNIC, Roll No. -- a sheet of just Name and Roll puts the roll ` +
+            `number in the CNIC column.\n\n` +
+            `If you register these, each student must type that number as their CNIC to log in, and ` +
+            `fixing it later means removing and re-registering everyone.\n\n` +
+            `Register anyway?`
+        )
+      ) {
+        return;
+      }
+    }
+
     const tooLong = toRegister.find((s) => s.name.length > MAX_STUDENT_NAME_LEN);
     if (tooLong) {
       log(`error: "${tooLong.name}" exceeds ${MAX_STUDENT_NAME_LEN} characters`);
