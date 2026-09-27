@@ -223,6 +223,30 @@ export type StudentSessionLookup =
   /** The name is registered, but not under the roll number/label typed. */
   | { ok: false; reason: "no-such-roll"; registeredRolls: string[] };
 
+/**
+ * Drops matches whose TestSession account no longer exists.
+ *
+ * Closing a test deletes its session account and refunds that rent, but
+ * deliberately leaves every StudentRegistration behind -- see
+ * close_session's own doc comment, and the warning the UI shows before
+ * running it. Those orphans still match a name and roll number forever,
+ * so without this a candidate is offered a list of tests they cannot
+ * possibly sit, one per test their teacher has ever closed, each one
+ * unnamed because the account holding the name is gone.
+ *
+ * One batched read, and it distinguishes properly: a `null` entry means
+ * the account is genuinely gone, while a failure of the call itself
+ * throws and propagates, so a bad connection can never silently empty
+ * this list the way it would if the check were per-session and caught.
+ */
+async function dropClosedSessions(matches: StudentSessionMatch[]): Promise<StudentSessionMatch[]> {
+  if (matches.length === 0) return matches;
+  const unique = [...new Map(matches.map((m) => [m.sessionPda.toBase58(), m.sessionPda])).values()];
+  const infos = await getAccountsInfoChunked(unique);
+  const live = new Set(unique.filter((_, i) => infos[i] !== null).map((p) => p.toBase58()));
+  return matches.filter((m) => live.has(m.sessionPda.toBase58()));
+}
+
 export async function findStudentSessions(name: string, rollInput: string): Promise<StudentSessionLookup> {
   const typed = rollInput.trim();
   if (!typed) return { ok: false, reason: "no-such-name" };
@@ -237,10 +261,12 @@ export async function findStudentSessions(name: string, rollInput: string): Prom
   const asNumber = /^\d+$/.test(typed) ? Number(typed) : null;
   const numericMatches = asNumber === null ? [] : byName.filter((reg) => reg.rollNumber === asNumber);
   if (numericMatches.length > 0) {
-    return {
-      ok: true,
-      matches: numericMatches.map((reg) => ({ sessionPda: reg.testSession, rollNumber: reg.rollNumber })),
-    };
+    const live = await dropClosedSessions(
+      numericMatches.map((reg) => ({ sessionPda: reg.testSession, rollNumber: reg.rollNumber }))
+    );
+    if (live.length > 0) return { ok: true, matches: live };
+    // Everything that matched belongs to a closed test, so fall through
+    // and report it the same way as no match at all.
   }
 
   // Not a roll number they hold, so try what they typed as a label. ONE
@@ -257,7 +283,8 @@ export async function findStudentSessions(name: string, rollInput: string): Prom
     .filter((reg) => byTestAndRoll.has(`${reg.testSession.toBase58()}:${reg.rollNumber}`))
     .map((reg) => ({ sessionPda: reg.testSession, rollNumber: reg.rollNumber }));
 
-  if (matches.length > 0) return { ok: true, matches };
+  const live = await dropClosedSessions(matches);
+  if (live.length > 0) return { ok: true, matches: live };
 
   // The name is registered somewhere, just not under what they typed.
   // Naming the roll numbers they DO hold is safe -- a roll number and a
