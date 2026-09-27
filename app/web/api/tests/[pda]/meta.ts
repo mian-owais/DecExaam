@@ -31,6 +31,14 @@ function pdaFromReq(req: VercelRequest): string | null {
  * common with marketing metadata.
  */
 async function handleRollLabels(req: VercelRequest, res: VercelResponse, pda: string) {
+  // Never cached, anywhere. This is small, cheap, and read at the moment a
+  // candidate is trying to sit an exam -- a stale copy means their roll
+  // number doesn't resolve and they are told they aren't registered.
+  // Vercel's default (`public, max-age=0, must-revalidate`) still permits
+  // a browser to serve its stored copy when revalidation fails, which on
+  // a poor connection is exactly when this is being read.
+  res.setHeader("Cache-Control", "no-store");
+
   if (req.method === "GET") {
     const rows = await db()
       .select({ rollNumber: rollLabels.rollNumber, label: rollLabels.label })

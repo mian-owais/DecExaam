@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { fetchRollLabels, resolveRollInput } from "../rollLabels";
+import { normalizeStudentName } from "../studentName";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import AnswerInput from "../components/AnswerInput";
 import Badge from "../components/Badge";
@@ -16,6 +17,7 @@ import { ensureStudentFunded, programForStudent, sweepUnusedFunds, walletForStud
 import {
   deriveStudentKeypair,
   fetchRegistrationOrThrow,
+  listRegistrations,
   resolveStudentLogin,
   type StudentRegistrationAccount,
 } from "../rollNumber";
@@ -125,36 +127,64 @@ export default function TakeTest() {
         labelsUnavailable = true;
       }
       const resolved = resolveRollInput(typedRoll, labels);
-      // A label can only be resolved from that fetch, so if it failed and
-      // what they typed isn't a plain number, we genuinely don't know --
-      // which is not the same as "wrong roll number" and must not be
-      // reported as one. Same mistake the CnicMarker read used to make.
-      if (resolved === null && labelsUnavailable && !/^\d+$/.test(typedRoll)) {
+
+      if (resolved !== null) {
+        const outcome = await resolveStudentLogin(sessionPda, name, resolved);
+        if (outcome.ok) {
+          setActiveRoll(outcome.rollNumber);
+          return;
+        }
+        if (outcome.reason === "name-mismatch") {
+          setLoginError(
+            `Roll number "${typedRoll}" is registered to "${outcome.registeredName}", not "${name}". Check the ` +
+              `spelling of your name, or ask your teacher which roll number is yours.`
+          );
+          return;
+        }
+        // Fall through: the roll resolved but nothing is registered there,
+        // which is the same dead end as it not resolving at all.
+      }
+
+      // The roll number didn't get us there. Rather than refuse, look the
+      // candidate up by name against this session's roster, read straight
+      // from the chain.
+      //
+      // This exists because the roll number is the fragile half. It only
+      // becomes a number via the label map, an off-chain fetch that can be
+      // stale, empty or unreachable -- and every one of those failures
+      // used to read to the candidate as "you aren't registered", while
+      // their registration sat on-chain the whole time. The name is the
+      // part they actually know, and within one session it is very nearly
+      // always unique. It is no weaker as identification: a name and a
+      // roll number are both printed on the class result sheet, and it is
+      // the invigilator in the room who establishes who is sitting there.
+      const roster = await listRegistrations(sessionPda);
+      const sameName = roster.filter((r) => normalizeStudentName(r.name) === normalizeStudentName(name));
+
+      if (sameName.length === 1) {
+        log(`signed in by name -- roll number ${sameName[0].rollNumber}`, { silent: true });
+        setActiveRoll(sameName[0].rollNumber);
+        return;
+      }
+      if (sameName.length > 1) {
+        setLoginError(
+          `More than one student named "${name}" is registered for this test (roll numbers ` +
+            `${sameName.map((r) => r.rollNumber).join(", ")}). Enter your exact roll number to continue.`
+        );
+        return;
+      }
+      if (labelsUnavailable) {
         setLoginError(
           "Couldn't look up roll numbers for this test just now. This is a connection problem, not your " +
             "name or roll number -- wait a moment and press Start again."
         );
         return;
       }
-      if (resolved === null) {
-        setLoginError(
-          `No one is registered as "${typedRoll}" for this test. Check the roll number your teacher gave ` +
-            `you, or ask them to register you.`
-        );
-        return;
-      }
-      const outcome = await resolveStudentLogin(sessionPda, name, resolved);
-      if (!outcome.ok) {
-        setLoginError(
-          outcome.reason === "no-such-roll"
-            ? `No one is registered under roll number ${resolved} for this test. Check the roll number your ` +
-              `teacher gave you, or ask them to register you.`
-            : `Roll number ${resolved} is registered to "${outcome.registeredName}", not "${name}". Check the ` +
-              `spelling of your name, or ask your teacher which roll number is yours.`
-        );
-        return;
-      }
-      setActiveRoll(outcome.rollNumber);
+      setLoginError(
+        `No one named "${name}" is registered for this test, and "${typedRoll}" isn't a roll number here. ` +
+          `Check the spelling of your name, or ask your teacher to register you.`
+      );
+      return;
     } catch (err) {
       // Distinct from the credentials message above, and shown in the form
       // rather than only in the activity log -- which is collapsed by
