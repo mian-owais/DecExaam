@@ -6762,14 +6762,34 @@ a.next-test-link:hover .next-test-cta {
 /* The test name: half the card, and it wraps. Was a 190px input (the
    generic control width, sized for pubkeys and numbers in a toolbar row),
    so an 80-character name scrolled sideways out of view as it was typed. */
-.test-name-input {
+/* `textarea.test-name-input`, not `.test-name-input`: the min-height
+   below has to beat `.reg-field textarea`, which is also (0,1,1). Equal
+   specificity and later in the file wins; a bare class would lose and the
+   field would stay pinned at 64px, which is exactly what happened when
+   this was first written. */
+textarea.test-name-input {
   /* 100%, not 50%: the two-column row below is what makes this field half
      the card now. Setting both would halve it twice. */
   width: 100%;
+  /* `.reg-field textarea` floors every field in that grid at 64px, which
+     is right for the description and eligibility boxes and wrong here:
+     this holds one line of natural language that merely has to be able to
+     wrap. Released to the content height, it matches the plain inputs
+     beside it. */
+  min-height: 0;
   /* The generic textarea rule is monospace, for pubkeys and CSV. A test
      name is natural language, same reasoning as the question-prompt
      override above. */
   font-family: var(--font-sans);
+  /* Sizes to what is actually typed, growing as a long name wraps --
+     which is what the textarea was chosen for. `rows` went to 1 with it:
+     under `field-sizing: content` the attribute is a *minimum* line
+     count, not a starting one, so rows={2} pinned this at 64px however
+     little was typed (measured). It was set when the field was half the
+     card and 80 characters needed two lines; spanning the full row they
+     fit on one. Same property .answer-input relies on, with the same
+     `resize: vertical` fallback. */
+  field-sizing: content;
   resize: vertical;
 }
 
@@ -6797,7 +6817,7 @@ a.next-test-link:hover .next-test-cta {
    .reg-form-grid / .reg-field system the listing form below already uses. */
 
 .form-head {
-  margin-bottom: 20px;
+  margin-bottom: 12px;
 }
 
 .form-head h2 {
@@ -6808,12 +6828,49 @@ a.next-test-link:hover .next-test-cta {
   margin: 0;
 }
 
-.form-section + .form-section {
-  /* A hairline rather than a box: enough to separate the groups without
-     drawing four nested frames inside one card. */
-  margin-top: 24px;
-  padding-top: 20px;
+/* A hairline rather than a box: enough to separate the groups without
+   drawing four nested frames inside one card. 30px of total separation
+   rather than the 44px this started at -- the rule already does the
+   separating, and at 44px two of them were costing more height than a
+   whole field. */
+.form-section + .form-section,
+.form-section + .form-section-pair {
+  margin-top: 16px;
+  padding-top: 14px;
   border-top: 1px solid var(--border);
+}
+
+/* Two short groups sharing a row instead of stacking. Security & signers
+   and Schedule are two fields each; stacked they cost their two heights
+   plus a separator, side by side only the taller of them.
+
+   Above 1100px only. This is one of the few rules in this file that
+   genuinely only makes sense above a width: below it the content column
+   is under 780px, and half of that is narrower than the fields want.
+
+   The inner grid drops to a single column inside the pair, which is the
+   point -- each group is already half width, so splitting again would
+   put a 44-character pubkey in a ~210px textarea and wrap every signer
+   across two lines. One column keeps the signers field the width it has
+   today while the row still saves the height. */
+@media (min-width: 1101px) {
+  .form-section-pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0 20px;
+  }
+
+  /* Inside the pair they are columns, not stacked groups, so the
+     separator between them would draw a rule across the middle of a row. */
+  .form-section-pair > .form-section + .form-section {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: none;
+  }
+
+  .form-section-pair .reg-form-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* Sentence case, not the uppercase eyebrow the other ~15 small labels in

@@ -348,7 +348,7 @@ export default function CreateSession() {
               <textarea
                 id="test-name"
                 className="test-name-input"
-                rows={2}
+                rows={1}
                 required
                 value={sessionName}
                 onChange={(e) => setSessionName(e.target.value.replace(/[\r\n]+/g, " "))}
@@ -368,6 +368,12 @@ export default function CreateSession() {
           </div>
         </div>
 
+        {/* Security and Schedule share a row above 1100px -- two short
+            groups of two fields each, which stacked cost both their
+            heights plus a separator between them. See .form-section-pair;
+            the fields inside keep their present width because the inner
+            grid drops to one column there. */}
+        <div className="form-section-pair">
         <div className="form-section">
           <h3 className="form-section-title">
             <Icon name="shield" size={15} aria-hidden="true" />
@@ -508,6 +514,7 @@ export default function CreateSession() {
               )}
             </div>
           </div>
+        </div>
         </div>
       </section>
 
