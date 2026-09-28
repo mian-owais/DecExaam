@@ -577,10 +577,12 @@ export default function CreateSession() {
           </button>
         </div>
       )}
-      {/* Two per row on a wide screen. 120 question cards at ~400px each
-          is the whole page, and a full-width card wastes most of its
-          width -- see .question-grid. auto-fit means no media query: it
-          becomes one column when a column would drop below 480px. */}
+      {/* Two per row from roughly a 900px window up. 120 question cards
+          at ~400px each is the whole page, and a full-width card wastes
+          most of its width -- see .question-grid, where the floor is
+          derived from measured content widths. auto-fit means no media
+          query: it becomes one column when a column would drop below
+          400px. */}
       <div className="question-grid">
       {drafts.map((draft, i) => (
         <QuestionEditor
