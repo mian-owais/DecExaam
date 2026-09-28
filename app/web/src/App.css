@@ -71,6 +71,12 @@
   --success: #10b981;
   --success-soft: rgba(16, 185, 129, 0.13);
   --success-border: rgba(16, 185, 129, 0.35);
+  /* Green dark enough to set text in -- the same split --accent-ink makes
+     for gold, and for the same reason. --success is a fill, a border and a
+     status dot; as *text* it measures 2.24:1 on --success-soft and 2.54:1
+     on plain white, so it fails 1.4.3 on every ground the app has. Use
+     --success for the mark, this for any label beside it. */
+  --success-ink: #046b4d;
 
   --danger: #dc2626;
   --danger-soft: rgba(220, 38, 38, 0.09);
@@ -1082,7 +1088,10 @@ samp {
 }
 
 .validator-status.ok {
-  color: var(--success);
+  /* Not --success: that is the dot's colour below, and as 12.16px text on
+     --success-soft it is 2.24:1. The pill keeps the green mark; the label
+     takes the ink variant, measured 5.8:1 on the same ground. */
+  color: var(--success-ink);
   background: var(--success-soft);
   border-color: var(--success-border);
 }
@@ -6624,12 +6633,22 @@ a.next-test-link:hover .next-test-cta {
 /* Build identifier under the sidebar's logout control -- deliberately
    quiet: it exists to be readable in a screenshot when something is
    wrong, not to be noticed the rest of the time. */
+/* `var(--muted)` here was a token that does not exist -- the name is
+   --text-muted -- and an undefined custom property is invalid at
+   computed-value time, so `color` fell back to `inherit`: body's --text,
+   #121b2b, which is the exact value of --nav-bg behind it. This line was
+   rendering invisible, at 1:1. It is the one thing on screen that says
+   which build a service worker is actually serving (see Layout.tsx), so
+   invisible it had no purpose at all.
+   --nav-text-muted is what every other de-emphasized thing in this rail
+   uses, and it carries 7.7:1 on --nav-bg. The 0.65 opacity goes with it:
+   stacked on an already-muted token it took the pair back down to 4.0:1,
+   under AA for 11px text, and double-muting was never the intent. */
 .sidebar-build-id {
   margin: 8px 0 0;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
-  color: var(--muted);
-  opacity: 0.65;
+  color: var(--nav-text-muted);
   text-align: center;
   user-select: all;
 }
@@ -6669,9 +6688,13 @@ a.next-test-link:hover .next-test-cta {
   line-height: 1.3;
 }
 
+/* Same undefined `var(--muted)` as .sidebar-build-id had. Harmless here
+   rather than invisible -- this sits on a light card, so inheriting
+   --text merely made the roll number as prominent as the test name above
+   it, losing the distinction the rule exists to draw. */
 .test-picker-roll {
   font-size: 12px;
-  color: var(--muted);
+  color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 
@@ -6870,26 +6893,29 @@ a.next-test-link:hover .next-test-cta {
 /* Two cards sharing a row. `align-items: start` so a short card doesn't
    stretch to match a taller neighbour, and the cards keep their own
    margin-bottom so the row spaces itself like any other card below. */
-/* Not an even split, and not top-aligned. Collapsed, the two cards in
-   this row are nothing like the same size: the listing card is a heading
-   and one checkbox (110px measured), the import card is a heading, a
-   button, a file input and a disclosure (219px). An even split with
-   `align-items: start` left the short card stopping ~110px above its
-   neighbour, which is the ragged gap that reads as dead space.
+/* Stretch, not `start`. Collapsed, these two cards are nothing like the
+   same size -- the listing card is a heading and one checkbox (110px
+   measured), the import card is a heading, a button, a file input and a
+   disclosure (219px) -- so top-aligning them left the short one stopping
+   ~110px above its neighbour. That step is what read as dead space.
+   Equal heights give the row one bottom edge; measured, the gap goes
+   from 109px to 0.
 
-   The wider second column is what lets the import card's button and file
-   input sit on one line instead of wrapping to two, which is most of
-   that height difference; `stretch` then squares off whatever remains,
-   so the row has one bottom edge rather than a step in it. The listing
-   card's own label still fits on one line at the narrower width -- it is
-   the constraint on how far this can go.
+   A weighted split (0.85fr/1.15fr) was tried here first, on the theory
+   that a wider second column would fit the import card's button and file
+   input on one line and so cut its height. Measured, it did none of
+   that: row height was 208px at 1440/1280/1100 either way, the controls
+   wrapped at every width regardless, and at 1100px the narrower first
+   column pushed the listing card's own label onto a second line. Even
+   columns, and the height came from dropping a redundant line of copy
+   instead.
 
    Only the collapsed case uses these columns: ticking the checkbox adds
    a four-field grid and .card-row-2.is-expanded drops the row to a
    single column, below. */
 .card-row-2 {
   display: grid;
-  grid-template-columns: 0.85fr 1.15fr;
+  grid-template-columns: 1fr 1fr;
   gap: 0 18px;
   align-items: stretch;
 }
