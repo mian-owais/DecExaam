@@ -125,7 +125,6 @@ export default function CreateSession() {
   const [listOrgName, setListOrgName] = useState("");
   const [listDescription, setListDescription] = useState("");
   const [listAllowCancel, setListAllowCancel] = useState(true);
-  const [publishListing, setPublishListing] = useState(false);
 
   const startDate = startDateTime ? new Date(startDateTime) : null;
   const startDateValid = !!startDate && !Number.isNaN(startDate.getTime());
@@ -276,22 +275,21 @@ export default function CreateSession() {
         log(`error: test created, but recording its pricing tier failed -- ${describeError(err)}`);
       }
 
-      // Best-effort, and only if the creator opted in: the test itself
-      // already exists on-chain regardless of whether this succeeds, so a
-      // failure here (e.g. no DB configured yet) must never block
-      // navigation to the newly created test.
-      if (publishListing) {
-        try {
-          await ensureTeacherSession();
-          await upsertTestListing(pda.toBase58(), {
-            title: trimmedName,
-            creatorOrgName: listOrgName.trim() || undefined,
-            description: listDescription.trim() || undefined,
-            allowCancellation: listAllowCancel,
-          });
-        } catch (err) {
-          log(`error: test created, but publishing its listing failed -- students can still be registered directly -- ${describeError(err)}`);
-        }
+      // Best-effort: the test itself already exists on-chain regardless of
+      // whether this succeeds, so a failure here (e.g. no DB configured
+      // yet) must never block navigation to the newly created test.
+      // Unconditional now -- every test gets a listing, where this used to
+      // run only when the creator ticked a box.
+      try {
+        await ensureTeacherSession();
+        await upsertTestListing(pda.toBase58(), {
+          title: trimmedName,
+          creatorOrgName: listOrgName.trim() || undefined,
+          description: listDescription.trim() || undefined,
+          allowCancellation: listAllowCancel,
+        });
+      } catch (err) {
+        log(`error: test created, but publishing its listing failed -- students can still be registered directly -- ${describeError(err)}`);
       }
 
       navigate(`/session/${pda.toBase58()}`);
@@ -502,20 +500,12 @@ export default function CreateSession() {
       {/* Two sparse cards side by side rather than stacked -- both are a
           heading and one control, and stacked they pushed the question
           editors a screen further down. */}
-      {/* Paired while the listing is collapsed (both cards are a heading
-          and one control), full width once it is ticked -- expanded it
-          grows to ~414px against Import's ~117px, leaving a 297px hole
-          beside it. */}
-      <div className={`card-row-2${publishListing ? " is-expanded" : ""}`}>
+      {/* Paired rather than stacked. The listing card is now always at
+          its full height, and .card-row-2 stretches both to the taller of
+          them, so this costs one card's height instead of two. */}
+      <div className="card-row-2">
       <section className="card">
         <h2>Test listing details</h2>
-        <label>
-          <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <input type="checkbox" checked={publishListing} onChange={(e) => setPublishListing(e.target.checked)} />
-            List this test for student self-registration requests
-          </span>
-        </label>
-        {publishListing && (
           <div className="reg-form-grid">
             {/* span-2 now that Available seats no longer occupies the cell
                 beside it -- left at one column it sat in a half-width
@@ -530,15 +520,12 @@ export default function CreateSession() {
               <textarea id="listing-description" value={listDescription} onChange={(e) => setListDescription(e.target.value)} />
             </div>
           </div>
-        )}
-        {publishListing && (
           <label style={{ marginTop: 10 }}>
             <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <input type="checkbox" checked={listAllowCancel} onChange={(e) => setListAllowCancel(e.target.checked)} />
               Allow students to cancel a pending request themselves
             </span>
           </label>
-        )}
       </section>
 
       <ImportQuestionsPanel existingCount={drafts.length} onImported={(gen) => setDrafts((ds) => [...ds, ...gen])} />

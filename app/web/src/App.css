@@ -7064,9 +7064,8 @@ textarea.test-name-input {
    columns, and the height came from dropping a redundant line of copy
    instead.
 
-   Only the collapsed case uses these columns: ticking the checkbox adds
-   a four-field grid and .card-row-2.is-expanded drops the row to a
-   single column, below. */
+   Both cards are always at full height now, so stretch is what keeps the
+   row square rather than a modifier switching it to one column. */
 .card-row-2 {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -7187,13 +7186,6 @@ textarea.test-name-input {
   }
 }
 
-/* The listing card grows when its checkbox is ticked (a four-field grid
-   appears), from ~117px to ~414px, against an Import card that stays
-   short -- a 297px hole beside it. Paired while collapsed, full width
-   once expanded. */
-.card-row-2.is-expanded {
-  grid-template-columns: 1fr;
-}
 
 /* The create/add bar follows the page instead of sitting past 120
    question cards. Same sticky language as .bulk-action-bar (bottom 16px,

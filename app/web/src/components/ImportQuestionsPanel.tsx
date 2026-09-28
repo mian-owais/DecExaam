@@ -100,11 +100,9 @@ export default function ImportQuestionsPanel({
       </div>
       {/* Folded away rather than printed in full. This card is paired
           with the listing card in a .card-row-2, and spelling the rules
-          out inline made it ~330px against that card's 110px -- a 220px
-          hole in the column beside it, the same defect .card-row-2's
-          is-expanded modifier exists to avoid. Collapsed, this is one
-          line, and the rules are still one click from the button they
-          describe. */}
+          out inline made it ~330px against that card's 110px -- a hole in
+          the column beside it. Collapsed, this is one line, and the rules
+          are still one click from the button they describe. */}
       <details>
         <summary>CSV format notes</summary>
         <p className="hint">
