@@ -513,12 +513,11 @@ export default function CreateSession() {
         </div>
       </section>
 
-      {/* Two sparse cards side by side rather than stacked -- both are a
-          heading and one control, and stacked they pushed the question
-          editors a screen further down. */}
-      <ImportQuestionsPanel existingCount={drafts.length} onImported={(gen) => setDrafts((ds) => [...ds, ...gen])} />
-
+      {/* The heading covers both ways of getting questions in -- importing
+          a bank and generating with AI -- so it sits above the pair of
+          them rather than between. */}
       <h2>Questions</h2>
+      <ImportQuestionsPanel existingCount={drafts.length} onImported={(gen) => setDrafts((ds) => [...ds, ...gen])} />
       <AiQuestionPanel existingCount={drafts.length} onGenerated={(gen) => setDrafts((ds) => [...ds, ...gen])} />
       {drafts.length > 0 && (
         <div className="row wrap" style={{ marginBottom: 10 }}>
