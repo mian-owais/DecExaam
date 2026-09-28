@@ -432,14 +432,10 @@ export default function CreateSession() {
                   max={Math.max(signerCount, 1)}
                   value={threshold}
                   onChange={(e) => setThreshold(Number(e.target.value))}
-                  aria-describedby="threshold-help"
                   aria-invalid={signerCount > 0 && !thresholdValid}
                 />
                 <span className="input-suffix-text">of {signerCount || 1} signers</span>
               </div>
-              <span className="hint" id="threshold-help">
-                Number of signers required to authorize the exam.
-              </span>
               {signerCount > 0 && !thresholdValid && (
                 <span className="reg-field-error" role="alert">
                   Must be between 1 and {signerCount}.
