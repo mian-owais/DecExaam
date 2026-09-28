@@ -395,19 +395,6 @@ export default function CreateSession() {
                 aria-describedby="signers-help"
                 aria-invalid={invalidSigners.length > 0}
               />
-              {/* Beside the label, not inside it: a <button> within a
-                  <label> makes the label's click-forwarding fight the
-                  button's own activation. */}
-              <button
-                type="button"
-                className="btn-secondary"
-                disabled={!publicKey}
-                onClick={() =>
-                  setSignersText((t) => (publicKey ? `${t}${t.trim() ? "\n" : ""}${publicKey.toBase58()}` : t))
-                }
-              >
-                + Add my wallet
-              </button>
               <span className="hint" id="signers-help">
                 Add the wallets authorized to control this examination. Separate them with a space, comma or
                 new line.
@@ -425,6 +412,21 @@ export default function CreateSession() {
               )}
             </div>
 
+            {/* The button and the threshold it feeds share a row under
+                the signers field. See .signers-action-row -- the button
+                carries no caption, so it is offset to start on the
+                threshold input's line rather than level with its label. */}
+            <div className="signers-action-row">
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={!publicKey}
+                onClick={() =>
+                  setSignersText((t) => (publicKey ? `${t}${t.trim() ? "\n" : ""}${publicKey.toBase58()}` : t))
+                }
+              >
+                + Add my wallet
+              </button>
             <div className="reg-field">
               <label htmlFor="threshold">Signature threshold</label>
               <div className="input-suffix">
@@ -448,6 +450,7 @@ export default function CreateSession() {
                   Must be between 1 and {signerCount}.
                 </span>
               )}
+            </div>
             </div>
           </div>
           <p className={`security-status ${securityReady ? "ready" : ""}`}>

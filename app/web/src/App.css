@@ -6840,6 +6840,39 @@ textarea.test-name-input {
   border-top: 1px solid var(--border);
 }
 
+/* "+ Add my wallet" and the Signature threshold it feeds, on one row
+   under the signers field. `auto` for the button so it takes only its
+   label's width, then the field takes the rest.
+
+   The button has no caption of its own, so it has to clear the one on the
+   field beside it -- label 19px plus the .reg-field 6px gap, both
+   measured -- or it sits level with the word "Signature threshold"
+   instead of with the input under it. `align-items: end` is not the tool
+   here: the threshold field also carries a hint *under* its input, so the
+   row's end is below the input rather than level with it. */
+.signers-action-row {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 14px 20px;
+  align-items: start;
+}
+
+.signers-action-row > button {
+  align-self: start;
+  margin-top: 25px;
+}
+
+@media (max-width: 760px) {
+  .signers-action-row {
+    grid-template-columns: 1fr;
+  }
+
+  /* Stacked here, so there is no caption beside it to clear. */
+  .signers-action-row > button {
+    margin-top: 0;
+  }
+}
+
 /* Two short groups sharing a row instead of stacking. Security & signers
    and Schedule are two fields each; stacked they cost their two heights
    plus a separator, side by side only the taller of them.
