@@ -322,25 +322,32 @@ export default function CreateSession() {
             {sessionName.length}/{MAX_SESSION_NAME_LEN}
           </span>
         </label>
-        <label className="field-wide">
-          Signer pubkeys (space/comma/newline separated)
-          <textarea
-            rows={3}
-            value={signersText}
-            onChange={(e) => setSignersText(e.target.value)}
-            placeholder="paste one or more Solana pubkeys"
-          />
-        </label>
+        {/* The button sits beside the label rather than inside it: a
+            <button> within a <label> makes the label's click-forwarding
+            fight the button's own activation. This wrapper owns the grid
+            cell so both stack inside the second column. */}
+        <div className="field-col">
+          <label className="field-wide">
+            Signer pubkeys (space/comma/newline separated)
+            <textarea
+              rows={3}
+              value={signersText}
+              onChange={(e) => setSignersText(e.target.value)}
+              placeholder="paste one or more Solana pubkeys"
+            />
+          </label>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={!publicKey}
+            onClick={() =>
+              setSignersText((t) => (publicKey ? `${t}${t.trim() ? "\n" : ""}${publicKey.toBase58()}` : t))
+            }
+          >
+            + add my wallet as a signer
+          </button>
         </div>
-        <button
-          type="button"
-          disabled={!publicKey}
-          onClick={() =>
-            setSignersText((t) => (publicKey ? `${t}${t.trim() ? "\n" : ""}${publicKey.toBase58()}` : t))
-          }
-        >
-          + add my wallet as a signer
-        </button>
+        </div>
         <label>
           Threshold (of {splitTokens(signersText).length || 1} signers)
           <input type="number" min={1} value={threshold} onChange={(e) => setThreshold(Number(e.target.value))} />

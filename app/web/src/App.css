@@ -6722,8 +6722,19 @@ a.next-test-link:hover .next-test-cta {
 
 /* The generic `label` rule is `width: max-content`, which in a grid cell
    collapses to the text width instead of filling the column. */
-.field-row-2 > label {
+.field-row-2 > label,
+.field-row-2 > .field-col {
   width: 100%;
+}
+
+/* A grid cell holding a field plus a control beneath it. `align-items:
+   flex-start` keeps that control at its natural width rather than
+   stretching it the full column. */
+.field-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-tight);
 }
 
 @media (max-width: 760px) {
