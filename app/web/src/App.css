@@ -564,7 +564,14 @@ h1 a {
 }
 
 .wallet-control-connect,
-.wallet-control-trigger {
+.wallet-control-trigger,
+/* wallet-adapter-react-ui's own button, in the same rule rather than a
+   copy of it. The topbar renders ours and the connect-wallet gate renders
+   the library's -- /create before connecting shows both at once -- so
+   they have to be the same control, and sharing one declaration block is
+   what stops them drifting apart again. The doubled class beats the
+   library's own single-class rules. */
+.wallet-adapter-button.wallet-adapter-button-trigger {
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -2516,28 +2523,6 @@ button.btn-danger:disabled {
   box-shadow: none;
 }
 
-/* wallet-adapter-react-ui ships its own inline styles on this button (a
-   4px radius, 0/24px padding, its own font) that don't come from anything
-   in this file -- the one real "extra button style" a usability audit
-   found on this page, next to the app's own consistently-applied
-   btn-primary/btn-secondary system above. Scoped to the library's own
-   class names so this only ever touches that one component. */
-.wallet-adapter-button.wallet-adapter-button-trigger {
-  /* Matched to .wallet-control-connect above, down to the height. These
-     are the same control -- the topbar renders ours, the connect-wallet
-     gate renders the library's -- and on a page showing both (e.g.
-     /create before connecting) they previously read as two different
-     buttons for the same job. */
-  height: 34px;
-  padding: 0 var(--btn-padding-x);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  color: var(--text);
-  font-family: var(--font-sans);
-  font-size: var(--btn-font-size);
-  font-weight: 600;
-}
 
 /* ---------------------------------------------------------------------- */
 /* Activity log                                                           */
