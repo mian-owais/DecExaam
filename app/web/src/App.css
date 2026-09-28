@@ -6890,3 +6890,19 @@ a.next-test-link:hover .next-test-cta {
     min-width: 0;
   }
 }
+
+/* Two cards sharing a row. `align-items: start` so a short card doesn't
+   stretch to match a taller neighbour, and the cards keep their own
+   margin-bottom so the row spaces itself like any other card below. */
+.card-row-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 18px;
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .card-row-2 {
+    grid-template-columns: 1fr;
+  }
+}

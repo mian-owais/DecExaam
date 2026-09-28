@@ -511,6 +511,10 @@ export default function CreateSession() {
         </div>
       </section>
 
+      {/* Two sparse cards side by side rather than stacked -- both are a
+          heading and one control, and stacked they pushed the question
+          editors a screen further down. */}
+      <div className="card-row-2">
       <section className="card">
         <h2>Test listing details</h2>
         <label>
@@ -549,8 +553,10 @@ export default function CreateSession() {
         )}
       </section>
 
-      <h2>Questions</h2>
       <ImportQuestionsPanel existingCount={drafts.length} onImported={(gen) => setDrafts((ds) => [...ds, ...gen])} />
+      </div>
+
+      <h2>Questions</h2>
       <AiQuestionPanel existingCount={drafts.length} onGenerated={(gen) => setDrafts((ds) => [...ds, ...gen])} />
       {drafts.length > 0 && (
         <div className="row wrap" style={{ marginBottom: 10 }}>
