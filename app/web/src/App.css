@@ -6840,46 +6840,6 @@ textarea.test-name-input {
   border-top: 1px solid var(--border);
 }
 
-/* Add-my-wallet, Signature threshold and Exam duration on one row, in
-   that order. Three compact controls that each held a grid cell of their
-   own, two of them in different sections.
-
-   `auto` for the button so it takes only its label's width, then two
-   equal columns for the fields.
-
-   Collapses at 760px, the step this page's other form rows take. */
-.form-controls-row {
-  display: grid;
-  grid-template-columns: auto 1fr 1fr;
-  gap: 14px 20px;
-  align-items: start;
-  margin-top: 16px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
-}
-
-/* The button carries no caption of its own, so it has to clear the ones
-   on the fields beside it: label 19px plus the .reg-field 6px gap, both
-   measured. `align-items: end` was the first attempt and is wrong here --
-   these fields also carry a hint *under* the input, so end-alignment put
-   the button level with the hint text rather than the input, 108px down
-   a row that should read as one line. */
-.form-controls-row > button {
-  align-self: start;
-  margin-top: 25px;
-}
-
-@media (max-width: 760px) {
-  .form-controls-row {
-    grid-template-columns: 1fr;
-  }
-
-  /* One per line here, so there is no caption beside it to clear. */
-  .form-controls-row > button {
-    margin-top: 0;
-  }
-}
-
 /* Two short groups sharing a row instead of stacking. Security & signers
    and Schedule are two fields each; stacked they cost their two heights
    plus a separator, side by side only the taller of them.
