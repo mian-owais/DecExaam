@@ -3856,6 +3856,142 @@ ul.log li:first-child {
   grid-column: span 2;
 }
 
+/* ---------------------------------------------------------------------- */
+/* Create-test layout                                                     */
+/* ---------------------------------------------------------------------- */
+
+/* Form in the main column, a sticky read-only summary beside it.
+   `minmax(0, 1fr)` rather than `1fr`: a grid track's automatic minimum is
+   min-content, and the question grid and long pubkey strings inside this
+   column would hold the track open wider than the page, so the row would
+   overflow instead of the column shrinking.
+
+   The 1100px step is where it collapses. Above it the app has 764px of
+   content at minimum (the sidebar is outside `.app`, which then takes
+   40px of padding a side) -- taking 280px for the panel would leave the
+   form under 470px, narrower than the question cards it holds. */
+.create-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  gap: 20px;
+  align-items: start;
+}
+
+.create-main {
+  min-width: 0;
+}
+
+@media (max-width: 1100px) {
+  .create-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.exam-summary {
+  position: sticky;
+  /* Clears the sticky topbar (z-index 25) rather than sliding under it. */
+  top: 76px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Below the collapse it is an ordinary card in the flow -- sticking a
+   full-width block to the top of a phone viewport would cover the form
+   it describes. */
+@media (max-width: 1100px) {
+  .exam-summary {
+    position: static;
+  }
+}
+
+.exam-summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-tight);
+}
+
+.exam-summary-head h3 {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 650;
+}
+
+.exam-summary-list {
+  margin: 0;
+  display: grid;
+  gap: 8px;
+  font-size: 0.78rem;
+}
+
+/* Caption over value, not side by side: the values here are free text (a
+   test name runs to 80 characters) and a two-column dl in a 280px panel
+   would give each of them about 140px. */
+.exam-summary-list > div {
+  display: grid;
+  gap: 1px;
+}
+
+.exam-summary-list dt {
+  color: var(--text-faint);
+  font-size: 0.72rem;
+}
+
+.exam-summary-list dd {
+  margin: 0;
+  color: var(--text);
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+
+.exam-summary-list dd.is-empty {
+  color: var(--text-faint);
+  font-weight: 400;
+}
+
+.exam-summary-ready {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+
+.exam-summary-ready .hint {
+  margin: 0 0 6px;
+}
+
+.exam-summary-ready ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.exam-summary-ready li {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px;
+  align-items: start;
+}
+
+.exam-summary-ready li svg {
+  color: var(--warning);
+  margin-top: 2px;
+}
+
+.exam-summary-ok {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--success-ink);
+}
+
 /* Topic and Source PDF side by side, 70/30 (AiQuestionPanel). `7fr 3fr`
    rather than percentages so the 20px gap comes out of the row rather
    than forcing it past 100% and overflowing.
