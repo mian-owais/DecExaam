@@ -6947,6 +6947,17 @@ textarea.test-name-input {
   margin: 0;
 }
 
+/* Holds the counter at the right edge when it is the only thing in the
+   row. .field-foot is `space-between`, which right-aligned it only while
+   a hint occupied the left; alone, it fell back to the start. `auto`
+   pushes it right either way, so this survives a hint coming back.
+   Scoped to .field-foot rather than set on .field-counter because the
+   rule above is (0,2,0) and later in the file -- a bare class loses to it
+   and the declaration does nothing, which is what happened first. */
+.field-foot .field-counter {
+  margin-left: auto;
+}
+
 .signers-input {
   font-family: var(--font-mono);
   font-size: 0.8rem;

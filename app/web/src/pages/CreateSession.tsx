@@ -329,7 +329,6 @@ export default function CreateSession() {
       <section className="card">
         <header className="form-head">
           <h2>Create test</h2>
-          <p className="hint">Configure your examination and security settings.</p>
         </header>
 
         <div className="form-section">
@@ -354,12 +353,8 @@ export default function CreateSession() {
                 onChange={(e) => setSessionName(e.target.value.replace(/[\r\n]+/g, " "))}
                 placeholder="e.g. Grade 10 Midterm \u2014 Physics"
                 maxLength={MAX_SESSION_NAME_LEN}
-                aria-describedby="test-name-help"
               />
               <div className="field-foot">
-                <span className="hint" id="test-name-help">
-                  Give your test a clear name students will recognise.
-                </span>
                 <span className="hint field-counter">
                   {sessionName.length}/{MAX_SESSION_NAME_LEN}
                 </span>
@@ -497,11 +492,7 @@ export default function CreateSession() {
                 />
                 <span className="input-suffix-text">minutes</span>
               </div>
-              {durationValid ? (
-                <span className="hint">
-                  Closes {durationMinutes} {durationMinutes === 1 ? "minute" : "minutes"} after it opens.
-                </span>
-              ) : (
+              {!durationValid && (
                 <span className="reg-field-error" role="alert">
                   Must be at least 1 minute.
                 </span>
@@ -642,9 +633,6 @@ export default function CreateSession() {
             opening {startDate.toLocaleString(undefined, DATE_PREVIEW_FORMAT)} for {durationMinutes}{" "}
             {durationMinutes === 1 ? "minute" : "minutes"}.
           </p>
-        )}
-        {!busy && !canCreate && (
-          <p className="hint">Complete the required fields above to create this test.</p>
         )}
         {status && <p className="hint">This can take a few seconds on a slow connection.</p>}
       </section>
