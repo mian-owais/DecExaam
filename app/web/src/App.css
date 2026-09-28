@@ -6737,6 +6737,13 @@ a.next-test-link:hover .next-test-cta {
   gap: var(--space-tight);
 }
 
+/* The generic `label` rule carries `margin-bottom: 12px`, which stacked on
+   top of this column's own gap and left the button floating ~20px below
+   the textarea it belongs to. The gap alone is the spacing. */
+.field-col > label {
+  margin-bottom: 0;
+}
+
 @media (max-width: 760px) {
   .field-row-2 {
     grid-template-columns: 1fr;
