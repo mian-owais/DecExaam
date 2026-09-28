@@ -6867,6 +6867,12 @@ a.next-test-link:hover .next-test-cta {
     flex: 1 1 auto;
   }
   .input-suffix input {
-    width: 100%;
+    /* Flex-grow, not width:100% -- at 100% the input claimed the whole
+       row and shoved its own "minutes"/"of N signers" suffix off the
+       screen, which is a horizontal scrollbar on a phone. min-width:0
+       lets it actually shrink below its intrinsic size. */
+    width: auto;
+    flex: 1 1 auto;
+    min-width: 0;
   }
 }
