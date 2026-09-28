@@ -70,10 +70,11 @@ export default function ImportQuestionsPanel({
   return (
     <section className="card">
       <h2>Import an existing question bank</h2>
-      <p className="hint">
-        <strong>Type</strong>, <strong>Prompt</strong>, <strong>Correct Answer</strong>, then up to{" "}
-        {MAX_CSV_OPTIONS} option columns.
-      </p>
+      {/* The column list used to sit here as a third line of its own. It
+          said nothing the notes below don't, and nothing the downloaded
+          file's own header row doesn't show the moment it opens -- and
+          this card is paired with a much shorter one, so every line it
+          carries is a line of empty column beside it. */}
       <div className="row wrap" style={{ marginBottom: 12 }}>
         {/* Not disabled at the question limit, unlike the upload beside
             it: wanting the format is independent of having room to use it
@@ -107,9 +108,10 @@ export default function ImportQuestionsPanel({
       <details>
         <summary>CSV format notes</summary>
         <p className="hint">
-          <strong>Type</strong> is mcq or trueFalse. For an mcq row the correct answer is the option's
-          letter (A, B, C...) or its exact text; for a trueFalse row it is True or False, and the option
-          columns stay empty.
+          Columns are <strong>Type</strong>, <strong>Prompt</strong>, <strong>Correct Answer</strong>,
+          then up to {MAX_CSV_OPTIONS} option columns. Type is mcq or trueFalse. For an mcq row the
+          correct answer is the option's letter (A, B, C...) or its exact text; for a trueFalse row it is
+          True or False, and the option columns stay empty.
         </p>
         {/* The one real ambiguity in the format, stated rather than left
             to be discovered: resolveCorrectOption() tries a letter match

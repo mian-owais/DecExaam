@@ -6870,11 +6870,28 @@ a.next-test-link:hover .next-test-cta {
 /* Two cards sharing a row. `align-items: start` so a short card doesn't
    stretch to match a taller neighbour, and the cards keep their own
    margin-bottom so the row spaces itself like any other card below. */
+/* Not an even split, and not top-aligned. Collapsed, the two cards in
+   this row are nothing like the same size: the listing card is a heading
+   and one checkbox (110px measured), the import card is a heading, a
+   button, a file input and a disclosure (219px). An even split with
+   `align-items: start` left the short card stopping ~110px above its
+   neighbour, which is the ragged gap that reads as dead space.
+
+   The wider second column is what lets the import card's button and file
+   input sit on one line instead of wrapping to two, which is most of
+   that height difference; `stretch` then squares off whatever remains,
+   so the row has one bottom edge rather than a step in it. The listing
+   card's own label still fits on one line at the narrower width -- it is
+   the constraint on how far this can go.
+
+   Only the collapsed case uses these columns: ticking the checkbox adds
+   a four-field grid and .card-row-2.is-expanded drops the row to a
+   single column, below. */
 .card-row-2 {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 0.85fr 1.15fr;
   gap: 0 18px;
-  align-items: start;
+  align-items: stretch;
 }
 
 @media (max-width: 900px) {
