@@ -299,14 +299,24 @@ export default function CreateSession() {
     <>
       <section className="card">
         <h2>Create test</h2>
-        <label>
+        <label className="field-wide">
           Test name
-          <input
+          {/* A textarea, not an input, because a test name runs to 80
+              characters and an input cannot wrap -- the end of a long name
+              scrolled out of sight while typing it. Newlines are stripped
+              on the way in: the name is a single-line on-chain string, and
+              pasting a multi-line title should not smuggle one in. */}
+          <textarea
+            className="test-name-input"
+            rows={2}
             value={sessionName}
-            onChange={(e) => setSessionName(e.target.value)}
+            onChange={(e) => setSessionName(e.target.value.replace(/[\r\n]+/g, " "))}
             placeholder="e.g. Grade 10 Midterm -- Physics"
             maxLength={MAX_SESSION_NAME_LEN}
           />
+          <span className="hint field-counter">
+            {sessionName.length}/{MAX_SESSION_NAME_LEN}
+          </span>
         </label>
         <label>
           Signer pubkeys (space/comma/newline separated)
