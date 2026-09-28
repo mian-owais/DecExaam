@@ -82,6 +82,14 @@
 
   --radius-xs: 4px;
   --radius-sm: 8px;
+
+  /* Button metrics, in one place. Every button-like control derives its
+     size from these rather than restating its own, which is how the app
+     ended up with three near-identical text buttons at 0.78rem, 0.8rem
+     and 0.84rem -- visibly the same control, technically three styles. */
+  --btn-font-size: 0.84rem;
+  --btn-padding-y: 8px;
+  --btn-padding-x: 14px;
   --radius-md: 12px;
   --radius-lg: 16px;
 
@@ -406,9 +414,10 @@ h1 a {
   background: transparent;
   border: 1px dashed var(--nav-border);
   color: var(--nav-text-muted);
-  font-size: 0.78rem;
-  padding: 7px 10px;
-  text-transform: capitalize;
+  font-size: var(--btn-font-size);
+  padding: var(--btn-padding-y) var(--btn-padding-x);
+  /* No text-transform: the label is already written as it should read,
+     and `capitalize` would quietly retitle any future one. */
 }
 .sidebar-switch-role:hover {
   color: var(--nav-text);
@@ -560,12 +569,12 @@ h1 a {
   align-items: center;
   gap: 7px;
   height: 34px;
-  padding: 0 12px;
+  padding: 0 var(--btn-padding-x);
   border-radius: var(--radius-sm);
   background: var(--surface);
   border: 1px solid var(--border);
   color: var(--text);
-  font-size: 0.8rem;
+  font-size: var(--btn-font-size);
   font-weight: 600;
   box-shadow: none;
   transition: border-color 0.18s var(--ease), background 0.18s var(--ease), transform 0.18s var(--ease);
@@ -1511,7 +1520,7 @@ samp {
   color: var(--text);
   border: 1px solid var(--border);
   box-shadow: none;
-  padding: 6px;
+  padding: var(--btn-padding-y);
   border-radius: var(--radius-sm);
   display: flex;
 }
@@ -2346,8 +2355,8 @@ button {
   color: white;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
-  padding: 8px 14px;
-  font-size: 0.84rem;
+  padding: var(--btn-padding-y) var(--btn-padding-x);
+  font-size: var(--btn-font-size);
   font-weight: 600;
   font-family: var(--font-sans);
   cursor: pointer;
@@ -2514,10 +2523,20 @@ button.btn-danger:disabled {
    btn-primary/btn-secondary system above. Scoped to the library's own
    class names so this only ever touches that one component. */
 .wallet-adapter-button.wallet-adapter-button-trigger {
+  /* Matched to .wallet-control-connect above, down to the height. These
+     are the same control -- the topbar renders ours, the connect-wallet
+     gate renders the library's -- and on a page showing both (e.g.
+     /create before connecting) they previously read as two different
+     buttons for the same job. */
+  height: 34px;
+  padding: 0 var(--btn-padding-x);
   border-radius: var(--radius-sm);
-  padding: 8px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
   font-family: var(--font-sans);
-  font-size: 0.84rem;
+  font-size: var(--btn-font-size);
+  font-weight: 600;
 }
 
 /* ---------------------------------------------------------------------- */
