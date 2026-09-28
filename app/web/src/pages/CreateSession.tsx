@@ -391,14 +391,9 @@ export default function CreateSession() {
                 required
                 value={signersText}
                 onChange={(e) => setSignersText(e.target.value)}
-                placeholder="paste one or more Solana wallet addresses"
-                aria-describedby="signers-help"
+                placeholder="paste one or more Solana wallet addresses -- separate them with a space, comma or new line"
                 aria-invalid={invalidSigners.length > 0}
               />
-              <span className="hint" id="signers-help">
-                Add the wallets authorized to control this examination. Separate them with a space, comma or
-                new line.
-              </span>
               {invalidSigners.length > 0 && (
                 <span className="reg-field-error" role="alert">
                   Not a valid wallet address: {invalidSigners.slice(0, 2).join(", ")}
