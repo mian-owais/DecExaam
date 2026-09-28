@@ -578,7 +578,12 @@ h1 a {
   height: 34px;
   padding: 0 var(--btn-padding-x);
   border-radius: var(--radius-sm);
-  background: var(--surface);
+  /* --surface-2, not --surface: this is the app's secondary-button
+     surface, the same one .sidebar-switch-role and .log-drawer-close
+     render. Stated explicitly because the library's button resolved
+     --surface to plain white and came out a different colour from ours
+     while nominally sharing this rule. */
+  background: var(--surface-2);
   border: 1px solid var(--border);
   color: var(--text);
   font-size: var(--btn-font-size);
