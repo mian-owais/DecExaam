@@ -142,12 +142,16 @@ export default function AiQuestionPanel({
           {Math.floor(MAX_PDF_BYTES / (1024 * 1024))}MB).
         </p>
       )}
-      {/* Two short controls side by side rather than a full-width row
-          each. The bare <label> rule is flex with space-between, which
-          flings a small select to the far right edge of the card; inside
-          .reg-field the caption sits above its control instead, the same
-          way every field on the Create test form above does. */}
-      <div className="reg-form-grid">
+      {/* Both short controls and the action they feed on one row. The bare
+          <label> rule is flex with space-between, which flings a small
+          select to the far right edge of the card; inside .reg-field the
+          caption sits above its control instead, the same way every field
+          on the Create test form above does.
+          Its own class rather than .reg-form-grid: that grid is a
+          two-equal-columns contract a dozen forms rely on, and this row is
+          two fields plus a content-width button aligned to their inputs
+          -- see .ai-controls. */}
+      <div className="ai-controls">
         <div className="reg-field">
           <label htmlFor="ai-difficulty">Difficulty</label>
           <select
@@ -176,10 +180,10 @@ export default function AiQuestionPanel({
             </span>
           </div>
         </div>
+        <button disabled={busy || remaining <= 0} onClick={handleGenerate}>
+          {busy ? "Generating..." : "Generate"}
+        </button>
       </div>
-      <button disabled={busy || remaining <= 0} onClick={handleGenerate}>
-        {busy ? "Generating..." : "Generate"}
-      </button>
     </section>
   );
 }

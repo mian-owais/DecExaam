@@ -3856,6 +3856,32 @@ ul.log li:first-child {
   grid-column: span 2;
 }
 
+/* Difficulty, Number of questions and Generate on one row (AiQuestionPanel).
+   Not .reg-form-grid: that is a two-equal-columns contract a dozen forms
+   depend on, and this row is two fields plus a button that should take
+   only the width of its own label.
+
+   `align-items: end` is the part that makes it read as one row: the two
+   fields are a caption stacked over a control and the button is just a
+   control, so aligning to the row's end puts the button on the inputs'
+   line instead of floating level with the captions above them. */
+.ai-controls {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 14px 20px;
+  align-items: end;
+}
+
+/* Same 900px step .reg-form-grid takes, and for the same reason -- below
+   it the sidebar has just gone off-canvas and two fields plus a button
+   no longer have the width to sit side by side. The button goes full
+   width rather than stranding itself in a narrow column. */
+@media (max-width: 900px) {
+  .ai-controls {
+    grid-template-columns: 1fr;
+  }
+}
+
 .reg-field label {
   display: block;
   margin: 0;
