@@ -103,6 +103,11 @@ export default function AiQuestionPanel({
           placeholder="paste your free API key"
         />
       </label>
+      {/* Topic and its optional PDF side by side, 70/30 -- see
+          .ai-source-row. They are the same decision (what the questions
+          are drawn from), and a topic needs the room to be typed in while
+          a file button needs only its own width. */}
+      <div className="ai-source-row">
       <label>
         Topic{pdfFile ? " (optional -- narrows focus within the PDF)" : ""}
         <textarea
@@ -136,6 +141,7 @@ export default function AiQuestionPanel({
           )}
         </div>
       </label>
+      </div>
       {pdfFile && (
         <p className="hint" style={{ marginTop: -8 }}>
           Questions will be grounded in this document's actual content instead of a generic topic (max{" "}
