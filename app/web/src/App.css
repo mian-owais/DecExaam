@@ -6740,16 +6740,32 @@ a.next-test-link:hover .next-test-cta {
   border-top: 1px solid var(--border);
 }
 
+/* Sentence case, not the uppercase eyebrow the other ~15 small labels in
+   this file use. That treatment is for a two-word label sitting on a
+   value -- "Status", "Time left", "Score". These are real <h3> headings
+   whose text runs to 17 and 18 characters, and a long all-caps run is
+   measurably slower to read.
+   Dropping the caps means the tracking goes too (0.03em exists to keep
+   uppercase legible and reads as loose at sentence case), and the size
+   moves up to the --text-sm token, since caps were carrying part of the
+   "this is a group heading" signal.
+
+   The colour has to come up with it. Muted was fine under caps -- that
+   read as a different kind of thing rather than a lesser one -- but in
+   sentence case it left the heading (--text-muted) lighter than the
+   field labels directly beneath it (--text), inverting the hierarchy
+   against its own children. At --text the ladder is monotonic in all
+   three axes: h2 14.8px/650, this 13.3px/650, label 12.8px/600, hint
+   12.1px/400. Size and weight carry the rank; nothing is demoted by
+   colour. */
 .form-section-title {
   display: flex;
   align-items: center;
   gap: 7px;
   margin: 0 0 12px;
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
   font-weight: 650;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  color: var(--text-muted);
+  color: var(--text);
 }
 
 /* Helper text and the character counter on one line under a field, so the
