@@ -299,6 +299,10 @@ export default function CreateSession() {
     <>
       <section className="card">
         <h2>Create test</h2>
+        {/* Side by side: both are short, top-of-form fields, and stacking
+            them pushed everything below the fold on a laptop. Collapses to
+            one column on a phone. */}
+        <div className="field-row-2">
         <label className="field-wide">
           Test name
           {/* A textarea, not an input, because a test name runs to 80
@@ -318,7 +322,7 @@ export default function CreateSession() {
             {sessionName.length}/{MAX_SESSION_NAME_LEN}
           </span>
         </label>
-        <label>
+        <label className="field-wide">
           Signer pubkeys (space/comma/newline separated)
           <textarea
             rows={3}
@@ -327,6 +331,7 @@ export default function CreateSession() {
             placeholder="paste one or more Solana pubkeys"
           />
         </label>
+        </div>
         <button
           type="button"
           disabled={!publicKey}

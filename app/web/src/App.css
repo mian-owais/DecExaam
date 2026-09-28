@@ -6687,9 +6687,9 @@ a.next-test-link:hover .next-test-cta {
    generic control width, sized for pubkeys and numbers in a toolbar row),
    so an 80-character name scrolled sideways out of view as it was typed. */
 .test-name-input {
-  width: 50%;
-  min-width: 260px;
-  max-width: 100%;
+  /* 100%, not 50%: the two-column row below is what makes this field half
+     the card now. Setting both would halve it twice. */
+  width: 100%;
   /* The generic textarea rule is monospace, for pubkeys and CSV. A test
      name is natural language, same reasoning as the question-prompt
      override above. */
@@ -6706,5 +6706,28 @@ a.next-test-link:hover .next-test-cta {
   .test-name-input {
     width: 100%;
     min-width: 0;
+  }
+}
+
+/* Two short fields side by side at the top of a form. Stacked, they pushed
+   everything below them off a laptop screen before the creator had typed
+   anything. `align-items: start` so the shorter field doesn't stretch to
+   match the taller one's rows. */
+.field-row-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-tight) 16px;
+  align-items: start;
+}
+
+/* The generic `label` rule is `width: max-content`, which in a grid cell
+   collapses to the text width instead of filling the column. */
+.field-row-2 > label {
+  width: 100%;
+}
+
+@media (max-width: 760px) {
+  .field-row-2 {
+    grid-template-columns: 1fr;
   }
 }
