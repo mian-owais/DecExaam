@@ -335,9 +335,20 @@ export default function CreateSession() {
               <input id="listing-org" autoComplete="organization" value={listOrgName} onChange={(e) => setListOrgName(e.target.value)} placeholder="e.g. Springfield High School" />
             </div>
             <div className="reg-field">
-              <label htmlFor="test-name">
-                Test name<span className="required-mark" aria-hidden="true">*</span>
-              </label>
+              {/* Counter on the caption's line, not under the field. Below
+                  it, it cost a 19px row plus the 6px lead-in to it, and
+                  the whole 25px landed between this row and Description
+                  -- it also made this field taller than the creator field
+                  beside it, for a number nobody reads until they are near
+                  the limit. */}
+              <div className="field-head">
+                <label htmlFor="test-name">
+                  Test name<span className="required-mark" aria-hidden="true">*</span>
+                </label>
+                <span className="hint field-counter">
+                  {sessionName.length}/{MAX_SESSION_NAME_LEN}
+                </span>
+              </div>
               {/* A textarea, not an input, because a test name runs to 80
                   characters and an input cannot wrap -- the end of a long
                   name scrolled out of sight while typing it. Newlines are
@@ -354,11 +365,6 @@ export default function CreateSession() {
                 placeholder="e.g. Grade 10 Midterm \u2014 Physics"
                 maxLength={MAX_SESSION_NAME_LEN}
               />
-              <div className="field-foot">
-                <span className="hint field-counter">
-                  {sessionName.length}/{MAX_SESSION_NAME_LEN}
-                </span>
-              </div>
             </div>
             <div className="reg-field span-2">
               <label htmlFor="listing-description">Description</label>

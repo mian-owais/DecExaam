@@ -6934,27 +6934,29 @@ textarea.test-name-input {
   color: var(--text);
 }
 
-/* Helper text and the character counter on one line under a field, so the
-   counter doesn't need its own row. */
-.field-foot {
+/* The caption and the character counter on one line above a field, so
+   the counter doesn't need a row of its own. It used to sit under the
+   field (.field-foot); there it cost 25px between its row and the next,
+   and made its field taller than the one beside it. */
+.field-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
 }
 
-.field-foot .hint {
+.field-head .hint {
   margin: 0;
 }
 
 /* Holds the counter at the right edge when it is the only thing in the
-   row. .field-foot is `space-between`, which right-aligned it only while
-   a hint occupied the left; alone, it fell back to the start. `auto`
-   pushes it right either way, so this survives a hint coming back.
-   Scoped to .field-foot rather than set on .field-counter because the
-   rule above is (0,2,0) and later in the file -- a bare class loses to it
-   and the declaration does nothing, which is what happened first. */
-.field-foot .field-counter {
+   row. .field-head is `space-between`, which right-aligns it against the
+   caption; with nothing on the left it would fall back to the start.
+   `auto` pushes it right either way. Scoped to .field-head rather than
+   set on .field-counter because the rule above is (0,2,0) and later in
+   the file -- a bare class loses to it and the declaration does nothing,
+   which is what happened first. */
+.field-head .field-counter {
   margin-left: auto;
 }
 
