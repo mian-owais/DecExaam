@@ -6810,6 +6810,20 @@ a.next-test-link:hover .next-test-cta {
   font-size: 0.8rem;
 }
 
+/* A helper button inside a field column sits at its natural width.
+   .reg-field is a stretch-aligned flex column, so without this the
+   "+ Add my wallet" button spanned the entire column and read as a
+   second, heavier input rather than a small action. */
+.reg-field > button {
+  align-self: flex-start;
+}
+
+@media (max-width: 760px) {
+  .reg-field > button {
+    align-self: stretch;
+  }
+}
+
 /* A unit that belongs to the number beside it ("30 minutes", "1 of 3
    signers") rather than floating as separate text. */
 .input-suffix {
