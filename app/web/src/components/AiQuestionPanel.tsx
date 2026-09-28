@@ -85,14 +85,21 @@ export default function AiQuestionPanel({
   return (
     <section className="card">
       <h2>Generate questions with AI</h2>
+      {/* Four things have to survive any trimming here: that this is
+          optional, that the key goes browser-to-Google and not through us
+          (the creator is being asked to paste a credential), where to get
+          one, and that the output is multiple-choice only. The rest --
+          that generated questions are editable -- the cards below
+          demonstrate on their own, so it gets a clause rather than a
+          sentence. */}
       <p className="hint">
-        Optional. Uses your own free Gemini API key, sent directly from your browser to Google -- it's never seen
-        by DecExam. Get one at{" "}
+        Optional. Uses your own free Gemini key, sent from your browser straight to Google -- never seen by
+        DecExam. Get one at{" "}
         <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">
           aistudio.google.com/apikey
         </a>
-        . Generates multiple-choice questions -- add any true/false ones yourself. Generated questions land in the list below
-        with everything else, fully editable -- review, edit, or remove any of them before creating the test.
+        . Multiple-choice only; add any true/false questions yourself. Generated questions appear below,
+        fully editable before you create the test.
       </p>
       <label>
         Gemini API key
