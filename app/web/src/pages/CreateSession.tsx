@@ -395,19 +395,6 @@ export default function CreateSession() {
                 aria-describedby="signers-help"
                 aria-invalid={invalidSigners.length > 0}
               />
-              {/* Beside the label, not inside it: a <button> within a
-                  <label> makes the label's click-forwarding fight the
-                  button's own activation. */}
-              <button
-                type="button"
-                className="btn-secondary"
-                disabled={!publicKey}
-                onClick={() =>
-                  setSignersText((t) => (publicKey ? `${t}${t.trim() ? "\n" : ""}${publicKey.toBase58()}` : t))
-                }
-              >
-                + Add my wallet
-              </button>
               <span className="hint" id="signers-help">
                 Add the wallets authorized to control this examination. Separate them with a space, comma or
                 new line.
@@ -425,30 +412,6 @@ export default function CreateSession() {
               )}
             </div>
 
-            <div className="reg-field">
-              <label htmlFor="threshold">Signature threshold</label>
-              <div className="input-suffix">
-                <input
-                  id="threshold"
-                  type="number"
-                  min={1}
-                  max={Math.max(signerCount, 1)}
-                  value={threshold}
-                  onChange={(e) => setThreshold(Number(e.target.value))}
-                  aria-describedby="threshold-help"
-                  aria-invalid={signerCount > 0 && !thresholdValid}
-                />
-                <span className="input-suffix-text">of {signerCount || 1} signers</span>
-              </div>
-              <span className="hint" id="threshold-help">
-                Number of signers required to authorize the exam.
-              </span>
-              {signerCount > 0 && !thresholdValid && (
-                <span className="reg-field-error" role="alert">
-                  Must be between 1 and {signerCount}.
-                </span>
-              )}
-            </div>
           </div>
           <p className={`security-status ${securityReady ? "ready" : ""}`}>
             <Icon name={securityReady ? "check" : "info"} size={14} aria-hidden="true" />
@@ -488,33 +451,80 @@ export default function CreateSession() {
               )}
             </div>
 
-            <div className="reg-field">
-              <label htmlFor="duration">
-                Exam duration<span className="required-mark" aria-hidden="true">*</span>
-              </label>
-              <div className="input-suffix">
-                <input
-                  id="duration"
-                  type="number"
-                  min={1}
-                  value={durationMinutes}
-                  onChange={(e) => setDurationMinutes(Number(e.target.value))}
-                  aria-invalid={!durationValid}
-                />
-                <span className="input-suffix-text">minutes</span>
-              </div>
-              {durationValid ? (
-                <span className="hint">
-                  Closes {durationMinutes} {durationMinutes === 1 ? "minute" : "minutes"} after it opens.
-                </span>
-              ) : (
-                <span className="reg-field-error" role="alert">
-                  Must be at least 1 minute.
-                </span>
-              )}
-            </div>
           </div>
         </div>
+        </div>
+
+        {/* One row, left to right: add-my-wallet, the threshold it
+            feeds, and the duration. All three are single compact
+            controls that each had a grid cell of their own before, two
+            of them in different sections. See .form-controls-row --
+            `align-items: end` is what lines the unlabelled button up
+            with the two inputs rather than with their captions. */}
+        <div className="form-controls-row">
+          {/* Was inside the signers field, where it sat under the
+              textarea it appends to. It keeps that job -- it is first in
+              this row for the same reason, reading left to right into
+              the threshold it feeds. */}
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={!publicKey}
+            onClick={() =>
+              setSignersText((t) => (publicKey ? `${t}${t.trim() ? "\n" : ""}${publicKey.toBase58()}` : t))
+            }
+          >
+            + Add my wallet
+          </button>
+          <div className="reg-field">
+            <label htmlFor="threshold">Signature threshold</label>
+            <div className="input-suffix">
+              <input
+                id="threshold"
+                type="number"
+                min={1}
+                max={Math.max(signerCount, 1)}
+                value={threshold}
+                onChange={(e) => setThreshold(Number(e.target.value))}
+                aria-describedby="threshold-help"
+                aria-invalid={signerCount > 0 && !thresholdValid}
+              />
+              <span className="input-suffix-text">of {signerCount || 1} signers</span>
+            </div>
+            <span className="hint" id="threshold-help">
+              Number of signers required to authorize the exam.
+            </span>
+            {signerCount > 0 && !thresholdValid && (
+              <span className="reg-field-error" role="alert">
+                Must be between 1 and {signerCount}.
+              </span>
+            )}
+          </div>
+          <div className="reg-field">
+            <label htmlFor="duration">
+              Exam duration<span className="required-mark" aria-hidden="true">*</span>
+            </label>
+            <div className="input-suffix">
+              <input
+                id="duration"
+                type="number"
+                min={1}
+                value={durationMinutes}
+                onChange={(e) => setDurationMinutes(Number(e.target.value))}
+                aria-invalid={!durationValid}
+              />
+              <span className="input-suffix-text">minutes</span>
+            </div>
+            {durationValid ? (
+              <span className="hint">
+                Closes {durationMinutes} {durationMinutes === 1 ? "minute" : "minutes"} after it opens.
+              </span>
+            ) : (
+              <span className="reg-field-error" role="alert">
+                Must be at least 1 minute.
+              </span>
+            )}
+          </div>
         </div>
       </section>
 
