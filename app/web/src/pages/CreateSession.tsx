@@ -513,11 +513,6 @@ export default function CreateSession() {
 
       <section className="card">
         <h2>Test listing details</h2>
-        <p className="hint">
-          Optional -- fill this in to let students browse and request to join this test themselves from their
-          student dashboard, alongside directly registering them yourself. Registration stays open until the
-          scheduled start above, then closes automatically.
-        </p>
         <label>
           <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <input type="checkbox" checked={publishListing} onChange={(e) => setPublishListing(e.target.checked)} />
