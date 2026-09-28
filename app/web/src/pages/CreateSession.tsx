@@ -7,7 +7,6 @@ import Icon from "../components/Icon";
 import QuestionEditor, { Draft, newDraft } from "../components/QuestionEditor";
 import AiQuestionPanel from "../components/AiQuestionPanel";
 import ImportQuestionsPanel from "../components/ImportQuestionsPanel";
-import ExamSummary from "../components/ExamSummary";
 import { useLog } from "../log";
 import { saveAnswerKey } from "../answerKeyStore";
 import { savePaperKey } from "../paperKeyStore";
@@ -325,21 +324,8 @@ export default function CreateSession() {
   const durationValid = Number.isFinite(durationMinutes) && durationMinutes >= 1;
   const canCreate = nameValid && securityReady && startDateValid && durationValid;
 
-  // Same four conditions `canCreate` is built from, named for the summary
-  // panel. Derived from the identical expressions rather than restated, so
-  // the list can never say "ready" while the button stays disabled.
-  const readiness = [
-    { label: "Give the test a name", done: nameValid },
-    { label: "Add at least one valid signer", done: signerCount > 0 && invalidSigners.length === 0 },
-    { label: "Set a threshold within the signer count", done: thresholdValid },
-    { label: "Set a start time in the future", done: startDateValid },
-    { label: "Set a duration of at least 1 minute", done: durationValid },
-  ];
-
   return (
     <>
-      <div className="create-layout">
-      <div className="create-main">
       <section className="card">
         <header className="form-head">
           <h2>Create test</h2>
@@ -573,34 +559,7 @@ export default function CreateSession() {
 
       <ImportQuestionsPanel existingCount={drafts.length} onImported={(gen) => setDrafts((ds) => [...ds, ...gen])} />
       </div>
-      </div>
 
-      {/* Second column, and last in the DOM on purpose: it is a read-only
-          reflection of the form, so a screen reader and a keyboard user
-          both reach the fields they have to fill before the panel
-          describing them. Below 1100px .create-layout drops to one column
-          and it lands here, under the form, which is the right order
-          there too. */}
-      <ExamSummary
-        name={sessionName}
-        questionCount={drafts.length}
-        durationMinutes={durationMinutes}
-        startDateTime={startDateTime}
-        signerCount={signerCount}
-        threshold={threshold}
-        listed={publishListing}
-        readiness={readiness}
-      />
-      </div>
-
-      {/* Outside .create-layout deliberately. Pairing the summary with the
-          question list as well would have cost that list its second
-          column: .question-grid needs 818px for two tracks, and the
-          panel's 280px leaves only 644px at a 1280px window and 804px at
-          1440px -- so the sidebar would have undone the two-column
-          question layout at every width below about 1920px. Measured. The
-          summary belongs beside the form it reflects; the questions get
-          the full width back here. */}
       <h2>Questions</h2>
       <AiQuestionPanel existingCount={drafts.length} onGenerated={(gen) => setDrafts((ds) => [...ds, ...gen])} />
       {drafts.length > 0 && (
