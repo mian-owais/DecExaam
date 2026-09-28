@@ -124,8 +124,6 @@ export default function CreateSession() {
   // api/tests/[pda]/requests.ts).
   const [listOrgName, setListOrgName] = useState("");
   const [listDescription, setListDescription] = useState("");
-  const [listEligibility, setListEligibility] = useState("");
-  const [listSeats, setListSeats] = useState("");
   const [listAllowCancel, setListAllowCancel] = useState(true);
   const [publishListing, setPublishListing] = useState(false);
 
@@ -289,8 +287,6 @@ export default function CreateSession() {
             title: trimmedName,
             creatorOrgName: listOrgName.trim() || undefined,
             description: listDescription.trim() || undefined,
-            eligibility: listEligibility.trim() || undefined,
-            capacitySeats: listSeats.trim() ? Number(listSeats) : null,
             allowCancellation: listAllowCancel,
           });
         } catch (err) {
@@ -521,21 +517,17 @@ export default function CreateSession() {
         </label>
         {publishListing && (
           <div className="reg-form-grid">
-            <div className="reg-field">
+            {/* span-2 now that Available seats no longer occupies the cell
+                beside it -- left at one column it sat in a half-width
+                track with an empty one next to it, under a Description
+                that spans the row. */}
+            <div className="reg-field span-2">
               <label htmlFor="listing-org">Test creator / organization</label>
               <input id="listing-org" autoComplete="organization" value={listOrgName} onChange={(e) => setListOrgName(e.target.value)} placeholder="e.g. Springfield High School" />
-            </div>
-            <div className="reg-field">
-              <label htmlFor="listing-seats">Available seats</label>
-              <input id="listing-seats" type="number" min={0} value={listSeats} onChange={(e) => setListSeats(e.target.value)} placeholder="leave blank for unlimited" />
             </div>
             <div className="reg-field span-2">
               <label htmlFor="listing-description">Description</label>
               <textarea id="listing-description" value={listDescription} onChange={(e) => setListDescription(e.target.value)} />
-            </div>
-            <div className="reg-field span-2">
-              <label>Eligibility requirements</label>
-              <textarea value={listEligibility} onChange={(e) => setListEligibility(e.target.value)} />
             </div>
           </div>
         )}
