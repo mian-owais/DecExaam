@@ -122,3 +122,32 @@ test("the downloaded template itself parses back with nothing skipped", () => {
   assert.equal(drafts[0].question.type, "mcq");
   assert.equal(drafts[1].question.type, "trueFalse");
 });
+
+test("the template offers exactly MAX_CSV_OPTIONS option columns", () => {
+  // ImportQuestionsPanel.tsx tells the creator, in so many words, that
+  // they get "up to MAX_CSV_OPTIONS option columns". Raising that
+  // constant is described in questionCsv.ts as a one-line change, which
+  // is exactly the edit that would leave the promise and the file
+  // disagreeing -- so the two are pinned together here.
+  const header = buildQuestionCsvTemplate().replace(/^\uFEFF/, "").split("\r\n")[0].split(",");
+  assert.deepEqual(header.slice(0, 3), ["Type", "Prompt", "Correct Answer"]);
+  assert.equal(header.length - 3, MAX_CSV_OPTIONS);
+  assert.deepEqual(
+    header.slice(3),
+    Array.from({ length: MAX_CSV_OPTIONS }, (_, i) => `Option ${i + 1}`)
+  );
+});
+
+test("the template's worked mcq row demonstrates the letter it documents", () => {
+  // The example row is the format spec most creators will actually read:
+  // they copy it and edit in place. If its "B" ever stopped selecting the
+  // second option, the file would be teaching the wrong thing while the
+  // round-trip test above still passed.
+  const { drafts } = questionsFromCsv(buildQuestionCsvTemplate());
+  const mcq = drafts[0];
+  assert.equal(mcq.question.type, "mcq");
+  assert.equal(mcq.answerKey.type, "mcq");
+  if (mcq.question.type !== "mcq" || mcq.answerKey.type !== "mcq") return;
+  assert.equal(mcq.answerKey.correctOptionIndex, 1, "\"B\" is the second option");
+  assert.equal(mcq.question.options[mcq.answerKey.correctOptionIndex], "Paris");
+});

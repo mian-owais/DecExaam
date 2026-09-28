@@ -53,8 +53,10 @@ function parseBoolean(raw: string): boolean | null {
  * literal text) without a translation step. Letter match is tried first:
  * a genuine option whose entire text happens to be a single letter (e.g.
  * a grading-scale question with options "A"/"B"/"C") is a real but rare
- * ambiguity, documented in the template's own instructions rather than
- * silently guessed at.
+ * ambiguity, called out in ImportQuestionsPanel.tsx's format notes
+ * rather than silently guessed at. Not in the template file itself: a
+ * note row there would come back through questionsFromCsv on re-upload
+ * as a skipped row with a complaint about its type.
  */
 function resolveCorrectOption(correctRaw: string, options: string[]): number | null {
   const correct = correctRaw.trim();

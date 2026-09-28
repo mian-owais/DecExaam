@@ -1,7 +1,8 @@
 import { useLog } from "../log";
 import { describeError } from "../solana";
 import { MAX_QUESTIONS } from "../questionTypes";
-import { questionsFromCsv } from "../questionCsv";
+import { MAX_CSV_OPTIONS, buildQuestionCsvTemplate, questionsFromCsv } from "../questionCsv";
+import { downloadBlob } from "../certificateImage";
 import type { Draft } from "./QuestionEditor";
 
 /**
@@ -13,6 +14,12 @@ import type { Draft } from "./QuestionEditor";
  *
  * Deliberately no busy/loading state: parsing a CSV is synchronous and
  * effectively instant, unlike the AI panel's network round-trip.
+ *
+ * Template first, then upload -- the same order RegisterStudents.tsx
+ * offers for its student list, and for the same reason: the parser
+ * accepts a fixed set of columns, and nothing on a bare file input tells
+ * a creator what those are. Handing them a file that already parses is
+ * more reliable than describing the format and hoping.
  */
 export default function ImportQuestionsPanel({
   existingCount,
@@ -23,6 +30,13 @@ export default function ImportQuestionsPanel({
 }) {
   const { log } = useLog();
   const remaining = Math.max(MAX_QUESTIONS - existingCount, 0);
+
+  const handleDownloadTemplate = () => {
+    downloadBlob(
+      new Blob([buildQuestionCsvTemplate()], { type: "text/csv;charset=utf-8;" }),
+      "decexam-question-bank.csv"
+    );
+  };
 
   const handleUploadCsv = async (file: File) => {
     try {
@@ -56,18 +70,56 @@ export default function ImportQuestionsPanel({
   return (
     <section className="card">
       <h2>Import an existing question bank</h2>
+      <p className="hint">
+        <strong>Type</strong>, <strong>Prompt</strong>, <strong>Correct Answer</strong>, then up to{" "}
+        {MAX_CSV_OPTIONS} option columns.
+      </p>
       <div className="row wrap" style={{ marginBottom: 12 }}>
-        <input
-          type="file"
-          accept=".csv,text/csv"
-          disabled={remaining <= 0}
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            if (file) handleUploadCsv(file);
-            e.target.value = "";
-          }}
-        />
+        {/* Not disabled at the question limit, unlike the upload beside
+            it: wanting the format is independent of having room to use it
+            on this particular test. */}
+        <button type="button" onClick={handleDownloadTemplate}>
+          Download question template (CSV)
+        </button>
+        <label className="row" style={{ marginBottom: 0 }}>
+          <span className="hint" style={{ margin: 0 }}>
+            or upload a filled-in one:
+          </span>
+          <input
+            type="file"
+            accept=".csv,text/csv"
+            disabled={remaining <= 0}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) handleUploadCsv(file);
+              e.target.value = "";
+            }}
+          />
+        </label>
       </div>
+      {/* Folded away rather than printed in full. This card is paired
+          with the listing card in a .card-row-2, and spelling the rules
+          out inline made it ~330px against that card's 110px -- a 220px
+          hole in the column beside it, the same defect .card-row-2's
+          is-expanded modifier exists to avoid. Collapsed, this is one
+          line, and the rules are still one click from the button they
+          describe. */}
+      <details>
+        <summary>CSV format notes</summary>
+        <p className="hint">
+          <strong>Type</strong> is mcq or trueFalse. For an mcq row the correct answer is the option's
+          letter (A, B, C...) or its exact text; for a trueFalse row it is True or False, and the option
+          columns stay empty.
+        </p>
+        {/* The one real ambiguity in the format, stated rather than left
+            to be discovered: resolveCorrectOption() tries a letter match
+            before a text match, so a single-character option resolves as
+            a position. */}
+        <p className="hint">
+          If an option's entire text is a single letter, give the correct answer as that option's
+          position -- a one-character answer is always read as a letter, never as the text.
+        </p>
+      </details>
     </section>
   );
 }
