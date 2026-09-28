@@ -124,7 +124,6 @@ export default function CreateSession() {
   // api/tests/[pda]/requests.ts).
   const [listOrgName, setListOrgName] = useState("");
   const [listDescription, setListDescription] = useState("");
-  const [listAllowCancel, setListAllowCancel] = useState(true);
 
   const startDate = startDateTime ? new Date(startDateTime) : null;
   const startDateValid = !!startDate && !Number.isNaN(startDate.getTime());
@@ -286,7 +285,10 @@ export default function CreateSession() {
           title: trimmedName,
           creatorOrgName: listOrgName.trim() || undefined,
           description: listDescription.trim() || undefined,
-          allowCancellation: listAllowCancel,
+          // The checkbox that set this went with the Test listing details
+          // card; true was its default, so listings keep the behaviour
+          // they had rather than silently losing it.
+          allowCancellation: true,
         });
       } catch (err) {
         log(`error: test created, but publishing its listing failed -- students can still be registered directly -- ${describeError(err)}`);
@@ -328,7 +330,11 @@ export default function CreateSession() {
         <div className="form-section">
           <h3 className="form-section-title">Basic information</h3>
           <div className="reg-form-grid">
-            <div className="reg-field span-2">
+            <div className="reg-field">
+              <label htmlFor="listing-org">Test creator / organization</label>
+              <input id="listing-org" autoComplete="organization" value={listOrgName} onChange={(e) => setListOrgName(e.target.value)} placeholder="e.g. Springfield High School" />
+            </div>
+            <div className="reg-field">
               <label htmlFor="test-name">
                 Test name<span className="required-mark" aria-hidden="true">*</span>
               </label>
@@ -353,6 +359,10 @@ export default function CreateSession() {
                   {sessionName.length}/{MAX_SESSION_NAME_LEN}
                 </span>
               </div>
+            </div>
+            <div className="reg-field span-2">
+              <label htmlFor="listing-description">Description</label>
+              <textarea id="listing-description" value={listDescription} onChange={(e) => setListDescription(e.target.value)} />
             </div>
           </div>
         </div>
@@ -500,36 +510,7 @@ export default function CreateSession() {
       {/* Two sparse cards side by side rather than stacked -- both are a
           heading and one control, and stacked they pushed the question
           editors a screen further down. */}
-      {/* Paired rather than stacked. The listing card is now always at
-          its full height, and .card-row-2 stretches both to the taller of
-          them, so this costs one card's height instead of two. */}
-      <div className="card-row-2">
-      <section className="card">
-        <h2>Test listing details</h2>
-          <div className="reg-form-grid">
-            {/* span-2 now that Available seats no longer occupies the cell
-                beside it -- left at one column it sat in a half-width
-                track with an empty one next to it, under a Description
-                that spans the row. */}
-            <div className="reg-field span-2">
-              <label htmlFor="listing-org">Test creator / organization</label>
-              <input id="listing-org" autoComplete="organization" value={listOrgName} onChange={(e) => setListOrgName(e.target.value)} placeholder="e.g. Springfield High School" />
-            </div>
-            <div className="reg-field span-2">
-              <label htmlFor="listing-description">Description</label>
-              <textarea id="listing-description" value={listDescription} onChange={(e) => setListDescription(e.target.value)} />
-            </div>
-          </div>
-          <label style={{ marginTop: 10 }}>
-            <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <input type="checkbox" checked={listAllowCancel} onChange={(e) => setListAllowCancel(e.target.checked)} />
-              Allow students to cancel a pending request themselves
-            </span>
-          </label>
-      </section>
-
       <ImportQuestionsPanel existingCount={drafts.length} onImported={(gen) => setDrafts((ds) => [...ds, ...gen])} />
-      </div>
 
       <h2>Questions</h2>
       <AiQuestionPanel existingCount={drafts.length} onGenerated={(gen) => setDrafts((ds) => [...ds, ...gen])} />

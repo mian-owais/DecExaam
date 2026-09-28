@@ -7047,38 +7047,6 @@ textarea.test-name-input {
 /* Two cards sharing a row. `align-items: start` so a short card doesn't
    stretch to match a taller neighbour, and the cards keep their own
    margin-bottom so the row spaces itself like any other card below. */
-/* Stretch, not `start`. Collapsed, these two cards are nothing like the
-   same size -- the listing card is a heading and one checkbox (110px
-   measured), the import card is a heading, a button, a file input and a
-   disclosure (219px) -- so top-aligning them left the short one stopping
-   ~110px above its neighbour. That step is what read as dead space.
-   Equal heights give the row one bottom edge; measured, the gap goes
-   from 109px to 0.
-
-   A weighted split (0.85fr/1.15fr) was tried here first, on the theory
-   that a wider second column would fit the import card's button and file
-   input on one line and so cut its height. Measured, it did none of
-   that: row height was 208px at 1440/1280/1100 either way, the controls
-   wrapped at every width regardless, and at 1100px the narrower first
-   column pushed the listing card's own label onto a second line. Even
-   columns, and the height came from dropping a redundant line of copy
-   instead.
-
-   Both cards are always at full height now, so stretch is what keeps the
-   row square rather than a modifier switching it to one column. */
-.card-row-2 {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0 18px;
-  align-items: stretch;
-}
-
-@media (max-width: 900px) {
-  .card-row-2 {
-    grid-template-columns: 1fr;
-  }
-}
-
 /* ---------------------------------------------------------------------- */
 /* Create test: question list                                             */
 /* ---------------------------------------------------------------------- */
