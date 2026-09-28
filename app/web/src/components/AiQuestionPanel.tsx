@@ -142,24 +142,41 @@ export default function AiQuestionPanel({
           {Math.floor(MAX_PDF_BYTES / (1024 * 1024))}MB).
         </p>
       )}
-      <label>
-        Difficulty
-        <select value={difficulty} onChange={(e) => setDifficulty(e.target.value as Difficulty)}>
-          <option value="easy">Easy</option>
-          <option value="medium">Medium</option>
-          <option value="hard">Hard</option>
-        </select>
-      </label>
-      <label>
-        Number of questions ({remaining} remaining of {MAX_QUESTIONS})
-        <input
-          type="number"
-          min={1}
-          max={remaining}
-          value={count}
-          onChange={(e) => setCount(Number(e.target.value))}
-        />
-      </label>
+      {/* Two short controls side by side rather than a full-width row
+          each. The bare <label> rule is flex with space-between, which
+          flings a small select to the far right edge of the card; inside
+          .reg-field the caption sits above its control instead, the same
+          way every field on the Create test form above does. */}
+      <div className="reg-form-grid">
+        <div className="reg-field">
+          <label htmlFor="ai-difficulty">Difficulty</label>
+          <select
+            id="ai-difficulty"
+            value={difficulty}
+            onChange={(e) => setDifficulty(e.target.value as Difficulty)}
+          >
+            <option value="easy">Easy</option>
+            <option value="medium">Medium</option>
+            <option value="hard">Hard</option>
+          </select>
+        </div>
+        <div className="reg-field">
+          <label htmlFor="ai-count">Number of questions</label>
+          <div className="input-suffix">
+            <input
+              id="ai-count"
+              type="number"
+              min={1}
+              max={remaining}
+              value={count}
+              onChange={(e) => setCount(Number(e.target.value))}
+            />
+            <span className="input-suffix-text">
+              {remaining} remaining of {MAX_QUESTIONS}
+            </span>
+          </div>
+        </div>
+      </div>
       <button disabled={busy || remaining <= 0} onClick={handleGenerate}>
         {busy ? "Generating..." : "Generate"}
       </button>

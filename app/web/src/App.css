@@ -6709,46 +6709,6 @@ a.next-test-link:hover .next-test-cta {
   }
 }
 
-/* Two short fields side by side at the top of a form. Stacked, they pushed
-   everything below them off a laptop screen before the creator had typed
-   anything. `align-items: start` so the shorter field doesn't stretch to
-   match the taller one's rows. */
-.field-row-2 {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--space-tight) 16px;
-  align-items: start;
-}
-
-/* The generic `label` rule is `width: max-content`, which in a grid cell
-   collapses to the text width instead of filling the column. */
-.field-row-2 > label,
-.field-row-2 > .field-col {
-  width: 100%;
-}
-
-/* A grid cell holding a field plus a control beneath it. `align-items:
-   flex-start` keeps that control at its natural width rather than
-   stretching it the full column. */
-.field-col {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-tight);
-}
-
-/* The generic `label` rule carries `margin-bottom: 12px`, which stacked on
-   top of this column's own gap and left the button floating ~20px below
-   the textarea it belongs to. The gap alone is the spacing. */
-.field-col > label {
-  margin-bottom: 0;
-}
-
-@media (max-width: 760px) {
-  .field-row-2 {
-    grid-template-columns: 1fr;
-  }
-}
 
 /* ---------------------------------------------------------------------- */
 /* Sectioned form (Create test)                                            */
@@ -6904,5 +6864,88 @@ a.next-test-link:hover .next-test-cta {
 @media (max-width: 900px) {
   .card-row-2 {
     grid-template-columns: 1fr;
+  }
+}
+
+/* ---------------------------------------------------------------------- */
+/* Create test: question list                                             */
+/* ---------------------------------------------------------------------- */
+
+/* Two question cards per row on a wide screen. 120 cards at ~400px each
+   (600px+ with an image) is the entire page, while a full-width card
+   wastes most of a 1080px column.
+
+   Same auto-fit recipe as .tile-grid / .test-card-grid / .quick-action-grid
+   and six others, so this adds no new layout vocabulary and no new
+   breakpoint: the row simply becomes one column when a column would drop
+   below 480px, which is around 980px of content width. */
+.question-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(480px, 100%), 1fr));
+  gap: 0 18px;
+  align-items: start;
+}
+
+/* The option field is capped at 50% of its card, which is right for a
+   full-width card and far too narrow inside a half-width one -- roughly
+   250px, less than the prompt above it. The cap exists to stop a short
+   answer stretching across a wide card; in this grid the column already
+   does that job. */
+.question-grid .answer-input {
+  max-width: 100%;
+}
+
+/* Title, type select and Remove on one row. A grid rather than a flex row
+   on purpose -- see the comment in QuestionEditor.tsx: flex-wrap plus
+   space-between collapses the right-hand items to the left as soon as
+   they wrap, which is exactly what a narrower card would trigger. */
+.question-head {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: var(--space-tight);
+  margin-bottom: var(--space-compact);
+}
+
+@media (max-width: 480px) {
+  /* Below this the three do not fit side by side; the select takes its
+     own line rather than squeezing the other two. */
+  .question-head {
+    grid-template-columns: 1fr auto;
+  }
+  .question-head select {
+    grid-column: 1 / -1;
+  }
+}
+
+/* The listing card grows when its checkbox is ticked (a four-field grid
+   appears), from ~117px to ~414px, against an Import card that stays
+   short -- a 297px hole beside it. Paired while collapsed, full width
+   once expanded. */
+.card-row-2.is-expanded {
+  grid-template-columns: 1fr;
+}
+
+/* The create/add bar follows the page instead of sitting past 120
+   question cards. Same sticky language as .bulk-action-bar (bottom 16px,
+   z-index 20) so the app has one of these, not two.
+
+   The right padding clears .log-fab, which is fixed at right:22px with
+   z-index 40 -- it renders over this bar, so the primary button has to
+   stay out from under it. */
+.create-actions {
+  position: sticky;
+  bottom: 16px;
+  z-index: 20;
+  padding-right: 84px;
+  box-shadow: var(--shadow-pop);
+}
+
+@media (max-width: 640px) {
+  .create-actions {
+    /* The FAB sits above the bar's own buttons at this width, so the
+       reserved lane moves to the bottom instead of the side. */
+    padding-right: 20px;
+    padding-bottom: 64px;
   }
 }

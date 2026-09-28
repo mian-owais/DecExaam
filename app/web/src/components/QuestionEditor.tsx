@@ -58,35 +58,37 @@ export default function QuestionEditor({
 
   return (
     <div className="card">
-      {/* A single two-item row (title left, Remove right) rather than
-          bundling Remove in with the type select on the right: with three
-          items and `flex-wrap`, a too-narrow screen wraps the whole
-          right-hand group onto its own line, and `justify-content:
-          space-between` has nothing left to distribute across a line
-          holding just one group -- both the select and Remove collapse to
-          the left instead of staying right-aligned. Two items on their own
-          row reliably keeps Remove pinned top-right at any width; the type
-          select gets a full-width row of its own below instead. */}
-      <div className="row" style={{ justifyContent: "space-between" }}>
+      {/* Title, type and Remove on one grid row, reclaiming the
+          full-width line the type select used to have to itself.
+          Deliberately a grid, not a flex row: these three were split
+          apart precisely because `flex-wrap` + `justify-content:
+          space-between` collapses the right-hand group to the left as
+          soon as it wraps, and the two-column card this now sits in is
+          narrower, which would have made that worse rather than better.
+          A grid does not wrap, so that failure mode cannot occur; the
+          select drops to its own line only where .question-head says to,
+          on a phone. */}
+      <div className="question-head">
         <label className="row" style={{ gap: 8 }}>
           {onToggleSelect && (
             <input type="checkbox" checked={!!selected} onChange={onToggleSelect} aria-label={`Select question ${index + 1}`} />
           )}
           <strong>Question {index + 1}</strong>
         </label>
-        <button type="button" onClick={onRemove}>
-          Remove
-        </button>
-      </div>
-
-      <div className="row wrap" style={{ marginTop: 10, marginBottom: 12 }}>
-        <select value={question.type} onChange={(e) => setType(e.target.value as QuestionType)}>
+        <select
+          value={question.type}
+          onChange={(e) => setType(e.target.value as QuestionType)}
+          aria-label={`Question ${index + 1} type`}
+        >
           {(Object.keys(TYPE_LABELS) as QuestionType[]).map((t) => (
             <option key={t} value={t}>
               {TYPE_LABELS[t]}
             </option>
           ))}
         </select>
+        <button type="button" onClick={onRemove}>
+          Remove
+        </button>
       </div>
 
       <label>

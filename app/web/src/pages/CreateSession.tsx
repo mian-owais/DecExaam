@@ -514,7 +514,11 @@ export default function CreateSession() {
       {/* Two sparse cards side by side rather than stacked -- both are a
           heading and one control, and stacked they pushed the question
           editors a screen further down. */}
-      <div className="card-row-2">
+      {/* Paired while the listing is collapsed (both cards are a heading
+          and one control), full width once it is ticked -- expanded it
+          grows to ~414px against Import's ~117px, leaving a 297px hole
+          beside it. */}
+      <div className={`card-row-2${publishListing ? " is-expanded" : ""}`}>
       <section className="card">
         <h2>Test listing details</h2>
         <label>
@@ -573,6 +577,11 @@ export default function CreateSession() {
           </button>
         </div>
       )}
+      {/* Two per row on a wide screen. 120 question cards at ~400px each
+          is the whole page, and a full-width card wastes most of its
+          width -- see .question-grid. auto-fit means no media query: it
+          becomes one column when a column would drop below 480px. */}
+      <div className="question-grid">
       {drafts.map((draft, i) => (
         <QuestionEditor
           key={i}
@@ -588,13 +597,14 @@ export default function CreateSession() {
           )}
         />
       ))}
+      </div>
 
       {/* One action bar, not two full `.card`s back to back -- "add a
           question" and "submit the test" are the two closely-related next
           steps here, and each getting its own 20px-padded card (meant for
           content-bearing sections) read as two disconnected, mostly-empty
           boxes. */}
-      <section className="card">
+      <section className="card create-actions">
         <div className="action-bar">
           <div className="row wrap">
             <button type="button" onClick={() => addDraft("mcq")}>
