@@ -90,7 +90,18 @@ export default function CreateSession() {
   const [threshold, setThreshold] = useState(1);
   const [durationMinutes, setDurationMinutes] = useState(30);
   const [startDateTime, setStartDateTime] = useState(() => toDatetimeLocalValue(new Date(Date.now() + 5 * 60 * 1000)));
-  const [saltHex, setSaltHex] = useState(() => randomHex(32));
+  /**
+   * The blinding factor for the answer-key commitment, generated once per
+   * form and never shown.
+   *
+   * It used to be an editable hex field with a "new" button beside it.
+   * Nothing about it is a decision a creator should be asked to make:
+   * 32 random bytes is always the right answer, and a hand-typed value can
+   * only be worse -- a short or guessable salt would let someone brute-
+   * force the committed answer key before it is revealed. No setter, so it
+   * cannot be weakened.
+   */
+  const [saltHex] = useState(() => randomHex(32));
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const ensureTeacherSession = useEnsureTeacherSession();
@@ -374,15 +385,6 @@ export default function CreateSession() {
             value={durationMinutes}
             onChange={(e) => setDurationMinutes(Number(e.target.value))}
           />
-        </label>
-        <label>
-          Salt (hex)
-          <div className="row">
-            <input value={saltHex} onChange={(e) => setSaltHex(e.target.value)} />
-            <button type="button" onClick={() => setSaltHex(randomHex(32))}>
-              new
-            </button>
-          </div>
         </label>
       </section>
 
