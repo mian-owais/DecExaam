@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import * as anchor from "@coral-xyz/anchor";
 import { PublicKey } from "@solana/web3.js";
 import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
+import Icon from "../components/Icon";
 import QuestionEditor, { Draft, newDraft } from "../components/QuestionEditor";
 import AiQuestionPanel from "../components/AiQuestionPanel";
 import ImportQuestionsPanel from "../components/ImportQuestionsPanel";
@@ -306,86 +307,208 @@ export default function CreateSession() {
     }
   };
 
+  // --- Validation, derived rather than stored, so it can never go stale ---
+  const signerTokens = splitTokens(signersText);
+  const invalidSigners = signerTokens.filter((t) => {
+    try {
+      new PublicKey(t);
+      return false;
+    } catch {
+      return true;
+    }
+  });
+  const signerCount = signerTokens.length;
+  const thresholdValid = signerCount > 0 && threshold >= 1 && threshold <= signerCount;
+  const securityReady = signerCount > 0 && invalidSigners.length === 0 && thresholdValid;
+  const nameValid = sessionName.trim().length > 0;
+  const durationValid = Number.isFinite(durationMinutes) && durationMinutes >= 1;
+  const canCreate = nameValid && securityReady && startDateValid && durationValid;
+
   return (
     <>
       <section className="card">
-        <h2>Create test</h2>
-        {/* Side by side: both are short, top-of-form fields, and stacking
-            them pushed everything below the fold on a laptop. Collapses to
-            one column on a phone. */}
-        <div className="field-row-2">
-        <label className="field-wide">
-          Test name
-          {/* A textarea, not an input, because a test name runs to 80
-              characters and an input cannot wrap -- the end of a long name
-              scrolled out of sight while typing it. Newlines are stripped
-              on the way in: the name is a single-line on-chain string, and
-              pasting a multi-line title should not smuggle one in. */}
-          <textarea
-            className="test-name-input"
-            rows={2}
-            value={sessionName}
-            onChange={(e) => setSessionName(e.target.value.replace(/[\r\n]+/g, " "))}
-            placeholder="e.g. Grade 10 Midterm -- Physics"
-            maxLength={MAX_SESSION_NAME_LEN}
-          />
-          <span className="hint field-counter">
-            {sessionName.length}/{MAX_SESSION_NAME_LEN}
-          </span>
-        </label>
-        {/* The button sits beside the label rather than inside it: a
-            <button> within a <label> makes the label's click-forwarding
-            fight the button's own activation. This wrapper owns the grid
-            cell so both stack inside the second column. */}
-        <div className="field-col">
-          <label className="field-wide">
-            Signer pubkeys (space/comma/newline separated)
-            <textarea
-              rows={3}
-              value={signersText}
-              onChange={(e) => setSignersText(e.target.value)}
-              placeholder="paste one or more Solana pubkeys"
-            />
-          </label>
-          <button
-            type="button"
-            className="btn-secondary"
-            disabled={!publicKey}
-            onClick={() =>
-              setSignersText((t) => (publicKey ? `${t}${t.trim() ? "\n" : ""}${publicKey.toBase58()}` : t))
-            }
-          >
-            + add my wallet as a signer
-          </button>
+        <header className="form-head">
+          <h2>Create test</h2>
+          <p className="hint">Configure your examination and security settings.</p>
+        </header>
+
+        <div className="form-section">
+          <h3 className="form-section-title">Basic information</h3>
+          <div className="reg-form-grid">
+            <div className="reg-field span-2">
+              <label htmlFor="test-name">
+                Test name<span className="required-mark" aria-hidden="true">*</span>
+              </label>
+              {/* A textarea, not an input, because a test name runs to 80
+                  characters and an input cannot wrap -- the end of a long
+                  name scrolled out of sight while typing it. Newlines are
+                  stripped on the way in: the name is a single-line
+                  on-chain string, and pasting a multi-line title should
+                  not smuggle one in. */}
+              <textarea
+                id="test-name"
+                className="test-name-input"
+                rows={2}
+                required
+                value={sessionName}
+                onChange={(e) => setSessionName(e.target.value.replace(/[\r\n]+/g, " "))}
+                placeholder="e.g. Grade 10 Midterm \u2014 Physics"
+                maxLength={MAX_SESSION_NAME_LEN}
+                aria-describedby="test-name-help"
+              />
+              <div className="field-foot">
+                <span className="hint" id="test-name-help">
+                  Give your test a clear name students will recognise.
+                </span>
+                <span className="hint field-counter">
+                  {sessionName.length}/{MAX_SESSION_NAME_LEN}
+                </span>
+              </div>
+            </div>
+          </div>
         </div>
+
+        <div className="form-section">
+          <h3 className="form-section-title">
+            <Icon name="shield" size={15} aria-hidden="true" />
+            Security &amp; signers
+          </h3>
+          <div className="reg-form-grid">
+            <div className="reg-field">
+              <label htmlFor="signers">
+                Authorized signers<span className="required-mark" aria-hidden="true">*</span>
+              </label>
+              <textarea
+                id="signers"
+                className="signers-input"
+                rows={3}
+                required
+                value={signersText}
+                onChange={(e) => setSignersText(e.target.value)}
+                placeholder="paste one or more Solana wallet addresses"
+                aria-describedby="signers-help"
+                aria-invalid={invalidSigners.length > 0}
+              />
+              {/* Beside the label, not inside it: a <button> within a
+                  <label> makes the label's click-forwarding fight the
+                  button's own activation. */}
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={!publicKey}
+                onClick={() =>
+                  setSignersText((t) => (publicKey ? `${t}${t.trim() ? "\n" : ""}${publicKey.toBase58()}` : t))
+                }
+              >
+                + Add my wallet
+              </button>
+              <span className="hint" id="signers-help">
+                Add the wallets authorized to control this examination. Separate them with a space, comma or
+                new line.
+              </span>
+              {invalidSigners.length > 0 && (
+                <span className="reg-field-error" role="alert">
+                  Not a valid wallet address: {invalidSigners.slice(0, 2).join(", ")}
+                  {invalidSigners.length > 2 ? ` and ${invalidSigners.length - 2} more` : ""}
+                </span>
+              )}
+              {signerCount > 0 && invalidSigners.length === 0 && (
+                <span className="hint">
+                  {signerCount} separate {signerCount === 1 ? "signer" : "signers"}
+                </span>
+              )}
+            </div>
+
+            <div className="reg-field">
+              <label htmlFor="threshold">Signature threshold</label>
+              <div className="input-suffix">
+                <input
+                  id="threshold"
+                  type="number"
+                  min={1}
+                  max={Math.max(signerCount, 1)}
+                  value={threshold}
+                  onChange={(e) => setThreshold(Number(e.target.value))}
+                  aria-describedby="threshold-help"
+                  aria-invalid={signerCount > 0 && !thresholdValid}
+                />
+                <span className="input-suffix-text">of {signerCount || 1} signers</span>
+              </div>
+              <span className="hint" id="threshold-help">
+                Number of signers required to authorize the exam.
+              </span>
+              {signerCount > 0 && !thresholdValid && (
+                <span className="reg-field-error" role="alert">
+                  Must be between 1 and {signerCount}.
+                </span>
+              )}
+            </div>
+          </div>
+          <p className={`security-status ${securityReady ? "ready" : ""}`}>
+            <Icon name={securityReady ? "check" : "info"} size={14} aria-hidden="true" />
+            {securityReady
+              ? "Security configuration ready"
+              : "Add at least one valid signer wallet to continue"}
+          </p>
         </div>
-        <label>
-          Threshold (of {splitTokens(signersText).length || 1} signers)
-          <input type="number" min={1} value={threshold} onChange={(e) => setThreshold(Number(e.target.value))} />
-        </label>
-        <label>
-          Scheduled start
-          <input
-            type="datetime-local"
-            value={startDateTime}
-            min={toDatetimeLocalValue(new Date())}
-            onChange={(e) => setStartDateTime(e.target.value)}
-          />
-        </label>
-        <p className="hint">
-          {startDateValid && startDate
-            ? `Exam opens ${startDate.toLocaleString(undefined, DATE_PREVIEW_FORMAT)}`
-            : "pick a valid date and time"}
-        </p>
-        <label>
-          Exam duration (minutes)
-          <input
-            type="number"
-            min={1}
-            value={durationMinutes}
-            onChange={(e) => setDurationMinutes(Number(e.target.value))}
-          />
-        </label>
+
+        <div className="form-section">
+          <h3 className="form-section-title">
+            <Icon name="clock" size={15} aria-hidden="true" />
+            Schedule
+          </h3>
+          <div className="reg-form-grid">
+            <div className="reg-field">
+              <label htmlFor="start-at">
+                Scheduled start<span className="required-mark" aria-hidden="true">*</span>
+              </label>
+              <input
+                id="start-at"
+                type="datetime-local"
+                required
+                value={startDateTime}
+                min={toDatetimeLocalValue(new Date())}
+                onChange={(e) => setStartDateTime(e.target.value)}
+                aria-invalid={!startDateValid}
+              />
+              {startDateValid && startDate ? (
+                <span className="hint">
+                  Exam opens {startDate.toLocaleString(undefined, DATE_PREVIEW_FORMAT)}
+                </span>
+              ) : (
+                <span className="reg-field-error" role="alert">
+                  Pick a valid date and time.
+                </span>
+              )}
+            </div>
+
+            <div className="reg-field">
+              <label htmlFor="duration">
+                Exam duration<span className="required-mark" aria-hidden="true">*</span>
+              </label>
+              <div className="input-suffix">
+                <input
+                  id="duration"
+                  type="number"
+                  min={1}
+                  value={durationMinutes}
+                  onChange={(e) => setDurationMinutes(Number(e.target.value))}
+                  aria-invalid={!durationValid}
+                />
+                <span className="input-suffix-text">minutes</span>
+              </div>
+              {durationValid ? (
+                <span className="hint">
+                  Closes {durationMinutes} {durationMinutes === 1 ? "minute" : "minutes"} after it opens.
+                </span>
+              ) : (
+                <span className="reg-field-error" role="alert">
+                  Must be at least 1 minute.
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
       </section>
 
       <section className="card">
@@ -480,10 +603,35 @@ export default function CreateSession() {
               + True/False
             </button>
           </div>
-          <button disabled={busy || !publicKey || !startDateValid || !sessionName.trim()} onClick={handleInitialize}>
-            {status ?? "Initialize test"}
-          </button>
+          <div className="row wrap">
+            <button type="button" className="btn-secondary" disabled={busy} onClick={() => navigate(-1)}>
+              Cancel
+            </button>
+            <button
+              className="btn-primary"
+              disabled={busy || !publicKey || !canCreate}
+              onClick={handleInitialize}
+            >
+              {busy && <span className="btn-spinner" aria-hidden="true" />}
+              {status ?? "Create test"}
+            </button>
+          </div>
         </div>
+        {/* Says what the button is about to do before it is pressed,
+            rather than a modal in the way of every single creation. The
+            schedule is the part worth re-reading -- an exam created with
+            the wrong window cannot be re-opened once it has passed. */}
+        {!busy && canCreate && startDate && (
+          <p className="hint create-summary">
+            <Icon name="info" size={13} aria-hidden="true" />
+            Creates an on-chain test with {drafts.length} {drafts.length === 1 ? "question" : "questions"},
+            opening {startDate.toLocaleString(undefined, DATE_PREVIEW_FORMAT)} for {durationMinutes}{" "}
+            {durationMinutes === 1 ? "minute" : "minutes"}.
+          </p>
+        )}
+        {!busy && !canCreate && (
+          <p className="hint">Complete the required fields above to create this test.</p>
+        )}
         {status && <p className="hint">This can take a few seconds on a slow connection.</p>}
       </section>
     </>

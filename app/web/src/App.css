@@ -6749,3 +6749,124 @@ a.next-test-link:hover .next-test-cta {
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------------------------------------------------------------------- */
+/* Sectioned form (Create test)                                            */
+/* ---------------------------------------------------------------------- */
+
+/* The create form is four decisions in a row -- name it, secure it,
+   schedule it, submit it -- and was previously one flat run of labels
+   where all four looked equally important. These group it without adding
+   a second form language: the fields themselves stay on the existing
+   .reg-form-grid / .reg-field system the listing form below already uses. */
+
+.form-head {
+  margin-bottom: 20px;
+}
+
+.form-head h2 {
+  margin-bottom: 4px;
+}
+
+.form-head .hint {
+  margin: 0;
+}
+
+.form-section + .form-section {
+  /* A hairline rather than a box: enough to separate the groups without
+     drawing four nested frames inside one card. */
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+
+.form-section-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 12px;
+  font-size: 0.8rem;
+  font-weight: 650;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+/* Helper text and the character counter on one line under a field, so the
+   counter doesn't need its own row. */
+.field-foot {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.field-foot .hint {
+  margin: 0;
+}
+
+.signers-input {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+}
+
+/* A unit that belongs to the number beside it ("30 minutes", "1 of 3
+   signers") rather than floating as separate text. */
+.input-suffix {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.input-suffix input {
+  width: 100px;
+  flex: 0 0 auto;
+}
+
+.input-suffix-text {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Whether the signer configuration is usable yet, stated plainly instead
+   of leaving the creator to infer it from a disabled button. */
+.security-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 14px 0 0;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.security-status.ready {
+  color: var(--success);
+}
+
+.create-summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 10px;
+}
+
+@media (max-width: 760px) {
+  /* Every field full width, and the action bar's buttons too. */
+  .reg-form-grid {
+    grid-template-columns: 1fr;
+  }
+  .reg-field.span-2 {
+    grid-column: span 1;
+  }
+  .action-bar,
+  .action-bar > .row {
+    width: 100%;
+  }
+  .action-bar > .row > button {
+    flex: 1 1 auto;
+  }
+  .input-suffix input {
+    width: 100%;
+  }
+}
