@@ -12,34 +12,42 @@ import { LAMPORTS_PER_SOL } from "@solana/web3.js";
  * CandidateSubmission at MAX_QUESTIONS=120 with answer_byte_cap=1 (only
  * mcq/trueFalse exist as question types now, both always exactly 1 byte --
  * see state.rs's TestSession.answer_byte_cap and questionTypes.ts), which
- * is 0.00900048 SOL rent, plus up to 121 transaction fees (120
- * submit_answer + 1 submit_test, 0.000005 SOL each) -- about 0.0096 SOL.
+ * is 0.00900048 SOL rent. Fees on top of that are now a rounding error: a
+ * whole paper is one submit_answers instruction, so a candidate spends a
+ * handful of transactions across an exam rather than 121.
  *
- * A previous version stopped there and assumed batching (TakeTest.tsx's
- * "Save all", or the final submit's own unsaved-answer flush) could only
- * ever help, since it collapses those 120 fees into ~12. That missed a
- * real cost batching *adds*: sendBatch (solana.ts) signs a batch bigger
- * than DURABLE_NONCE_CHUNK_THRESHOLD=8 chunks against durable nonce
- * accounts instead of a plain blockhash, and ensureNoncePool provisions
- * those in blocks of NONCE_POOL_BLOCK=32 -- so any exam long enough that
- * one flush produces more than 8 chunks (a 100-120 question exam saved or
- * submitted in one shot easily does, at ~10 answers/chunk) makes the
- * student's own wallet front ~0.0338 SOL of nonce-account rent it was
- * never budgeted for (32 accounts x the live rent-exemption minimum for
- * NONCE_ACCOUNT_LENGTH on this cluster, ~0.00106 SOL each) -- confirmed
- * live: a 100-question submission failed with exactly this shortfall.
- * Unlike the CandidateSubmission rent below, this is a cost the *student's
- * own funding* has to front even though it's nominally a refundable
- * Solana rent deposit -- sweepUnusedFunds only ever sweeps the student
- * wallet's own balance, never withdraws from nonce accounts it created,
- * so budget for it as if it's simply spent.
+ * ## Why this is still 0.06 SOL, and what it should become
  *
- * 0.0096 (rent + fees) + 0.0338 (worst-case nonce pool) ~= 0.0434, with
- * ~30% headroom so a typical smaller/batched session still leaves
- * something behind rather than needing a second top-up mid-exam. Whatever
- * *is* left over (always true for any exam that never crosses the nonce
- * threshold) is swept back once the student submits (see
- * studentIdentity.ts's sweepUnusedFunds).
+ * The number was dominated by something other than fees. sendBatch
+ * (solana.ts) signs a batch bigger than DURABLE_NONCE_CHUNK_THRESHOLD=8
+ * chunks against durable nonce accounts rather than a plain blockhash, and
+ * ensureNoncePool provisions those in blocks of NONCE_POOL_BLOCK=32. The
+ * answer flush used to hit that: it passed no batchSize, taking the
+ * default of 10 instructions per transaction, so a 120-answer paper became
+ * 12 chunks and the student's own wallet had to front ~0.0338 SOL of
+ * nonce-account rent (32 accounts x ~0.00106 SOL) -- confirmed live, a
+ * 100-question submission failed with exactly this shortfall. Unlike the
+ * CandidateSubmission rent that dwarfs it now, that deposit is not
+ * recoverable here: sweepUnusedFunds only sweeps the student wallet's own
+ * balance and never withdraws from nonce accounts it created.
+ *
+ * That no longer happens. The flush passes ANSWER_FLUSH_BATCH_SIZE and the
+ * paper is one instruction, so the chunk count stays far below 8 --
+ * measured at 1 chunk at cap 1, and still under the threshold at the
+ * MAX_ANSWER_BYTES ceiling. Which leaves the honest budget at roughly
+ * 0.00902 SOL (rent + fees), not 0.0434.
+ *
+ * It is deliberately NOT lowered yet. The failure mode is silent and
+ * nasty (see assertCanAfford's note in rentEstimate.ts): an underfunded
+ * payer's transaction is accepted by the RPC and then simply never
+ * processed, which looks identical to an expiry, and ensureStudentFunded
+ * is localnet-only so there is no production top-up to recover with. The
+ * saving is the creator's, not the student's -- 150 students is 9 SOL at
+ * this value against ~2.25 at 0.015 -- so it is worth taking, but only
+ * once a real exam has been run on the new path and the nonce-pool line
+ * item is confirmed gone from a student's actual spend. Until then the
+ * excess is swept back on submit anyway (studentIdentity.ts's
+ * sweepUnusedFunds).
  */
 export const STUDENT_FUND_LAMPORTS = Math.round(0.06 * LAMPORTS_PER_SOL);
 
