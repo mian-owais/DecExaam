@@ -6,6 +6,7 @@ use anchor_lang::{
 };
 use decexam::{
     errors::DecExamError,
+    instructions::submit_answers::AnswerEntry,
     state::{Certificate, CandidateSubmission, QuestionAnswerKey, StudentRegistration, TestSession},
 };
 use litesvm::{types::TransactionResult, LiteSVM};
@@ -543,23 +544,39 @@ impl TestCtx {
         send(&mut self.svm, &authority, &[ix], &[])
     }
 
-    /// `submit_answer` for `question_index` (0-indexed) as `candidate`,
-    /// signed by that candidate.
+    /// One answer for `question_index` (0-indexed) as `candidate`, signed
+    /// by that candidate.
+    ///
+    /// A one-entry `submit_answers` call. Kept as its own helper because
+    /// most tests care about a single answer's effect, not about batching,
+    /// and this keeps them reading the way they did when the instruction
+    /// itself was per-question.
     pub fn submit_answer(
         &mut self,
         candidate: &Keypair,
         question_index: u8,
         answer: Vec<u8>,
     ) -> TransactionResult {
+        self.submit_answers(
+            candidate,
+            vec![AnswerEntry {
+                question_index,
+                answer,
+            }],
+        )
+    }
+
+    /// `submit_answers` with an arbitrary batch, as `candidate`.
+    pub fn submit_answers(
+        &mut self,
+        candidate: &Keypair,
+        entries: Vec<AnswerEntry>,
+    ) -> TransactionResult {
         let submission = self.submission_pda(&candidate.pubkey());
         let ix = Instruction::new_with_bytes(
             self.program_id,
-            &decexam::instruction::SubmitAnswer {
-                question_index,
-                answer,
-            }
-            .data(),
-            decexam::accounts::SubmitAnswer {
+            &decexam::instruction::SubmitAnswers { entries }.data(),
+            decexam::accounts::SubmitAnswers {
                 candidate: candidate.pubkey(),
                 test_session: self.test_session,
                 submission,

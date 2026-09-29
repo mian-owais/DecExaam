@@ -685,20 +685,22 @@ export type Decexam = {
       ]
     },
     {
-      "name": "submitAnswer",
+      "name": "submitAnswers",
       "docs": [
-        "Candidate submits (or changes) their answer for any question, in",
-        "any order, until the exam window closes or their submission locks."
+        "Candidate submits (or changes) answers for any questions, in any",
+        "order, until the exam window closes or their submission locks.",
+        "Batched: a whole paper is one call at the answer-byte-cap this app",
+        "produces, rather than one call per question."
       ],
       "discriminator": [
-        221,
-        73,
-        184,
-        157,
-        1,
-        150,
-        231,
-        48
+        142,
+        178,
+        58,
+        248,
+        113,
+        129,
+        119,
+        142
       ],
       "accounts": [
         {
@@ -747,12 +749,14 @@ export type Decexam = {
       ],
       "args": [
         {
-          "name": "questionIndex",
-          "type": "u8"
-        },
-        {
-          "name": "answer",
-          "type": "bytes"
+          "name": "entries",
+          "type": {
+            "vec": {
+              "defined": {
+                "name": "answerEntry"
+              }
+            }
+          }
         }
       ]
     },
@@ -1153,6 +1157,25 @@ export type Decexam = {
     }
   ],
   "types": [
+    {
+      "name": "answerEntry",
+      "docs": [
+        "One answer in a batch: which question, and the canonical answer bytes."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "questionIndex",
+            "type": "u8"
+          },
+          {
+            "name": "answer",
+            "type": "bytes"
+          }
+        ]
+      }
+    },
     {
       "name": "answerKeyRevealed",
       "type": {

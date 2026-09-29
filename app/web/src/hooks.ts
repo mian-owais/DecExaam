@@ -17,6 +17,13 @@ export type TestSessionAccount = {
   startTime: anchor.BN;
   isUnlocked: boolean;
   questionCount: number;
+  /**
+   * Longest answer this session accepts, in bytes (`answer_byte_cap`
+   * on-chain). Present on the account all along; this mirror just never
+   * listed it, because nothing read it until the answer flush needed to
+   * know how many answers fit in one `submit_answers` call.
+   */
+  answerByteCap: number;
   durationSeconds: anchor.BN;
   questionsContentHash: number[];
   questionsUri: string;

@@ -9,7 +9,7 @@ import Modal from "../components/Modal";
 import { KeyValueList, KeyValueRow } from "../components/KeyValue";
 import { useLocalClock, useTestSessionState } from "../hooks";
 import { useLog } from "../log";
-import { bytesEqual, canonicalizeAnswer, decodeAnswer } from "../answerKey";
+import { bytesEqual, canonicalizeAnswer, chunkAnswerEntries, decodeAnswer } from "../answerKey";
 import { decryptPaper } from "../paperCrypto";
 import {
   anchorErrorCode,
@@ -494,8 +494,10 @@ export default function TakeTest() {
     runExclusive(async () => {
       if (!answers || !program || !studentKeypair || !sessionPda) return;
       const bytes = canonicalizeAnswer(answers[index]);
+      // A one-entry batch. Saving a single answer is the same instruction
+      // as saving a whole paper -- there is no per-question one any more.
       await program.methods
-        .submitAnswer(index, Buffer.from(bytes))
+        .submitAnswers([{ questionIndex: index, answer: Buffer.from(bytes) }])
         .accounts({ candidate: studentKeypair.publicKey, testSession: sessionPda })
         .rpc();
       // Silent: this fires once per saved answer, up to once per question --
@@ -540,10 +542,14 @@ export default function TakeTest() {
     const dirty = collectUnsavedAnswers();
     if (dirty.length === 0) return 0;
     const wallet = walletForStudent(studentKeypair);
+    // One instruction carries the whole paper at the answer-byte-cap this
+    // app produces; chunkAnswerEntries only splits for a session whose cap
+    // is large enough that the argument would outgrow a transaction.
+    const groups = chunkAnswerEntries(dirty, session?.answerByteCap ?? 1);
     const instructions = await Promise.all(
-      dirty.map(({ index, bytes }) =>
+      groups.map((group) =>
         program.methods
-          .submitAnswer(index, Buffer.from(bytes))
+          .submitAnswers(group.map(({ index, bytes }) => ({ questionIndex: index, answer: Buffer.from(bytes) })))
           .accounts({ candidate: studentKeypair.publicKey, testSession: sessionPda })
           .instruction()
       )

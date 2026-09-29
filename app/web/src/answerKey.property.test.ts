@@ -8,13 +8,21 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fc from "fast-check";
 import {
+  answersPerInstruction,
   bytesEqual,
   canonicalizeAnswer,
   canonicalizeAnswerKeyEntry,
+  chunkAnswerEntries,
   computeAnswerByteCap,
   isCorrect,
 } from "./answerKey.ts";
-import { MAX_ANSWER_BYTES, type AnswerKeyEntry, type Question, type RawAnswer } from "./questionTypes.ts";
+import {
+  MAX_ANSWER_BYTES,
+  MAX_QUESTIONS,
+  type AnswerKeyEntry,
+  type Question,
+  type RawAnswer,
+} from "./questionTypes.ts";
 
 const mcqEntry = (correctOptionIndex: number): AnswerKeyEntry => ({ type: "mcq", correctOptionIndex });
 const tfEntry = (correct: boolean): AnswerKeyEntry => ({ type: "trueFalse", correct });
@@ -119,4 +127,55 @@ test("an unrecognized entry.type throws instead of silently returning undefined 
   const legacy = { type: "blank", value: "colour" } as unknown as AnswerKeyEntry;
   const result = canonicalizeAnswerKeyEntry(legacy);
   assert.notEqual(result, undefined, "canonicalizeAnswerKeyEntry silently returned undefined for entry.type='blank'");
+});
+
+// --- submit_answers batching -------------------------------------------
+//
+// These guard the sizing that decides how many answers ride in one
+// instruction. Getting it wrong high does not fail a unit test -- it fails
+// a candidate's submission mid-exam with an oversized transaction -- so the
+// bound is asserted here rather than trusted.
+
+test("a full paper is one instruction at the cap this app actually produces", () => {
+  // mcq/trueFalse canonicalize to exactly 1 byte, so every session the
+  // create page can build has answer_byte_cap = 1. If this ever stops
+  // holding, the flush starts splitting and the claim in its comment is
+  // no longer true.
+  assert.ok(
+    answersPerInstruction(1) >= MAX_QUESTIONS,
+    `expected a 120-question paper to fit one instruction, got ${answersPerInstruction(1)}`
+  );
+  assert.equal(chunkAnswerEntries(Array.from({ length: MAX_QUESTIONS }, (_, i) => i), 1).length, 1);
+});
+
+test("the encoded argument never exceeds the budget, for every cap", () => {
+  fc.assert(
+    fc.property(fc.integer({ min: 1, max: MAX_ANSWER_BYTES }), (cap) => {
+      const n = answersPerInstruction(cap);
+      // Borsh: 4-byte vec length, then per entry a u8 index, a 4-byte
+      // vec length and the answer bytes at their worst case.
+      const encoded = 4 + n * (1 + 4 + cap);
+      assert.ok(n >= 1, `cap ${cap} produced a non-positive batch size`);
+      assert.ok(encoded <= 800, `cap ${cap}: ${n} entries encode to ${encoded} bytes`);
+    })
+  );
+});
+
+test("chunking loses nothing, reorders nothing, and leaves no empty chunk", () => {
+  fc.assert(
+    fc.property(
+      fc.array(fc.integer(), { maxLength: MAX_QUESTIONS }),
+      fc.integer({ min: 1, max: MAX_ANSWER_BYTES }),
+      (entries, cap) => {
+        const chunks = chunkAnswerEntries(entries, cap);
+        assert.deepEqual(chunks.flat(), entries);
+        for (const chunk of chunks) {
+          assert.ok(chunk.length > 0, "an empty chunk would send an empty instruction");
+          assert.ok(chunk.length <= answersPerInstruction(cap));
+        }
+        // No chunks at all only when there was nothing to send.
+        assert.equal(chunks.length === 0, entries.length === 0);
+      }
+    )
+  );
 });

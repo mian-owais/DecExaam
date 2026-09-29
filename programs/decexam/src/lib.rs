@@ -108,14 +108,12 @@ pub mod decexam {
         instructions::end_test::handler(ctx)
     }
 
-    /// Candidate submits (or changes) their answer for any question, in
-    /// any order, until the exam window closes or their submission locks.
-    pub fn submit_answer(
-        ctx: Context<SubmitAnswer>,
-        question_index: u8,
-        answer: Vec<u8>,
-    ) -> Result<()> {
-        instructions::submit_answer::handler(ctx, question_index, answer)
+    /// Candidate submits (or changes) answers for any questions, in any
+    /// order, until the exam window closes or their submission locks.
+    /// Batched: a whole paper is one call at the answer-byte-cap this app
+    /// produces, rather than one call per question.
+    pub fn submit_answers(ctx: Context<SubmitAnswers>, entries: Vec<AnswerEntry>) -> Result<()> {
+        instructions::submit_answers::handler(ctx, entries)
     }
 
     /// Candidate explicitly finalizes their submission early. Immediate

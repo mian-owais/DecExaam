@@ -1,5 +1,7 @@
 mod common;
 
+use decexam::errors::DecExamError;
+use decexam::instructions::submit_answers::AnswerEntry;
 use decexam::state::{QuestionAnswerKey, TestStatus, MAX_QUESTIONS};
 use solana_signer::Signer;
 
@@ -178,6 +180,83 @@ fn large_exam_at_max_questions_reveals_and_scores_correctly() {
     let res = ctx.score(&candidate.pubkey());
     assert!(res.is_ok(), "score_submission failed: {res:?}");
     assert_eq!(ctx.submission(&candidate.pubkey()).score, question_count as u16);
+}
+
+/// The whole point of batching: a full-length paper in ONE instruction,
+/// scoring identically to the same answers sent one at a time above.
+#[test]
+fn full_paper_submitted_in_one_batch_scores_correctly() {
+    let question_count = MAX_QUESTIONS as u8;
+
+    let mut ctx = common::new_session(3, 2, question_count, 60, 0);
+    ctx.unlock_fully();
+
+    let candidate = ctx.new_candidate();
+    let entries: Vec<AnswerEntry> = (0..question_count)
+        .map(|q| AnswerEntry {
+            question_index: q,
+            answer: ctx.answer_key_table[q as usize].accepted[0].clone(),
+        })
+        .collect();
+    let res = ctx.submit_answers(&candidate, entries);
+    assert!(res.is_ok(), "batched submit_answers failed: {res:?}");
+
+    // Every slot written, not just the last -- a loop that overwrote one
+    // index would still leave a well-formed account.
+    let submission = ctx.submission(&candidate.pubkey());
+    for q in 0..question_count as usize {
+        assert_eq!(
+            submission.answers[q], ctx.answer_key_table[q].accepted[0],
+            "answer {q} not written by the batch"
+        );
+    }
+
+    ctx.end_test_after_window();
+    let table = ctx.answer_key_table.clone();
+    let salt = ctx.salt;
+    let mut start = 0u8;
+    while start < question_count {
+        let end = (start + 10).min(question_count);
+        let res = ctx.reveal_key_chunk(start, table[start as usize..end as usize].to_vec(), salt);
+        assert!(res.is_ok(), "reveal chunk starting at {start} failed: {res:?}");
+        start = end;
+    }
+
+    let res = ctx.score(&candidate.pubkey());
+    assert!(res.is_ok(), "score_submission failed: {res:?}");
+    assert_eq!(ctx.submission(&candidate.pubkey()).score, question_count as u16);
+}
+
+/// A batch is all-or-nothing. One bad entry must reject the whole call and
+/// leave the submission exactly as it was -- a half-applied paper would be
+/// worse than a refused one, since nothing downstream could tell them
+/// apart.
+#[test]
+fn batch_with_one_bad_entry_writes_nothing() {
+    let mut ctx = common::new_session(3, 2, 3, 60, 0);
+    ctx.unlock_fully();
+
+    let candidate = ctx.new_candidate();
+    // Land a known-good answer first, so "unchanged" is something stronger
+    // than "still empty".
+    let res = ctx.submit_answer(&candidate, 0, vec![7]);
+    assert!(res.is_ok(), "seed answer failed: {res:?}");
+
+    // Valid, valid, then out of range for a 3-question session.
+    let res = ctx.submit_answers(
+        &candidate,
+        vec![
+            AnswerEntry { question_index: 1, answer: vec![1] },
+            AnswerEntry { question_index: 2, answer: vec![2] },
+            AnswerEntry { question_index: 9, answer: vec![3] },
+        ],
+    );
+    common::assert_error(res, DecExamError::WrongQuestionIndex);
+
+    let submission = ctx.submission(&candidate.pubkey());
+    assert_eq!(submission.answers[0], vec![7], "seeded answer was disturbed");
+    assert!(submission.answers[1].is_empty(), "entry 1 leaked from a rejected batch");
+    assert!(submission.answers[2].is_empty(), "entry 2 leaked from a rejected batch");
 }
 
 /// Registering students allots each a unique roll number; duplicate roll

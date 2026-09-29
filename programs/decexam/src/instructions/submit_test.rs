@@ -5,7 +5,7 @@ use crate::state::*;
 
 /// Candidate explicitly finalizes their submission before the exam window
 /// closes on its own. Locking is immediate and irreversible: no further
-/// `submit_answer` calls will succeed for this submission afterwards.
+/// `submit_answers` calls will succeed for this submission afterwards.
 /// Works even if the candidate never answered anything (an all-blank
 /// submission just scores zero).
 pub fn handler(ctx: Context<SubmitTest>) -> Result<()> {
@@ -16,16 +16,12 @@ pub fn handler(ctx: Context<SubmitTest>) -> Result<()> {
     );
 
     let submission = &mut ctx.accounts.submission;
-    if submission.candidate == Pubkey::default() {
-        submission.candidate = ctx.accounts.candidate.key();
-        submission.test_session = test_session.key();
-        submission.answers = vec![Vec::new(); test_session.question_count as usize];
-        submission.timestamps = vec![0; test_session.question_count as usize];
-        submission.locked = false;
-        submission.score = 0;
-        submission.scored = false;
-        submission.bump = ctx.bumps.submission;
-    }
+    submission.init_if_fresh(
+        ctx.accounts.candidate.key(),
+        test_session.key(),
+        test_session.question_count,
+        ctx.bumps.submission,
+    );
     require!(!submission.locked, DecExamError::AlreadyLocked);
 
     submission.locked = true;
@@ -39,7 +35,7 @@ pub struct SubmitTest<'info> {
 
     pub test_session: Account<'info, TestSession>,
 
-    // Same dynamic sizing as SubmitAnswer -- see the comment there. A
+    // Same dynamic sizing as SubmitAnswers -- see the comment there. A
     // candidate can call submit_test first (e.g. to lock in an all-blank
     // submission without ever answering), so this init_if_needed needs the
     // identical space expression.

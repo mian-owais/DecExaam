@@ -355,6 +355,31 @@ impl CandidateSubmission {
             + 1 // scored
             + 1 // bump
     }
+
+    /// Fills a freshly-allocated submission, and does nothing to one that
+    /// already holds answers.
+    ///
+    /// `init_if_needed` zeroes the account but cannot populate it, and
+    /// `answers`/`timestamps` have to be sized to this session before
+    /// anything can be written by index. Both entry points a candidate can
+    /// reach first -- writing an answer, or locking an empty paper -- need
+    /// this, and they carried a verbatim copy each until it was lifted
+    /// here. `candidate == Pubkey::default()` is the "still zeroed" test,
+    /// which is sound because a real candidate key can never be the
+    /// default.
+    pub fn init_if_fresh(&mut self, candidate: Pubkey, test_session: Pubkey, question_count: u8, bump: u8) {
+        if self.candidate != Pubkey::default() {
+            return;
+        }
+        self.candidate = candidate;
+        self.test_session = test_session;
+        self.answers = vec![Vec::new(); question_count as usize];
+        self.timestamps = vec![0; question_count as usize];
+        self.locked = false;
+        self.score = 0;
+        self.scored = false;
+        self.bump = bump;
+    }
 }
 
 /// A lightweight, non-transferable on-chain completion record -- not an SPL

@@ -98,6 +98,44 @@ export function serializeAnswerKeyTable(table: Uint8Array[][]): Uint8Array {
 }
 
 /**
+ * How many answers may travel in one `submit_answers` instruction.
+ *
+ * The instruction takes a batch, so a whole paper is usually one call --
+ * but "usually" is not "always", and the one that doesn't fit must be
+ * split here rather than discovered as a failed transaction mid-exam. The
+ * transaction packer in solana.ts cannot help: it packs whole instructions
+ * into transactions and has no way to split an oversized one.
+ *
+ * Borsh cost of the argument is `4 + n * (1 + 4 + answerByteCap)` — a
+ * vector length, then per entry a `u8` index, a vector length and the
+ * bytes. `BUDGET` is what a transaction has left for instruction data once
+ * the signature, message header, four account keys, blockhash, the
+ * discriminator and the ComputeBudget instructions sendBatch prepends have
+ * all been paid for; it is deliberately conservative, because being wrong
+ * low costs one extra transaction and being wrong high costs a rejected
+ * submission.
+ *
+ * At the cap this app actually produces (1, since mcq/trueFalse are one
+ * byte each) this returns more than MAX_QUESTIONS, so a full paper is a
+ * single instruction and the chunking never engages.
+ */
+export function answersPerInstruction(answerByteCap: number): number {
+  const BUDGET = 800;
+  const perEntry = 1 + 4 + Math.max(1, answerByteCap);
+  return Math.max(1, Math.floor((BUDGET - 4) / perEntry));
+}
+
+/** Splits `entries` into groups that each fit one `submit_answers` call. */
+export function chunkAnswerEntries<T>(entries: T[], answerByteCap: number): T[][] {
+  const per = answersPerInstruction(answerByteCap);
+  const chunks: T[][] = [];
+  for (let i = 0; i < entries.length; i += per) {
+    chunks.push(entries.slice(i, i + per));
+  }
+  return chunks;
+}
+
+/**
  * The true longest accepted answer across a session's whole key, clamped to
  * `MAX_ANSWER_BYTES` -- becomes `TestSession.answer_byte_cap` on-chain,
  * replacing a flat `MAX_ANSWER_BYTES` reservation on every question
