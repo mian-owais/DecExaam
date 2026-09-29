@@ -11,7 +11,14 @@ import { useLocalClock, useTestSessionState } from "../hooks";
 import { useLog } from "../log";
 import { bytesEqual, canonicalizeAnswer, decodeAnswer } from "../answerKey";
 import { decryptPaper } from "../paperCrypto";
-import { anchorErrorCode, describeError, sendInBatches, sha256, statusLabel } from "../solana";
+import {
+  anchorErrorCode,
+  describeError,
+  PRIORITY_FLOOR_STUDENT,
+  sendInBatches,
+  sha256,
+  statusLabel,
+} from "../solana";
 import { storage } from "../storage";
 import { ensureStudentFunded, programForStudent, sweepUnusedFunds, walletForStudent } from "../studentIdentity";
 import {
@@ -21,7 +28,7 @@ import {
   resolveStudentLogin,
   type StudentRegistrationAccount,
 } from "../rollNumber";
-import { emptyRawAnswer, Question, RawAnswer } from "../questionTypes";
+import { emptyRawAnswer, MAX_QUESTIONS, Question, RawAnswer } from "../questionTypes";
 import { useOnlineStatus } from "../useOnlineStatus";
 import { clearExamAnswers, loadExamAnswers, saveExamAnswer } from "../examAnswerStore";
 import {
@@ -62,6 +69,32 @@ function formatClock(totalSeconds: number, alwaysHours = false): string {
  * that detection a real consequence by auto-submitting after too many.
  */
 const MAX_INTEGRITY_VIOLATIONS = 3;
+
+/**
+ * Upper bound on answers per transaction, deliberately set high enough not
+ * to bind.
+ *
+ * `sendInBatches` defaults this to 10, which is what made a full exam cost
+ * a student real money. The packer it feeds (`packAtomsIntoChunks` in
+ * solana.ts) already measures each candidate transaction's true serialized
+ * size against `MAX_TX_BYTES`, so this number is only a ceiling on top of
+ * that -- and at 10 the ceiling, not the size limit, was deciding. A
+ * 120-answer flush became 12 chunks, which crosses
+ * `DURABLE_NONCE_CHUNK_THRESHOLD` (8) in sendBatch and makes the student's
+ * own keypair front a pool of durable nonce accounts: ~0.0338 SOL of rent
+ * that `sweepUnusedFunds` cannot reclaim, dwarfing the ~0.0006 SOL of fees
+ * the batching was saving. See the budget note in fundingConfig.ts, which
+ * records a 100-question submission failing live on exactly this.
+ *
+ * `submitAnswer` is unusually cheap to pack: 4 accounts, identical for
+ * every instruction in the batch (so they dedupe into one account list),
+ * and a handful of bytes of data. Letting the size measurement decide is
+ * both correct and far more aggressive than any count picked by hand.
+ *
+ * MAX_QUESTIONS because that is the most answers that can exist -- past
+ * it, this stops being a bound at all.
+ */
+const ANSWER_FLUSH_BATCH_SIZE = MAX_QUESTIONS;
 
 export default function TakeTest() {
   const { pda } = useParams<{ pda: string }>();
@@ -467,13 +500,11 @@ export default function TakeTest() {
     return dirty;
   };
 
-  // Batches every unsaved answer into as few transactions as possible (via
-  // sendInBatches, the same helper RegisterStudents.tsx uses) instead of
-  // one submitAnswer per question -- a 120-question exam answered end-to-
-  // end and saved once collapses from 120 signatures to ~12. Note this
-  // does NOT go through runExclusive itself -- it's a plain helper called
-  // BY every exclusive operation below (handleSaveAll, attemptSubmit),
-  // which already hold the mutex by the time they call it.
+  // Batches every unsaved answer into as few transactions as possible.
+  // Note this does NOT go through runExclusive itself -- it's a plain
+  // helper called BY every exclusive operation below (handleSaveAll,
+  // attemptSubmit, the periodic flush), which already hold the mutex by
+  // the time they call it.
   const flushUnsavedAnswers = async (): Promise<number> => {
     if (!program || !studentKeypair || !sessionPda) return 0;
     const dirty = collectUnsavedAnswers();
@@ -487,7 +518,7 @@ export default function TakeTest() {
           .instruction()
       )
     );
-    await sendInBatches(wallet, instructions);
+    await sendInBatches(wallet, instructions, ANSWER_FLUSH_BATCH_SIZE, undefined, PRIORITY_FLOOR_STUDENT);
     return dirty.length;
   };
 
