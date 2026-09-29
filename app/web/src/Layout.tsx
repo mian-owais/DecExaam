@@ -247,13 +247,6 @@ export default function Layout() {
             <Icon name="logout" size={17} />
             Logout
           </button>
-          {/* Which build this browser is actually running. A service
-              worker can keep an old one alive indefinitely (see sw.js),
-              and without this there is no way to tell a real bug from a
-              stale cache except by guessing. */}
-          <p className="sidebar-build-id" title="Build identifier">
-            build {__BUILD_ID__}
-          </p>
         </div>
       </aside>
       <div className={`sidebar-backdrop ${navOpen ? "open" : ""}`} onClick={closeNav} />

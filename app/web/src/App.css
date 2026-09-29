@@ -6683,29 +6683,6 @@ a.next-test-link:hover .next-test-cta {
   }
 }
 
-/* Build identifier under the sidebar's logout control -- deliberately
-   quiet: it exists to be readable in a screenshot when something is
-   wrong, not to be noticed the rest of the time. */
-/* `var(--muted)` here was a token that does not exist -- the name is
-   --text-muted -- and an undefined custom property is invalid at
-   computed-value time, so `color` fell back to `inherit`: body's --text,
-   #121b2b, which is the exact value of --nav-bg behind it. This line was
-   rendering invisible, at 1:1. It is the one thing on screen that says
-   which build a service worker is actually serving (see Layout.tsx), so
-   invisible it had no purpose at all.
-   --nav-text-muted is what every other de-emphasized thing in this rail
-   uses, and it carries 7.7:1 on --nav-bg. The 0.65 opacity goes with it:
-   stacked on an already-muted token it took the pair back down to 4.0:1,
-   under AA for 11px text, and double-muting was never the intent. */
-.sidebar-build-id {
-  margin: 8px 0 0;
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  color: var(--nav-text-muted);
-  text-align: center;
-  user-select: all;
-}
-
 /* "You're registered for more than one test -- pick one." Was a wrapping
    flex row of default buttons, which on a phone laid two half-visible
    tests side by side and, when a test had no name and fell back to its
@@ -6741,10 +6718,12 @@ a.next-test-link:hover .next-test-cta {
   line-height: 1.3;
 }
 
-/* Same undefined `var(--muted)` as .sidebar-build-id had. Harmless here
-   rather than invisible -- this sits on a light card, so inheriting
-   --text merely made the roll number as prominent as the test name above
-   it, losing the distinction the rule exists to draw. */
+/* This asked for `var(--muted)`, a token that does not exist in this file
+   -- the name is --text-muted -- and an undefined custom property makes
+   `color` fall back to `inherit`. Harmless here rather than invisible:
+   this sits on a light card, so inheriting --text merely made the roll
+   number as prominent as the test name above it, losing the distinction
+   the rule exists to draw. */
 .test-picker-roll {
   font-size: 12px;
   color: var(--text-muted);
