@@ -96,6 +96,26 @@ const MAX_INTEGRITY_VIOLATIONS = 3;
  */
 const ANSWER_FLUSH_BATCH_SIZE = MAX_QUESTIONS;
 
+/**
+ * Autosave cadence. Both of these buy durability with transaction fees, so
+ * they are picked against that arithmetic rather than by feel.
+ *
+ * The threshold is the primary trigger; the interval is the safety net for
+ * a student answering too slowly to reach it. A timer alone would be the
+ * wrong primary: at 60s, a candidate answering steadily for two hours
+ * would flush ~120 times, which is the per-question cost this whole change
+ * exists to remove.
+ *
+ * Worst case for a full 120-question paper is roughly 12 flushes (one per
+ * 10 answers), each one transaction, so ~0.00006 SOL of fees. That is
+ * against a single end-of-exam flush at ~0.000015 SOL -- four times the
+ * fees, and still three orders of magnitude below the ~0.0338 SOL of nonce
+ * rent removed by ANSWER_FLUSH_BATCH_SIZE above. The unsaved window in
+ * exchange is at most 10 answers or 2 minutes.
+ */
+const AUTOSAVE_DIRTY_THRESHOLD = 10;
+const AUTOSAVE_INTERVAL_MS = 120_000;
+
 export default function TakeTest() {
   const { pda } = useParams<{ pda: string }>();
   const [searchParams] = useSearchParams();
@@ -271,7 +291,17 @@ export default function TakeTest() {
   }, [sessionPda, activeRoll, onlineStatus, log]);
 
   const program = useMemo(() => (studentKeypair ? programForStudent(studentKeypair) : null), [studentKeypair]);
-  const { session, submission, now, refresh } = useTestSessionState(sessionPda, studentKeypair?.publicKey ?? null);
+  const {
+    session,
+    submission,
+    now,
+    refresh,
+    // Needed by the autosave guard below: before the first poll returns,
+    // `submission` is null for "not fetched yet" exactly as it is for "no
+    // submission on chain", and collectUnsavedAnswers would call every
+    // seeded local answer dirty and re-send answers already committed.
+    loaded: submissionLoaded,
+  } = useTestSessionState(sessionPda, studentKeypair?.publicKey ?? null);
 
   // Smooth 1s countdown between the (once-a-minute) chain-clock syncs --
   // see useLocalClock.
@@ -688,6 +718,55 @@ export default function TakeTest() {
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- same reasoning as the effect above.
   }, [onlineStatus, sessionPda]);
+
+  // Periodic autosave. Until a flush lands, an answer exists only in React
+  // state and localStorage -- recoverable on a reload, lost with the
+  // device. Before this, nothing sent answers on its own: a student who
+  // never pressed Save and never went offline had their whole paper ride
+  // on the single flush inside attemptSubmit.
+  //
+  // Held in a ref and reassigned every render for the same reason
+  // autoSubmitRef is: the interval below is registered once, and a
+  // captured closure would keep flushing a stale `answers`.
+  //
+  // Bails before taking the mutex rather than inside it, so a quiet tick
+  // costs nothing and does not log "already syncing" at a student who is
+  // simply mid-submit. A pending submission is left to the reconnect
+  // effect above, which retries the whole submit rather than just the
+  // answers.
+  const autoFlushRef = useRef<() => void>(() => {});
+  autoFlushRef.current = () => {
+    if (locked || examOver || onlineStatus === "offline" || !sessionPda) return;
+    if (!submissionLoaded) return;
+    if (loadPendingSubmission(sessionPda)) return;
+    if (collectUnsavedAnswers().length === 0) return;
+    runExclusive(async () => {
+      const count = await flushUnsavedAnswers();
+      if (count > 0) refresh();
+    }).catch(() => {
+      // Deliberately silent. This fires unprompted, so a flapping
+      // connection would otherwise paint the activity log with errors
+      // during an exam. The per-question "unsaved changes" badge and the
+      // connection-status header already say the same thing persistently,
+      // and every later trigger -- the next tick, a reconnect, the flush
+      // inside attemptSubmit -- retries the same answers.
+    });
+  };
+
+  useEffect(() => {
+    const id = setInterval(() => autoFlushRef.current(), AUTOSAVE_INTERVAL_MS);
+    return () => clearInterval(id);
+  }, []);
+
+  // The threshold trigger, so a fast answerer doesn't wait out the timer
+  // with a large unsaved window. Runs on every answer change; collect is a
+  // array scan over at most MAX_QUESTIONS and sends nothing when clean.
+  useEffect(() => {
+    if (collectUnsavedAnswers().length >= AUTOSAVE_DIRTY_THRESHOLD) autoFlushRef.current();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- collectUnsavedAnswers closes over
+    // `answers` and `submission`; `answers` is the trigger and re-running on `submission` would
+    // fire this again on the refresh that the flush itself causes.
+  }, [answers]);
 
   const enterFullscreen = async () => {
     try {
