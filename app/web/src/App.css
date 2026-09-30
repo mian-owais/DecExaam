@@ -3856,97 +3856,71 @@ ul.log li:first-child {
   grid-column: span 2;
 }
 
-/* AI provider and its credential side by side (AiQuestionPanel).
+/* One grid for the whole AI panel, not a separate one per row
+   (AiQuestionPanel).
 
-   Equal columns, unlike .ai-controls: both sides carry real content --
-   the select holds a full sentence of option text, and the right column
-   is either a Connect/Disconnect pair or a password input -- so neither
-   deserves to be capped in favour of the other. The minimums stop the
-   select from crushing its own option text before the row wraps.
+   Three equal columns give every row the same edges. The wide field in
+   each of the first two rows spans two of them and the compact one takes
+   the third, so the credential control, "Source PDF" and Generate all
+   begin on the same vertical line, and every row ends flush with the
+   card's right edge.
 
-   `align-items: start` because the right column grows taller than the
-   left when the popup-blocked hint appears under the Connect button;
-   stretching would drag the select's box down with it. */
-.ai-provider-row {
+   This deliberately gives up the per-row content fitting these rows used
+   to have -- Difficulty capped at 240px, Topic/PDF at 70/30, the
+   provider row at 50/50. Each of those sized a row to its own contents,
+   which is exactly why no two of them lined up with each other. A column
+   that is roomier than its control needs is a cheaper cost than three
+   rows that each start and end somewhere different.
+
+   `align-items: start` keeps the captions on one line across a row when
+   the controls under them differ in height -- a one-line select beside a
+   textarea, or beside a Connect button that has grown a wrapped
+   popup-blocked hint underneath it. */
+.ai-grid {
   display: grid;
-  grid-template-columns: minmax(240px, 1fr) minmax(220px, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px 20px;
   align-items: start;
+  /* Matches the row gap inside the grid. Without it the first caption
+     sits flush against the paragraph above. */
   margin-top: 14px;
 }
 
-/* Lets a control with a wide intrinsic size (the native select, a button
-   row) shrink into its column instead of pushing the row wider. */
-.ai-provider-row > .reg-field {
+/* Grid items default to min-width: auto, i.e. min-content, so a control
+   with a wide intrinsic size -- the native file input, a select holding
+   a long option -- would push its track wider than its share. */
+.ai-grid > * {
   min-width: 0;
 }
 
-/* Topic and Source PDF side by side, 70/30 (AiQuestionPanel). `7fr 3fr`
-   rather than percentages so the 20px gap comes out of the row rather
-   than forcing it past 100% and overflowing.
-
-   Both children are .reg-field, so the caption-above-control shape comes
-   from the same place as every other field in this card rather than from
-   an override wrestling bare labels out of the base `space-between`
-   rule. */
-.ai-source-row {
-  display: grid;
-  grid-template-columns: 7fr 3fr;
-  gap: 14px 20px;
-  align-items: start;
-  /* Matches the row gap inside these grids. The card stacks three separate
-     grids, and with no margin between them the next caption sits flush
-     against the previous field's bottom edge -- which is what made
-     "Difficulty" look welded to the Topic box. */
-  margin-top: 14px;
+/* Generate carries no caption of its own, so left at the row's start it
+   would float level with the captions beside it rather than sitting on
+   the line its controls are on. */
+.ai-grid > button {
+  align-self: end;
 }
 
-/* What lets a native file input -- which has a wide intrinsic size --
-   shrink into the 30% column instead of pushing the row wider. */
-.ai-source-row > .reg-field {
-  min-width: 0;
-}
-
-/* A key is an opaque secret, not prose: a full-card-width input for one
-   reads as a mistake. Capped so the card's controls step in a deliberate
-   order rather than every row running to a different right edge. */
-.ai-key-field input {
-  max-width: 420px;
-}
-
-/* Difficulty, Number of questions and Generate on one row (AiQuestionPanel).
-   Not .reg-form-grid: that is a two-equal-columns contract a dozen forms
-   depend on, and this row is two fields plus a button that should take
-   only the width of its own label.
-
-   `align-items: end` is the part that makes it read as one row: the two
-   fields are a caption stacked over a control and the button is just a
-   control, so aligning to the row's end puts the button on the inputs'
-   line instead of floating level with the captions above them.
-
-   Not 1fr 1fr: an equal split handed Difficulty half the card for a select
-   holding one of three words, while Number of questions had to fit an
-   input plus its "N remaining of M" suffix into the same width. Each
-   column now asks for what it actually needs -- Difficulty capped, the
-   count field given the larger minimum and the slack, Generate its own
-   width. */
-.ai-controls {
-  display: grid;
-  grid-template-columns: minmax(140px, 240px) minmax(240px, 1fr) auto;
-  gap: 14px 20px;
-  align-items: end;
-  margin-top: 14px;
+/* A note about the field above it, not about one column. */
+.ai-grid-note {
+  grid-column: 1 / -1;
+  margin: 0;
 }
 
 /* Same 900px step .reg-form-grid takes, and for the same reason -- below
-   it the sidebar has just gone off-canvas and two fields plus a button
-   no longer have the width to sit side by side. The button goes full
-   width rather than stranding itself in a narrow column. */
+   it the sidebar has just gone off-canvas and three columns no longer
+   have the width to sit side by side. Spans have to be reset too, or
+   `span 2` would conjure an implicit second column back. */
 @media (max-width: 900px) {
-  .ai-controls,
-  .ai-provider-row,
-  .ai-source-row {
+  .ai-grid {
     grid-template-columns: 1fr;
+  }
+
+  .ai-grid > .reg-field.span-2 {
+    grid-column: 1 / -1;
+  }
+
+  .ai-grid > button {
+    align-self: stretch;
   }
 }
 

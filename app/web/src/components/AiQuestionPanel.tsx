@@ -233,129 +233,117 @@ export default function AiQuestionPanel({
         editable before you create the test.
       </p>
 
-      {/* Which provider, and the credential for it, on one row -- they are
-          the same decision and the second is meaningless without the
-          first. See .ai-provider-row.
+      {/* One grid for every field in this card -- see .ai-grid. Three
+          equal columns: the wide field in each of the first two rows
+          spans two, the compact one takes the third, so the credential,
+          the PDF picker and Generate all start on the same line.
 
-          Both children are .reg-field, not bare <label>s: the base label
-          rule is flex with space-between, which would leave each caption
-          at one edge and its control at the other while every other field
-          in this card stacks. One shape per card. */}
-      <div className="ai-provider-row">
-      <div className="ai-key-field reg-field">
-        <label htmlFor="ai-provider">AI provider</label>
-        <select
-          id="ai-provider"
-          value={provider}
-          onChange={(e) => handleProviderChange(e.target.value as ProviderId)}
-        >
-          <option value="openrouter">OpenRouter -- sign in, no key to paste</option>
-          <option value="gemini">Google Gemini -- paste your own key</option>
-        </select>
-      </div>
+          Every field is a .reg-field rather than a bare <label>: the
+          base label rule is flex with space-between, which would put
+          each caption at one edge of its cell and its control at the
+          other. One shape per card. */}
+      <div className="ai-grid">
+        <div className="reg-field span-2">
+          <label htmlFor="ai-provider">AI provider</label>
+          <select
+            id="ai-provider"
+            value={provider}
+            onChange={(e) => handleProviderChange(e.target.value as ProviderId)}
+          >
+            <option value="openrouter">OpenRouter -- sign in, no key to paste</option>
+            <option value="gemini">Google Gemini -- paste your own key</option>
+          </select>
+        </div>
 
-      {provider === "openrouter" ? (
-        <div className="ai-key-field reg-field">
-          <label>OpenRouter account</label>
-          <div className="row wrap" style={{ gap: 8 }}>
-            {openRouterConnected ? (
-              <>
-                <span className="badge badge-success">Connected</span>
-                <button type="button" onClick={handleDisconnect}>
-                  Disconnect
+        {provider === "openrouter" ? (
+          <div className="reg-field">
+            <label>OpenRouter account</label>
+            <div className="row wrap" style={{ gap: 8 }}>
+              {openRouterConnected ? (
+                <>
+                  <span className="badge badge-success">Connected</span>
+                  <button type="button" onClick={handleDisconnect}>
+                    Disconnect
+                  </button>
+                </>
+              ) : (
+                <button type="button" disabled={connecting} onClick={() => beginAuth("popup")}>
+                  {connecting ? "Connecting..." : "Connect OpenRouter"}
                 </button>
-              </>
-            ) : (
-              <button type="button" disabled={connecting} onClick={() => beginAuth("popup")}>
-                {connecting ? "Connecting..." : "Connect OpenRouter"}
-              </button>
+              )}
+            </div>
+            {connectHint === "blocked" && (
+              <p className="hint">
+                Your browser blocked the sign-in window.{" "}
+                <button type="button" onClick={() => beginAuth("redirect")}>
+                  Continue in this tab
+                </button>{" "}
+                -- any questions you've already added here will be lost.
+              </p>
             )}
           </div>
-          {connectHint === "blocked" && (
-            <p className="hint">
-              Your browser blocked the sign-in window.{" "}
-              <button type="button" onClick={() => beginAuth("redirect")}>
-                Continue in this tab
-              </button>{" "}
-              -- any questions you've already added here will be lost.
-            </p>
-          )}
-        </div>
-      ) : (
-        <div className="ai-key-field reg-field">
-          <label htmlFor="ai-key">Gemini API key</label>
-          <input
-            id="ai-key"
-            type="password"
-            value={geminiKey}
-            onChange={(e) => handleGeminiKeyChange(e.target.value)}
-            placeholder="paste your free API key"
-          />
-        </div>
-      )}
-      </div>
+        ) : (
+          <div className="reg-field">
+            <label htmlFor="ai-key">Gemini API key</label>
+            <input
+              id="ai-key"
+              type="password"
+              value={geminiKey}
+              onChange={(e) => handleGeminiKeyChange(e.target.value)}
+              placeholder="paste your free API key"
+            />
+          </div>
+        )}
 
-      {/* Topic and its optional PDF side by side, 70/30 -- see
-          .ai-source-row. They are the same decision (what the questions
-          are drawn from), and a topic needs the room to be typed in while
-          a file button needs only its own width. */}
-      <div className="ai-source-row">
-      <div className="reg-field">
-        <label htmlFor="ai-topic">
-          Topic{pdfFile ? " (optional -- narrows focus within the PDF)" : ""}
-        </label>
-        <textarea
-          id="ai-topic"
-          rows={1}
-          className="answer-input full-width"
-          value={topic}
-          onChange={(e) => setTopic(e.target.value)}
-          placeholder="e.g. photosynthesis"
-        />
-      </div>
-      <div className="reg-field">
-        <label htmlFor="ai-pdf">Source PDF (optional)</label>
-        <div className="row wrap">
-          <input
-            id="ai-pdf"
-            type="file"
-            accept="application/pdf"
-            onChange={(e) => {
-              handlePdfChange(e.target.files?.[0] ?? null);
-              e.target.value = "";
-            }}
+        {/* Topic and its source PDF are the same decision -- what the
+            questions are drawn from -- so they share a row, and the
+            topic gets the width because it is the one being typed in. */}
+        <div className="reg-field span-2">
+          <label htmlFor="ai-topic">
+            Topic{pdfFile ? " (optional -- narrows focus within the PDF)" : ""}
+          </label>
+          <textarea
+            id="ai-topic"
+            rows={1}
+            className="answer-input full-width"
+            value={topic}
+            onChange={(e) => setTopic(e.target.value)}
+            placeholder="e.g. photosynthesis"
           />
-          {pdfFile && (
-            <span className="row" style={{ gap: 6 }}>
-              <span className="mono" style={{ fontSize: "0.78rem" }}>
-                {pdfFile.name}
-              </span>
-              <button type="button" onClick={() => setPdfFile(null)}>
-                x
-              </button>
-            </span>
-          )}
         </div>
-      </div>
-      </div>
-      {pdfFile && (
-        <p className="hint" style={{ marginTop: -8 }}>
-          Questions will be grounded in this document's actual content instead of a generic topic (max{" "}
-          {Math.floor(MAX_PDF_BYTES / (1024 * 1024))}MB).
-          {provider === "openrouter" &&
-            " OpenRouter's free PDF reader extracts embedded text only -- a scanned PDF (photos of pages) won't work, but Gemini reads those."}
-        </p>
-      )}
-      {/* Both short controls and the action they feed on one row. The bare
-          <label> rule is flex with space-between, which flings a small
-          select to the far right edge of the card; inside .reg-field the
-          caption sits above its control instead, the same way every field
-          on the Create test form above does.
-          Its own class rather than .reg-form-grid: that grid is a
-          two-equal-columns contract a dozen forms rely on, and this row is
-          two fields plus a content-width button aligned to their inputs
-          -- see .ai-controls. */}
-      <div className="ai-controls">
+        <div className="reg-field">
+          <label htmlFor="ai-pdf">Source PDF (optional)</label>
+          <div className="row wrap">
+            <input
+              id="ai-pdf"
+              type="file"
+              accept="application/pdf"
+              onChange={(e) => {
+                handlePdfChange(e.target.files?.[0] ?? null);
+                e.target.value = "";
+              }}
+            />
+            {pdfFile && (
+              <span className="row" style={{ gap: 6 }}>
+                <span className="mono" style={{ fontSize: "0.78rem" }}>
+                  {pdfFile.name}
+                </span>
+                <button type="button" onClick={() => setPdfFile(null)}>
+                  x
+                </button>
+              </span>
+            )}
+          </div>
+        </div>
+        {pdfFile && (
+          <p className="hint ai-grid-note">
+            Questions will be grounded in this document's actual content instead of a generic topic (max{" "}
+            {Math.floor(MAX_PDF_BYTES / (1024 * 1024))}MB).
+            {provider === "openrouter" &&
+              " OpenRouter's free PDF reader extracts embedded text only -- a scanned PDF (photos of pages) won't work, but Gemini reads those."}
+          </p>
+        )}
+
         <div className="reg-field">
           <label htmlFor="ai-difficulty">Difficulty</label>
           <select
