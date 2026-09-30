@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "test": "tsx --test src/**/*.property.test.ts",
+    "test": "tsx --test \"src/**/*.property.test.ts\"",
     "db:generate": "drizzle-kit generate",
     "db:push": "drizzle-kit push"
   },
