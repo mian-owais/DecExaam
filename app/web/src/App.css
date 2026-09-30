@@ -7136,26 +7136,3 @@ textarea.test-name-input {
 }
 
 
-/* The create/add bar follows the page instead of sitting past 120
-   question cards. Same sticky language as .bulk-action-bar (bottom 16px,
-   z-index 20) so the app has one of these, not two.
-
-   The right padding clears .log-fab, which is fixed at right:22px with
-   z-index 40 -- it renders over this bar, so the primary button has to
-   stay out from under it. */
-.create-actions {
-  position: sticky;
-  bottom: 16px;
-  z-index: 20;
-  padding-right: 84px;
-  box-shadow: var(--shadow-pop);
-}
-
-@media (max-width: 640px) {
-  .create-actions {
-    /* The FAB sits above the bar's own buttons at this width, so the
-       reserved lane moves to the bottom instead of the side. */
-    padding-right: 20px;
-    padding-bottom: 64px;
-  }
-}

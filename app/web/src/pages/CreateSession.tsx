@@ -564,7 +564,7 @@ export default function CreateSession() {
           steps here, and each getting its own 20px-padded card (meant for
           content-bearing sections) read as two disconnected, mostly-empty
           boxes. */}
-      <section className="card create-actions">
+      <section className="card">
         <div className="action-bar">
           <div className="row wrap">
             <button type="button" onClick={() => addDraft("mcq")}>
