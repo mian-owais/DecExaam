@@ -233,10 +233,15 @@ export default function AiQuestionPanel({
         editable before you create the test.
       </p>
 
-      {/* A .reg-field, not a bare <label>: the base label rule is flex with
-          space-between, which left the caption at one edge and the input at
-          the other while every other field in this card stacks. One shape
-          per card. */}
+      {/* Which provider, and the credential for it, on one row -- they are
+          the same decision and the second is meaningless without the
+          first. See .ai-provider-row.
+
+          Both children are .reg-field, not bare <label>s: the base label
+          rule is flex with space-between, which would leave each caption
+          at one edge and its control at the other while every other field
+          in this card stacks. One shape per card. */}
+      <div className="ai-provider-row">
       <div className="ai-key-field reg-field">
         <label htmlFor="ai-provider">AI provider</label>
         <select
@@ -288,6 +293,7 @@ export default function AiQuestionPanel({
           />
         </div>
       )}
+      </div>
 
       {/* Topic and its optional PDF side by side, 70/30 -- see
           .ai-source-row. They are the same decision (what the questions
