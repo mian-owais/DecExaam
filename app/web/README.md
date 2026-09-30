@@ -72,19 +72,57 @@ that flag from the script if you want it.
    question by question: multiple choice, true/false, fill-in-the-blank
    (accepts several spelled variants), or matching. Optionally, the
    "Generate questions with AI" panel can suggest a batch of multiple-choice
-   questions given a topic, difficulty, and count -- give it your own free
-   Gemini API key (from [aistudio.google.com/apikey](https://aistudio.google.com/apikey),
-   stored only in your browser's `localStorage` and sent directly to
-   Google, never through any DecExam infrastructure, since there isn't
-   any) and it drops the suggestions straight into the same question list
-   below, fully editable -- review, edit, or delete any of them, same as a
-   manually-authored question, before creating the session. A topic is
-   optional if you attach a source PDF instead (up to 15MB, e.g. a
-   textbook chapter or lecture notes) -- the model reads the PDF's actual
-   content directly (no PDF-parsing library needed client-side; the file
-   goes straight to Gemini as part of the request), and questions are
+   questions given a topic, difficulty, and count. Pick either of two free
+   providers:
+
+   - **OpenRouter** -- click "Connect OpenRouter" and approve on their
+     site. This is OAuth PKCE, so there is no API key to paste and no
+     client secret: the flow runs entirely in the browser and adds **zero
+     serverless functions** (`app/web/api/` is pinned at the Vercel Hobby
+     cap of 12). Free models are used, chosen from the few `:free` models
+     that actually support structured output -- see `src/ai/openrouter.ts`
+     for the list and the one-liner that refreshes it, since free models
+     rotate out of the catalogue without notice. The free tier allows
+     20 requests/minute and 50/day per account.
+   - **Google Gemini** -- paste your own free key from
+     [aistudio.google.com/apikey](https://aistudio.google.com/apikey).
+
+   Either credential is stored only in your browser's `localStorage` and
+   sent directly to the provider, never through any DecExam
+   infrastructure, since there isn't any. If the provider you picked is
+   rate limited, unauthorized, or down, the other one is tried
+   automatically and the panel reports which answered; a reply that
+   *arrived* but was unusable fails instead, because the quota is already
+   spent and a second provider would usually fail the same way.
+   Suggestions drop straight into the same question list below, fully
+   editable -- review, edit, or delete any of them, same as a
+   manually-authored question, before creating the session.
+
+   A topic is optional if you attach a source PDF instead (up to 15MB,
+   e.g. a textbook chapter or lecture notes), and questions are then
    grounded in what the document actually says rather than general
-   knowledge about a topic name. Set the signer threshold, exam duration,
+   knowledge about a topic name. No PDF-parsing library is needed
+   client-side either way, but the two providers differ: Gemini reads the
+   pages natively, including scans and diagrams, while OpenRouter's free
+   `pdf-text` engine extracts the embedded text layer only -- a scanned
+   PDF (photos of pages) yields nothing there, and the panel says so when
+   you attach one.
+
+   **Privacy.** OpenRouter's free models may be routed to providers that
+   train on submitted prompts. The panel does not say so -- this is
+   documented here rather than surfaced in the UI -- so for live exam
+   material, opt out in
+   [OpenRouter's privacy settings](https://openrouter.ai/settings/privacy)
+   or use Gemini. Disconnecting in DecExam deletes the local copy of the
+   key but does **not** revoke it -- do that at
+   [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys).
+
+   **Dev note.** The OAuth popup lands on `/auth/callback` at the dev
+   server's own origin, which `vite-plugin-mkcert` serves over HTTPS
+   (`crypto.subtle` needs a secure context). On a fresh LAN IP the popup
+   may show a certificate interstitial before it can complete.
+
+   Set the signer threshold, exam duration,
    and a salt. On submit, the question paper (no answers) is encrypted in
    the browser (AES-256-GCM) and only that ciphertext is uploaded to a
    local mock storage backend standing in for IPFS/Arweave -- the storage

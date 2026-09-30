@@ -61,6 +61,7 @@ const EditorMyPosts = lazy(() => import("./pages/EditorMyPosts"));
 const BlogPostForm = lazy(() => import("./pages/BlogPostForm"));
 const BlogIndex = lazy(() => import("./pages/BlogIndex"));
 const BlogPostDetail = lazy(() => import("./pages/BlogPostDetail"));
+const AuthCallback = lazy(() => import("./pages/AuthCallback"));
 
 
 /** No role chosen yet (fresh visit, or after "switch role") -- send to the login/role picker before anything else. */
@@ -226,6 +227,18 @@ export default function App() {
       <Route path="/pricing" element={<Pricing />} />
       <Route path="/blog" element={<BlogIndex />} />
       <Route path="/blog/:slug" element={<BlogPostDetail />} />
+      {/* OpenRouter's OAuth popup lands here. Must stay in this group:
+          inside RequireRole a role-less visitor would be bounced to
+          /login and the ?code= param lost. It needs no wallet either, so
+          keeping it outside SolanaProviders keeps Anchor/web3.js out of
+          the chunk. vercel.json's SPA rewrite already serves the path. */}
+      {/* The nonce is a path segment because OpenRouter appends "?code="
+          to whatever callback URL it is given -- a query of our own would
+          be mangled into it. Both forms are registered so a flow that was
+          already in flight during a deploy still lands somewhere real
+          instead of an empty <Routes>. */}
+      <Route path="/auth/callback/:nonce" element={<AuthCallback />} />
+      <Route path="/auth/callback" element={<AuthCallback />} />
 
       <Route element={<SolanaProviders />}>
       <Route

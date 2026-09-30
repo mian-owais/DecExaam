@@ -278,6 +278,12 @@ need.
 > handler, or raising the plan. Files prefixed `_` (`_db.ts`, `_auth.ts`,
 > `_crypto.ts`, `_solana.ts`, `_walletAuth.ts`) are shared modules, not
 > functions, and don't count against the cap.
+>
+> This is also why OpenRouter sign-in uses OAuth **PKCE** rather than a
+> server-side code exchange: PKCE is designed for public clients, so it
+> needs no client secret and therefore no callback endpoint. The whole
+> flow is browser-side (`src/ai/pkce.ts` plus the `/auth/callback` route),
+> and the deployment stays at 12/12.
 
 ## Design notes
 
@@ -411,11 +417,18 @@ anything is signed.
   rows are skipped individually with a specific reason rather than failing
   the whole upload, so a 200-question export with 3 bad rows still lands
   the other 197.
-- **AI generation** — optional, using the creator's own Google Gemini API
-  key, sent from their browser straight to Google and never held by
-  DecExam. It produces multiple-choice questions only; true/false ones are
-  added by hand. Generated questions are drafts like any other and are
-  meant to be reviewed before use.
+- **AI generation** — optional, and always with the creator's own free
+  account. Two providers: **OpenRouter**, connected by a one-click OAuth
+  sign-in with no API key to paste, and **Google Gemini**, using a pasted
+  key. Either way the request goes from the creator's browser straight to
+  the provider and is never held by DecExam. If the chosen provider is
+  rate limited or unavailable the other is tried automatically, and the
+  panel says which one answered. It produces multiple-choice questions
+  only; true/false ones are added by hand. Generated questions are drafts
+  like any other and are meant to be reviewed before use. Note that
+  OpenRouter's free models may route prompts to providers that train on
+  them, which matters if the source material is a live exam paper; the
+  opt-out is in the creator's own OpenRouter privacy settings.
 
 ### Self-service student accounts
 
