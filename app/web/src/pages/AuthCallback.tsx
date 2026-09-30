@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   AUTH_MESSAGE_SOURCE,
   exchangeCodeForKey,
@@ -22,6 +22,12 @@ import { describeError } from "../errors";
  */
 export default function AuthCallback() {
   const [params] = useSearchParams();
+  /**
+   * From the path, not the query: OpenRouter owns the query string on the
+   * way back (it appends "?code="), so anything of ours living there gets
+   * mangled. See buildCallbackUrl.
+   */
+  const { nonce } = useParams();
   const navigate = useNavigate();
   const [error, setError] = useState<string | null>(null);
 
@@ -64,10 +70,13 @@ export default function AuthCallback() {
     }
 
     const code = params.get("code");
-    const nonce = params.get("s");
 
     if (nonce !== pending.nonce) {
-      finish(pending.mode, pending.returnTo, "this sign-in didn't match the one that was started");
+      finish(
+        pending.mode,
+        pending.returnTo,
+        "this sign-in didn't match the one that was started -- click Connect again to retry"
+      );
       return;
     }
     if (!code) {
@@ -82,7 +91,7 @@ export default function AuthCallback() {
         finish(pending.mode, pending.returnTo);
       })
       .catch((err) => finish(pending.mode, pending.returnTo, describeError(err)));
-  }, [params, navigate]);
+  }, [params, nonce, navigate]);
 
   return (
     <main className="auth-callback">

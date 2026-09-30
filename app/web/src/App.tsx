@@ -232,6 +232,12 @@ export default function App() {
           /login and the ?code= param lost. It needs no wallet either, so
           keeping it outside SolanaProviders keeps Anchor/web3.js out of
           the chunk. vercel.json's SPA rewrite already serves the path. */}
+      {/* The nonce is a path segment because OpenRouter appends "?code="
+          to whatever callback URL it is given -- a query of our own would
+          be mangled into it. Both forms are registered so a flow that was
+          already in flight during a deploy still lands somewhere real
+          instead of an empty <Routes>. */}
+      <Route path="/auth/callback/:nonce" element={<AuthCallback />} />
       <Route path="/auth/callback" element={<AuthCallback />} />
 
       <Route element={<SolanaProviders />}>

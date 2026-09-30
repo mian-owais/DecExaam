@@ -75,12 +75,51 @@ test("the auth URL carries the challenge and never the verifier", async () => {
 });
 
 test("the callback URL round-trips its origin, path and nonce", () => {
-  const url = new URL(buildAuthUrl("chal", buildCallbackUrl("https://decexam.example", "n/o nce")));
+  const url = new URL(buildAuthUrl("chal", buildCallbackUrl("https://decexam.example", "abc-123_x")));
   const callback = new URL(url.searchParams.get("callback_url") ?? "");
   assert.equal(callback.origin, "https://decexam.example");
-  assert.equal(callback.pathname, "/auth/callback");
-  assert.equal(callback.searchParams.get("s"), "n/o nce");
+  assert.equal(callback.pathname, "/auth/callback/abc-123_x");
   assert.equal(url.searchParams.get("code_challenge_method"), "S256");
+});
+
+/**
+ * Regression. The nonce used to ride in the callback URL's query string,
+ * which looks fine in isolation and fails in production: OpenRouter
+ * appends "?code=" -- with a literal "?", not "&" -- to whatever it is
+ * given, so /auth/callback?s=N came back as /auth/callback?s=N?code=C.
+ * `s` then parsed as "N?code=C", the CSRF check rejected it, and `code`
+ * was missing entirely. The query string belongs to OpenRouter; anything
+ * of ours goes in the path.
+ */
+test("the callback URL has no query string of its own -- OpenRouter appends ?code=", () => {
+  // Holds for *any* input: "?" is always percent-encoded.
+  fc.assert(
+    fc.property(fc.string(), (nonce) => {
+      const raw = buildCallbackUrl("https://decexam.example", nonce);
+      assert.ok(!raw.includes("?"), `callback URL must carry no query: ${raw}`);
+    })
+  );
+});
+
+/**
+ * Over the real input domain -- the nonce is always createNonce()
+ * output, i.e. base64url. Arbitrary strings are deliberately not used
+ * here: "." and ".." survive encodeURIComponent and are then normalized
+ * out of the path by the URL parser, which says nothing about a function
+ * that only ever receives base64url.
+ */
+test("a real nonce survives the round trip once OpenRouter appends its code", () => {
+  fc.assert(
+    fc.property(
+      fc.uint8Array({ minLength: 1, maxLength: 32 }).map(base64UrlEncode),
+      (nonce) => {
+        const raw = buildCallbackUrl("https://decexam.example", nonce);
+        const returned = new URL(`${raw}?code=the-code`);
+        assert.equal(returned.searchParams.get("code"), "the-code");
+        assert.equal(decodeURIComponent(returned.pathname.split("/").pop() ?? ""), nonce);
+      }
+    )
+  );
 });
 
 test("the code exchange sends the verifier in the body, never the URL", async () => {

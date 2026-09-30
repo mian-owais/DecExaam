@@ -132,9 +132,26 @@ export function takePendingAuth(now = Date.now()): PendingAuth | null {
   }
 }
 
-/** `${origin}${CALLBACK_PATH}?s=<nonce>` -- the nonce rides in our own URL. */
+/**
+ * `${origin}/auth/callback/<nonce>` -- the nonce rides in the PATH, not a
+ * query parameter.
+ *
+ * This is load-bearing and was got wrong once. OpenRouter redirects back
+ * "with `?code=` appended" -- literally `?`, not `&`, and every example in
+ * its docs uses a bare path. Give it a callback URL that already has a
+ * query and you get back
+ *   /auth/callback?s=<nonce>?code=<code>
+ * where `s` parses as "<nonce>?code=<code>" and `code` is absent
+ * entirely, so the CSRF check fails and the flow dies with a confusing
+ * mismatch error. A path segment leaves the query string free for
+ * OpenRouter to own.
+ *
+ * Safe without escaping in practice (the nonce is base64url, whose whole
+ * alphabet is path-legal) but encoded anyway so the invariant doesn't
+ * depend on that.
+ */
 export function buildCallbackUrl(origin: string, nonce: string): string {
-  return `${origin}${CALLBACK_PATH}?s=${encodeURIComponent(nonce)}`;
+  return `${origin}${CALLBACK_PATH}/${encodeURIComponent(nonce)}`;
 }
 
 export function buildAuthUrl(challenge: string, callbackUrl: string): string {
