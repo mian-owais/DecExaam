@@ -427,8 +427,8 @@ anything is signed.
   only; true/false ones are added by hand. Generated questions are drafts
   like any other and are meant to be reviewed before use. Note that
   OpenRouter's free models may route prompts to providers that train on
-  them — the panel warns about this and links to the opt-out, which
-  matters if the source material is a live exam paper.
+  them, which matters if the source material is a live exam paper; the
+  opt-out is in the creator's own OpenRouter privacy settings.
 
 ### Self-service student accounts
 

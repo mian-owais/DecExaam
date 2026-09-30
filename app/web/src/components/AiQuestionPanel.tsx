@@ -290,19 +290,6 @@ export default function AiQuestionPanel({
         </div>
       )}
 
-      {/* Above Topic and the PDF picker on purpose -- this needs reading
-          before exam content is committed, not after. */}
-      {provider === "openrouter" && (
-        <p className="ai-privacy-note">
-          <strong>Free models may train on what you send.</strong> OpenRouter's free tier can share prompts
-          with the model provider. Exam questions and source PDFs are sensitive -- turn this off in your{" "}
-          <a href="https://openrouter.ai/settings/privacy" target="_blank" rel="noreferrer">
-            OpenRouter privacy settings
-          </a>
-          , or use Gemini instead.
-        </p>
-      )}
-
       {bothConfigured && (
         <p className="hint">
           If {provider === "openrouter" ? "OpenRouter" : "Gemini"} is unavailable, DecExam will try the other

@@ -109,11 +109,13 @@ that flag from the script if you want it.
    you attach one.
 
    **Privacy.** OpenRouter's free models may be routed to providers that
-   train on submitted prompts. The panel shows a warning with a link to
-   [OpenRouter's privacy settings](https://openrouter.ai/settings/privacy);
-   for live exam material, opt out there or use Gemini. Disconnecting in
-   DecExam deletes the local copy of the key but does **not** revoke it --
-   do that at [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys).
+   train on submitted prompts. The panel does not say so -- this is
+   documented here rather than surfaced in the UI -- so for live exam
+   material, opt out in
+   [OpenRouter's privacy settings](https://openrouter.ai/settings/privacy)
+   or use Gemini. Disconnecting in DecExam deletes the local copy of the
+   key but does **not** revoke it -- do that at
+   [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys).
 
    **Dev note.** The OAuth popup lands on `/auth/callback` at the dev
    server's own origin, which `vite-plugin-mkcert` serves over HTTPS
