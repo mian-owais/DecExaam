@@ -208,6 +208,36 @@ async function scanCreatorTestStats(creatorWallet: string): Promise<Map<string, 
   return stats;
 }
 
+/**
+ * Of the given test PDAs, the ones whose on-chain account definitively does
+ * not exist any more -- a test whose creator closed it, leaving its
+ * bookkeeping row behind.
+ *
+ * Deliberately a direct getMultipleAccountsInfo rather than "not in the set
+ * fetchCreatorTestStats returned". This answer gets used to delete rows, so
+ * it must be a positive confirmation that a specific account is gone, not
+ * an inference from something's absence in a scan that could have been
+ * filtered, truncated or served stale. `null` here means the RPC was asked
+ * about this exact key and said there is nothing there.
+ *
+ * Chunked at 100 (the getMultipleAccounts limit) and awaited serially, the
+ * same shape as getAccountsInfoChunked in src/solana.ts, so a creator with
+ * hundreds of tests cannot burst a rate-limited provider.
+ */
+export async function findMissingSessions(testPdas: string[]): Promise<string[]> {
+  if (testPdas.length === 0) return [];
+  const connection = readOnlyProgram().provider.connection;
+  const missing: string[] = [];
+  for (let i = 0; i < testPdas.length; i += 100) {
+    const chunk = testPdas.slice(i, i + 100);
+    const infos = await connection.getMultipleAccountsInfo(chunk.map((p) => new PublicKey(p)));
+    infos.forEach((info, j) => {
+      if (info === null) missing.push(chunk[j]);
+    });
+  }
+  return missing;
+}
+
 /** Returns the on-chain authority (base58) for a test, or null if it doesn't exist / isn't decodable. */
 export async function fetchTestSessionAuthority(testPda: string): Promise<string | null> {
   try {

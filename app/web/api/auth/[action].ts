@@ -1,9 +1,9 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { and, eq, or, ilike, lt, sql } from "drizzle-orm";
+import { and, eq, inArray, or, ilike, lt, sql } from "drizzle-orm";
 import { db } from "../_db.js";
 import { students, creators, testUsage, testListings, ACCOUNT_ROLES, CREATOR_STATUSES, type AccountRole, type CreatorStatus } from "../../src/db/schema.js";
 import { encryptId, idLookupHash, decryptId } from "../_crypto.js";
-import { fetchCreatorTestStats, fetchTestSessionAuthority } from "../_solana.js";
+import { fetchCreatorTestStats, fetchTestSessionAuthority, findMissingSessions } from "../_solana.js";
 import { FREE_MAX_TESTS, FREE_MAX_STUDENTS, mcqCountFitsTier, type Tier } from "../../src/pricingRules.js";
 import {
   clearStudentSession,
@@ -752,6 +752,55 @@ async function handleDeleteCreator(req: VercelRequest, res: VercelResponse) {
 }
 
 /**
+ * Removes bookkeeping rows for this creator's tests that no longer exist on
+ * chain -- a test the creator closed via close_session, whose testUsage row
+ * is written once and never edited, so it outlives the thing it describes.
+ *
+ * Only rows whose account the RPC positively confirms is gone are touched
+ * (see findMissingSessions). "Absent from a scan" is not good enough when
+ * the answer is used to delete: a filtered or truncated getProgramAccounts
+ * would otherwise quietly prune live tests.
+ *
+ * This does NOT give a free-tier creator their quota back. That is
+ * creators.freeTestsUsed, a lifetime counter incremented at record-test and
+ * never derived from these rows -- closing a test has never refunded it and
+ * this does not change that. What the rows still do is answer
+ * `maxStudents` for the free-tier student cap, which is meaningless for a
+ * test nobody can join because it does not exist.
+ *
+ * testListings goes with it for the same PDAs. A listing pointing at a
+ * closed test is worse than a stale usage row: it is publicly discoverable
+ * and leads students to request a place on something that is not there.
+ */
+async function handlePruneCreatorTests(req: VercelRequest, res: VercelResponse) {
+  const caller = await requireAccountRole(req);
+  if (!caller) return void res.status(401).json({ error: "not signed in" });
+  if (caller.role !== "admin") return void res.status(403).json({ error: "admin access required" });
+
+  const { creatorId } = (req.body ?? {}) as { creatorId?: string };
+  const wallet = await creatorWalletOr404(res, creatorId);
+  if (!wallet) return;
+
+  const database = db();
+  const rows = await database.select({ testPda: testUsage.testPda }).from(testUsage).where(eq(testUsage.createdByWallet, wallet));
+  if (rows.length === 0) return void res.status(200).json({ pruned: 0, testPdas: [] });
+
+  // A chain read that fails must delete nothing. Without this, an RPC
+  // outage would look identical to "every test was closed".
+  let missing: string[];
+  try {
+    missing = await findMissingSessions(rows.map((r) => r.testPda));
+  } catch {
+    return void res.status(503).json({ error: "could not reach the chain -- nothing was removed" });
+  }
+  if (missing.length === 0) return void res.status(200).json({ pruned: 0, testPdas: [] });
+
+  await database.delete(testListings).where(inArray(testListings.testPda, missing));
+  await database.delete(testUsage).where(inArray(testUsage.testPda, missing));
+  res.status(200).json({ pruned: missing.length, testPdas: missing });
+}
+
+/**
  * Mandatory bookkeeping for every test, paid or free -- called once from
  * CreateSession.tsx right after its on-chain initializeTestSession call
  * succeeds. testListings (the public-listing table) is NOT this record: a
@@ -893,6 +942,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (action === "creator-detail" && req.method === "GET") return handleCreatorDetail(req, res);
   if (action === "creator-unlist-tests" && req.method === "POST") return handleUnlistCreatorTests(req, res);
   if (action === "creator-delete" && req.method === "POST") return handleDeleteCreator(req, res);
+  if (action === "creator-prune-tests" && req.method === "POST") return handlePruneCreatorTests(req, res);
   if (action === "record-test" && req.method === "POST") return handleRecordTest(req, res);
   if (action === "test-usage" && req.method === "GET") return handleTestUsage(req, res);
 

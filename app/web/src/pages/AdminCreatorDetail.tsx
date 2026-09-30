@@ -6,11 +6,11 @@ import EmptyState from "../components/EmptyState";
 import PageHeader from "../components/PageHeader";
 import Skeleton from "../components/Skeleton";
 import StatCard from "../components/StatCard";
-import { deleteCreator, fetchCreatorDetail, unlistCreatorTests, type CreatorDetail } from "../adminApi";
+import { deleteCreator, fetchCreatorDetail, pruneCreatorTests, unlistCreatorTests, type CreatorDetail } from "../adminApi";
 import { describeError } from "../errors";
 import { useLog } from "../log";
 
-type Pending = "unlist" | "delete" | null;
+type Pending = "unlist" | "delete" | "prune" | null;
 
 /**
  * What one creator has actually done: every test they made, and per test
@@ -49,6 +49,14 @@ export default function AdminCreatorDetail() {
         const { unlisted } = await unlistCreatorTests(creatorId);
         log(`unlisted ${unlisted} test${unlisted === 1 ? "" : "s"}`);
         await refresh();
+      } else if (pending === "prune") {
+        const { pruned } = await pruneCreatorTests(creatorId);
+        log(
+          pruned > 0
+            ? `removed ${pruned} record${pruned === 1 ? "" : "s"} for tests no longer on chain`
+            : "nothing to remove -- every test here still exists on chain"
+        );
+        await refresh();
       } else {
         await deleteCreator(creatorId);
         log("creator account deleted -- their on-chain tests are unaffected");
@@ -65,6 +73,11 @@ export default function AdminCreatorDetail() {
 
   const tests = detail?.tests ?? [];
   const listedCount = tests.filter((t) => t.listed).length;
+  // Rows the chain scan came back without counts for, when the scan itself
+  // worked -- i.e. the session is gone and only the bookkeeping remains.
+  // Gated on statsAvailable so an RPC outage never presents every test as
+  // prunable.
+  const staleCount = detail?.statsAvailable ? tests.filter((t) => t.registered === null).length : 0;
   // null (chain unavailable) must not read as 0 -- sum only when every
   // count is a real number, and show a dash otherwise.
   const sum = (pick: (t: (typeof tests)[number]) => number | null): number | null =>
@@ -158,6 +171,9 @@ export default function AdminCreatorDetail() {
               <button type="button" className="btn-danger-ghost" onClick={() => setPending("unlist")} disabled={listedCount === 0}>
                 Unlist {listedCount} test{listedCount === 1 ? "" : "s"}
               </button>
+              <button type="button" className="btn-danger-ghost" onClick={() => setPending("prune")} disabled={staleCount === 0}>
+                Remove {staleCount} deleted test{staleCount === 1 ? "" : "s"}
+              </button>
               <button type="button" className="btn-danger" onClick={() => setPending("delete")}>
                 Delete account
               </button>
@@ -179,6 +195,27 @@ export default function AdminCreatorDetail() {
             Removes {listedCount} test{listedCount === 1 ? "" : "s"} from public discovery, so students can no longer
             find or request {listedCount === 1 ? "it" : "them"}. The tests keep working for anyone holding a direct
             link, and students already registered are unaffected.
+          </>
+        }
+      />
+
+      <ConfirmModal
+        open={pending === "prune"}
+        onClose={() => setPending(null)}
+        onConfirm={confirmAction}
+        busy={busy}
+        tone="danger"
+        title="Remove records for deleted tests"
+        confirmLabel="Remove records"
+        message={
+          <>
+            {staleCount} test{staleCount === 1 ? "" : "s"} listed here {staleCount === 1 ? "has" : "have"} already been
+            closed on chain, leaving only the bookkeeping row behind. This removes {staleCount === 1 ? "that row" : "those rows"}.
+            <br />
+            <br />
+            Each one is re-checked against the chain first and only removed if the account is confirmed gone, so a test
+            that still exists cannot be caught by this. It does <strong>not</strong> give back free-tier quota -- that is
+            a separate lifetime counter and closing a test never refunded it.
           </>
         }
       />

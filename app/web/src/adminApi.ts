@@ -136,3 +136,11 @@ export const unlistCreatorTests = (creatorId: string) =>
 /** Deletes the creator account only. On-chain tests, registrations and certificates survive. */
 export const deleteCreator = (creatorId: string) =>
   send<void>("/api/auth/creator-delete", "POST", { creatorId });
+
+/**
+ * Drops bookkeeping rows for tests whose on-chain account no longer exists.
+ * Only rows the RPC confirms are gone; a failed chain read removes nothing
+ * and returns 503. Does not refund free-tier quota.
+ */
+export const pruneCreatorTests = (creatorId: string) =>
+  send<{ pruned: number; testPdas: string[] }>("/api/auth/creator-prune-tests", "POST", { creatorId });
