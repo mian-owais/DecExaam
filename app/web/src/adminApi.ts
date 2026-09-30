@@ -98,3 +98,41 @@ export const removeCreator = (creatorId: string, reason?: string) =>
 /** Admin-only. See api/auth/[action].ts's handleSetCreatorTier -- the only way a creator's tier ever changes. */
 export const setCreatorTier = (creatorId: string, tier: Tier) =>
   send<{ id: string; tier: Tier }>("/api/auth/creator-set-tier", "POST", { creatorId, tier });
+
+/**
+ * One of a creator's tests. `registered`/`certified` are null when the
+ * on-chain read failed -- the list still renders, with the counts shown as
+ * unavailable rather than as a misleading zero.
+ *
+ * `tier`/`mcqCount`/`createdAt` are null for a test that exists on chain
+ * but has no test_usage row, i.e. bookkeeping missed it.
+ */
+export type CreatorTest = {
+  testPda: string;
+  title: string | null;
+  listed: boolean;
+  tier: Tier | null;
+  mcqCount: number | null;
+  maxStudents: number | null;
+  createdAt: string | null;
+  registered: number | null;
+  certified: number | null;
+};
+
+export type CreatorDetail = {
+  wallet: string;
+  /** False when the on-chain scan failed; every count will be null. */
+  statsAvailable: boolean;
+  tests: CreatorTest[];
+};
+
+export const fetchCreatorDetail = (creatorId: string) =>
+  get<CreatorDetail>(`/api/auth/creator-detail?creatorId=${encodeURIComponent(creatorId)}`);
+
+/** Removes every public listing for this creator's tests. Does not touch the chain. */
+export const unlistCreatorTests = (creatorId: string) =>
+  send<{ unlisted: number }>("/api/auth/creator-unlist-tests", "POST", { creatorId });
+
+/** Deletes the creator account only. On-chain tests, registrations and certificates survive. */
+export const deleteCreator = (creatorId: string) =>
+  send<void>("/api/auth/creator-delete", "POST", { creatorId });

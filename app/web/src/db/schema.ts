@@ -153,7 +153,11 @@ export const testUsage = pgTable("test_usage", {
   // own null-means-unlimited convention. 10 for a free-tier test.
   maxStudents: integer("max_students"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+}, (t) => [
+  // "every test by this creator" -- the admin creator view's own query,
+  // and unindexed this is a sequential scan of every test ever made.
+  index("test_usage_created_by_wallet_idx").on(t.createdByWallet),
+]);
 
 /**
  * Discovery/marketing metadata for a test -- everything TestSession
@@ -175,7 +179,10 @@ export const testListings = pgTable("test_listings", {
   allowCancellation: text("allow_cancellation").default("true").notNull(), // "true"/"false"
   createdByWallet: text("created_by_wallet").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+}, (t) => [
+  // Same reason as test_usage's: the admin unlist deletes by wallet.
+  index("test_listings_created_by_wallet_idx").on(t.createdByWallet),
+]);
 
 export const REQUEST_STATUSES = [
   "pending",

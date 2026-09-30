@@ -49,6 +49,165 @@ function readOnlyProgram(): anchor.Program<Decexam> {
   return new anchor.Program<Decexam>(idl as Decexam, provider);
 }
 
+/**
+ * Per-session tallies for one creator, keyed by test PDA (base58).
+ *
+ * `registered` is the count of StudentRegistration accounts, which is the
+ * only figure that covers both registration paths -- `join_requests` has no
+ * row for a student a creator registered directly through
+ * RegisterStudents.tsx, and `roll_labels` has none for a self-service one.
+ * `certified` counts Certificate PDAs, which have no database
+ * representation at all.
+ */
+export type CreatorTestStats = { registered: number; certified: number };
+
+/**
+ * Every test PDA (base58) this creator is the on-chain authority of.
+ *
+ * `authority` is the first field after the discriminator, so offset 8 is
+ * fixed -- and it is the *only* fixed offset on TestSession, because `name`
+ * is a variable-length String and everything after it moves. Filtering
+ * server-side is the point: listTestSessions (src/solana.ts) fetches every
+ * session on the program and filters in JS, which an admin page has no
+ * reason to repeat.
+ *
+ * `dataSlice: {length: 0}` because the caller wants the keys, not the
+ * accounts -- nothing is decoded, so the MIN_TEST_SESSION_SIZE guard
+ * listTestSessions needs (against a garbage Vec length in a mis-sized
+ * account) has nothing to protect here.
+ */
+async function listCreatorTestPdas(program: anchor.Program<Decexam>, creatorWallet: string): Promise<string[]> {
+  const filter = program.coder.accounts.memcmp("testSession");
+  const resp = await program.provider.connection.getProgramAccounts(program.programId, {
+    filters: [
+      ...(filter?.offset !== undefined && filter?.bytes !== undefined ? [{ memcmp: filter }] : []),
+      { memcmp: { offset: 8, bytes: creatorWallet } },
+    ],
+    dataSlice: { offset: 0, length: 0 },
+  });
+  return resp.map(({ pubkey }) => pubkey.toBase58());
+}
+
+/**
+ * Counts, per session, in exactly two getProgramAccounts for the whole
+ * program -- not per test. Both slices contain only a session pubkey, so
+ * neither carries a student name, and neither has a length-prefixed field
+ * left in it to mis-decode.
+ *
+ * Registrations reuse the {offset: 8, length: 36} slice and manual decode
+ * from listAllRegistrationRefs (src/solana.ts); the roll number is read and
+ * discarded rather than slicing 32, so the two stay literally the same
+ * shape and a short slice is still detectable.
+ *
+ * Certificates are the cheap case and have no helper anywhere yet:
+ * fixed 84 bytes with `test_session` at offset 8, so a 32-byte slice gives
+ * certified-per-session with no PDA derivation at all. buildCreatorRosterStats
+ * (src/history.ts) derives a keypair per student to get the same number,
+ * which is the right trade when it also needs scores and submissions --
+ * and the wrong one here, where only a count is wanted.
+ */
+async function tallyBySession(
+  program: anchor.Program<Decexam>,
+  accountName: "studentRegistration" | "certificate",
+  sliceLength: number
+): Promise<Map<string, number>> {
+  const filter = program.coder.accounts.memcmp(accountName);
+  const resp = await program.provider.connection.getProgramAccounts(program.programId, {
+    filters: [...(filter?.offset !== undefined && filter?.bytes !== undefined ? [{ memcmp: filter }] : [])],
+    dataSlice: { offset: 8, length: sliceLength },
+  });
+
+  const counts = new Map<string, number>();
+  for (const { account } of resp) {
+    // Short slice = the account is shorter than offset+length, i.e. not
+    // really this type despite matching the discriminator. Skip rather than
+    // read out of bounds.
+    if (account.data.length !== sliceLength) continue;
+    const session = new PublicKey(account.data.subarray(0, 32)).toBase58();
+    counts.set(session, (counts.get(session) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/**
+ * Tests owned by `creatorWallet`, each with its registered/certified counts.
+ *
+ * Three getProgramAccounts regardless of how many tests the creator has --
+ * the property worth protecting here. A per-session loop would be 3N+1
+ * (see fetchSessionRosterStats's doc comment in src/rollNumber.ts, and the
+ * migration away from it recorded in CreatorDashboard.tsx).
+ */
+export async function fetchCreatorTestStats(creatorWallet: string): Promise<Map<string, CreatorTestStats>> {
+  return cachedStats(creatorWallet, () => scanCreatorTestStats(creatorWallet));
+}
+
+/**
+ * Per-instance cache, the same shape api/rpc.ts uses and for the same
+ * reason: serverless instances scale out and each gets its own memory, so a
+ * warm one serves repeat admin loads free while a cold one re-scans. There
+ * is no shared cache in this codebase to use instead -- src/chainCache.ts is
+ * a module-level Map in the browser, which a Node function cannot reach.
+ *
+ * The TTL is minutes rather than api/rpc.ts's 5s because nothing here is on
+ * a polling path: this is an admin opening a page, and a roster count that
+ * is two minutes stale tells the same story as a live one. The in-flight
+ * map is what stops two admins (or a double-mount) both paying for the same
+ * three getProgramAccounts.
+ */
+const STATS_TTL_MS = 120_000;
+const STATS_MAX_ENTRIES = 100;
+const statsCache = new Map<string, { expiresAt: number; value: Map<string, CreatorTestStats> }>();
+const statsInFlight = new Map<string, Promise<Map<string, CreatorTestStats>>>();
+
+async function cachedStats(
+  key: string,
+  compute: () => Promise<Map<string, CreatorTestStats>>
+): Promise<Map<string, CreatorTestStats>> {
+  const hit = statsCache.get(key);
+  if (hit && hit.expiresAt > Date.now()) return hit.value;
+
+  const pending = statsInFlight.get(key);
+  if (pending) return pending;
+
+  const run = compute()
+    .then((value) => {
+      // Oldest-first eviction, so a long-lived instance cannot grow this
+      // without bound if it is asked about many creators.
+      if (statsCache.size >= STATS_MAX_ENTRIES) {
+        const oldest = statsCache.keys().next();
+        if (!oldest.done) statsCache.delete(oldest.value);
+      }
+      statsCache.set(key, { expiresAt: Date.now() + STATS_TTL_MS, value });
+      return value;
+    })
+    .finally(() => {
+      // Cleared whether it resolved or threw: a failed scan must not be
+      // pinned as in-flight, or every later request waits on a dead promise.
+      statsInFlight.delete(key);
+    });
+
+  statsInFlight.set(key, run);
+  return run;
+}
+
+async function scanCreatorTestStats(creatorWallet: string): Promise<Map<string, CreatorTestStats>> {
+  const program = readOnlyProgram();
+  const [testPdas, registrations, certificates] = await Promise.all([
+    listCreatorTestPdas(program, creatorWallet),
+    tallyBySession(program, "studentRegistration", 36),
+    tallyBySession(program, "certificate", 32),
+  ]);
+
+  const stats = new Map<string, CreatorTestStats>();
+  for (const pda of testPdas) {
+    stats.set(pda, {
+      registered: registrations.get(pda) ?? 0,
+      certified: certificates.get(pda) ?? 0,
+    });
+  }
+  return stats;
+}
+
 /** Returns the on-chain authority (base58) for a test, or null if it doesn't exist / isn't decodable. */
 export async function fetchTestSessionAuthority(testPda: string): Promise<string | null> {
   try {

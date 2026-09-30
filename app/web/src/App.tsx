@@ -55,6 +55,7 @@ const TeacherRegistrationRequests = lazy(() => import("./pages/TeacherRegistrati
 const AdminDashboard = lazy(() => import("./pages/AdminDashboard"));
 const AdminUsers = lazy(() => import("./pages/AdminUsers"));
 const AdminCreators = lazy(() => import("./pages/AdminCreators"));
+const AdminCreatorDetail = lazy(() => import("./pages/AdminCreatorDetail"));
 const AdminBlogList = lazy(() => import("./pages/AdminBlogList"));
 const EditorMyPosts = lazy(() => import("./pages/EditorMyPosts"));
 const BlogPostForm = lazy(() => import("./pages/BlogPostForm"));
@@ -397,6 +398,14 @@ export default function App() {
           element={
             <RequireAdmin>
               <AdminCreators />
+            </RequireAdmin>
+          }
+        />
+        <Route
+          path="/admin/creators/:creatorId"
+          element={
+            <RequireAdmin>
+              <AdminCreatorDetail />
             </RequireAdmin>
           }
         />

@@ -1,9 +1,9 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { and, eq, or, ilike, lt, sql } from "drizzle-orm";
 import { db } from "../_db.js";
-import { students, creators, testUsage, ACCOUNT_ROLES, CREATOR_STATUSES, type AccountRole, type CreatorStatus } from "../../src/db/schema.js";
+import { students, creators, testUsage, testListings, ACCOUNT_ROLES, CREATOR_STATUSES, type AccountRole, type CreatorStatus } from "../../src/db/schema.js";
 import { encryptId, idLookupHash, decryptId } from "../_crypto.js";
-import { fetchTestSessionAuthority } from "../_solana.js";
+import { fetchCreatorTestStats, fetchTestSessionAuthority } from "../_solana.js";
 import { FREE_MAX_TESTS, FREE_MAX_STUDENTS, mcqCountFitsTier, type Tier } from "../../src/pricingRules.js";
 import {
   clearStudentSession,
@@ -599,6 +599,158 @@ async function handleSetCreatorTier(req: VercelRequest, res: VercelResponse) {
   res.status(200).json({ id: creatorId, tier });
 }
 
+/** Resolves a creatorId to its wallet, or writes the error response. Shared by the three handlers below. */
+async function creatorWalletOr404(res: VercelResponse, creatorId: string | undefined): Promise<string | null> {
+  if (!creatorId) {
+    res.status(400).json({ error: "creatorId is required" });
+    return null;
+  }
+  const [target] = await db().select({ wallet: creators.wallet }).from(creators).where(eq(creators.id, creatorId)).limit(1);
+  if (!target) {
+    res.status(404).json({ error: "no such creator" });
+    return null;
+  }
+  return target.wallet;
+}
+
+/**
+ * Everything a creator has actually done: their tests, and per test how
+ * many students are registered and certified.
+ *
+ * The test list is a DB read, not a chain read -- testUsage has one
+ * mandatory row per on-chain test whether or not the creator chose to list
+ * it publicly, so it is the complete list. testListings is opt-in and is
+ * only joined for the human-readable title.
+ *
+ * The counts are the opposite: they can only come from chain. joinRequests
+ * has no row for a student registered directly through RegisterStudents.tsx
+ * (see the note in api/tests/[pda]/requests.ts), rollLabels has none for a
+ * self-service registration, and certificates have no database
+ * representation at all. fetchCreatorTestStats pays three
+ * getProgramAccounts for the whole answer, cached per instance.
+ *
+ * A test can appear on chain but not in testUsage if recordTest failed
+ * after initializeTestSession succeeded, so the two sources are merged
+ * rather than one being trusted to cover the other.
+ */
+async function handleCreatorDetail(req: VercelRequest, res: VercelResponse) {
+  const caller = await requireAccountRole(req);
+  if (!caller) return void res.status(401).json({ error: "not signed in" });
+  if (caller.role !== "admin") return void res.status(403).json({ error: "admin access required" });
+
+  const raw = req.query.creatorId;
+  const wallet = await creatorWalletOr404(res, Array.isArray(raw) ? raw[0] : raw);
+  if (!wallet) return;
+
+  const rows = await db()
+    .select({
+      testPda: testUsage.testPda,
+      tier: testUsage.tier,
+      mcqCount: testUsage.mcqCount,
+      maxStudents: testUsage.maxStudents,
+      createdAt: testUsage.createdAt,
+      title: testListings.title,
+      listed: testListings.testPda,
+    })
+    .from(testUsage)
+    .leftJoin(testListings, eq(testListings.testPda, testUsage.testPda))
+    .where(eq(testUsage.createdByWallet, wallet))
+    .orderBy(testUsage.createdAt);
+
+  // A chain read that fails must not take the page down with it -- the test
+  // list is still worth showing, with the counts marked unavailable rather
+  // than silently rendered as zero.
+  let stats: Map<string, { registered: number; certified: number }> | null = null;
+  try {
+    stats = await fetchCreatorTestStats(wallet);
+  } catch {
+    stats = null;
+  }
+
+  const known = new Set(rows.map((r) => r.testPda));
+  const tests = rows.map((r) => ({
+    testPda: r.testPda,
+    title: r.title,
+    listed: r.listed !== null,
+    tier: r.tier,
+    mcqCount: r.mcqCount,
+    maxStudents: r.maxStudents,
+    createdAt: r.createdAt,
+    registered: stats?.get(r.testPda)?.registered ?? null,
+    certified: stats?.get(r.testPda)?.certified ?? null,
+  }));
+
+  // On chain but with no testUsage row. Rare, and worth surfacing rather
+  // than hiding: it means bookkeeping is out of step with reality, and it
+  // is exactly the case a quota check would miss.
+  const orphans = [...(stats?.keys() ?? [])]
+    .filter((pda) => !known.has(pda))
+    .map((pda) => ({
+      testPda: pda,
+      title: null,
+      listed: false,
+      tier: null,
+      mcqCount: null,
+      maxStudents: null,
+      createdAt: null,
+      registered: stats?.get(pda)?.registered ?? null,
+      certified: stats?.get(pda)?.certified ?? null,
+    }));
+
+  res.status(200).json({ wallet, statsAvailable: stats !== null, tests: [...tests, ...orphans] });
+}
+
+/**
+ * Pulls every listing this creator published, so their tests stop being
+ * publicly discoverable.
+ *
+ * Only testListings is touched. testUsage stays, because it is what quota
+ * enforcement and the free-tier student cap read; deleting it would hand
+ * the creator their free tests back. The on-chain test is untouched and
+ * anyone holding a direct link can still sit it -- unlisting is removal
+ * from discovery, not revocation, and the UI says so.
+ */
+async function handleUnlistCreatorTests(req: VercelRequest, res: VercelResponse) {
+  const caller = await requireAccountRole(req);
+  if (!caller) return void res.status(401).json({ error: "not signed in" });
+  if (caller.role !== "admin") return void res.status(403).json({ error: "admin access required" });
+
+  const { creatorId } = (req.body ?? {}) as { creatorId?: string };
+  const wallet = await creatorWalletOr404(res, creatorId);
+  if (!wallet) return;
+
+  const removed = await db().delete(testListings).where(eq(testListings.createdByWallet, wallet)).returning({ testPda: testListings.testPda });
+  res.status(200).json({ unlisted: removed.length });
+}
+
+/**
+ * Deletes the creator row and nothing else.
+ *
+ * Everything they made survives: their on-chain tests, registrations and
+ * certificates are on a ledger this program has no authority to rewrite,
+ * and testUsage/joinRequests/rollLabels are deliberately left so a student
+ * mid-exam can still log in with their roll number and verify their result
+ * afterwards. What this removes is the account -- the wallet can no longer
+ * sign in as a creator or create anything new.
+ *
+ * Their listings stay public, so the app keeps advertising the tests of an
+ * account that no longer exists. That is the chosen behaviour, not an
+ * oversight; creator-unlist-tests is the separate action for it and the UI
+ * offers both in the same dialog.
+ */
+async function handleDeleteCreator(req: VercelRequest, res: VercelResponse) {
+  const caller = await requireAccountRole(req);
+  if (!caller) return void res.status(401).json({ error: "not signed in" });
+  if (caller.role !== "admin") return void res.status(403).json({ error: "admin access required" });
+
+  const { creatorId } = (req.body ?? {}) as { creatorId?: string };
+  const wallet = await creatorWalletOr404(res, creatorId);
+  if (!wallet) return;
+
+  await db().delete(creators).where(eq(creators.id, creatorId as string));
+  res.status(204).end();
+}
+
 /**
  * Mandatory bookkeeping for every test, paid or free -- called once from
  * CreateSession.tsx right after its on-chain initializeTestSession call
@@ -738,6 +890,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (action === "creator-reject" && req.method === "POST") return handleCreatorDecision(req, res, "rejected");
   if (action === "creator-remove" && req.method === "POST") return handleCreatorDecision(req, res, "removed");
   if (action === "creator-set-tier" && req.method === "POST") return handleSetCreatorTier(req, res);
+  if (action === "creator-detail" && req.method === "GET") return handleCreatorDetail(req, res);
+  if (action === "creator-unlist-tests" && req.method === "POST") return handleUnlistCreatorTests(req, res);
+  if (action === "creator-delete" && req.method === "POST") return handleDeleteCreator(req, res);
   if (action === "record-test" && req.method === "POST") return handleRecordTest(req, res);
   if (action === "test-usage" && req.method === "GET") return handleTestUsage(req, res);
 

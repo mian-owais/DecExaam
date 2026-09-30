@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import PageHeader from "../components/PageHeader";
 import CreatorStatusBadge from "../components/CreatorStatusBadge";
 import EmptyState from "../components/EmptyState";
@@ -161,6 +162,13 @@ export default function AdminCreators() {
                       )}
                     </td>
                     <td className="no-print">
+                      <div className="row wrap">
+                        {/* Available in every status: what a creator has
+                            built is worth seeing whether or not they are
+                            currently approved, and it is where delete and
+                            unlist live. */}
+                        <Link to={`/admin/creators/${request.id}`}>View</Link>
+                      </div>
                       {request.status === "pending" && (
                         <div className="row wrap">
                           <button type="button" onClick={() => setPending({ request, kind: "approve" })}>
