@@ -101,34 +101,43 @@ export default function AiQuestionPanel({
         . Multiple-choice only; add any true/false questions yourself. Generated questions appear below,
         fully editable before you create the test.
       </p>
-      <label>
-        Gemini API key
+      {/* A .reg-field, not a bare <label>: the base label rule is flex with
+          space-between, which left the caption at one edge and the input at
+          the other while every other field in this card stacks. One shape
+          per card. */}
+      <div className="ai-key-field reg-field">
+        <label htmlFor="ai-key">Gemini API key</label>
         <input
+          id="ai-key"
           type="password"
           value={apiKey}
           onChange={(e) => handleApiKeyChange(e.target.value)}
           placeholder="paste your free API key"
         />
-      </label>
+      </div>
       {/* Topic and its optional PDF side by side, 70/30 -- see
           .ai-source-row. They are the same decision (what the questions
           are drawn from), and a topic needs the room to be typed in while
           a file button needs only its own width. */}
       <div className="ai-source-row">
-      <label>
-        Topic{pdfFile ? " (optional -- narrows focus within the PDF)" : ""}
+      <div className="reg-field">
+        <label htmlFor="ai-topic">
+          Topic{pdfFile ? " (optional -- narrows focus within the PDF)" : ""}
+        </label>
         <textarea
+          id="ai-topic"
           rows={1}
           className="answer-input full-width"
           value={topic}
           onChange={(e) => setTopic(e.target.value)}
           placeholder="e.g. photosynthesis"
         />
-      </label>
-      <label>
-        Source PDF (optional)
+      </div>
+      <div className="reg-field">
+        <label htmlFor="ai-pdf">Source PDF (optional)</label>
         <div className="row wrap">
           <input
+            id="ai-pdf"
             type="file"
             accept="application/pdf"
             onChange={(e) => {
@@ -147,7 +156,7 @@ export default function AiQuestionPanel({
             </span>
           )}
         </div>
-      </label>
+      </div>
       </div>
       {pdfFile && (
         <p className="hint" style={{ marginTop: -8 }}>

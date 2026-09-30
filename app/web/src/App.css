@@ -3860,26 +3860,33 @@ ul.log li:first-child {
    rather than percentages so the 20px gap comes out of the row rather
    than forcing it past 100% and overflowing.
 
-   Both captions have to be pulled above their controls for the columns
-   to start on the same line. They do not agree by default: the base
-   `label` rule is flex with `space-between`, which puts the file button
-   at the far right of its cell, while `label:has(textarea)` already
-   stacks Topic. Restating column here settles both, and `min-width: 0`
-   is what lets a native file input -- which has a wide intrinsic size --
-   shrink into a 30% column instead of pushing the row wider. */
+   Both children are .reg-field, so the caption-above-control shape comes
+   from the same place as every other field in this card rather than from
+   an override wrestling bare labels out of the base `space-between`
+   rule. */
 .ai-source-row {
   display: grid;
   grid-template-columns: 7fr 3fr;
   gap: 14px 20px;
   align-items: start;
+  /* Matches the row gap inside these grids. The card stacks three separate
+     grids, and with no margin between them the next caption sits flush
+     against the previous field's bottom edge -- which is what made
+     "Difficulty" look welded to the Topic box. */
+  margin-top: 14px;
 }
 
-.ai-source-row > label {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 6px;
-  margin-bottom: 0;
+/* What lets a native file input -- which has a wide intrinsic size --
+   shrink into the 30% column instead of pushing the row wider. */
+.ai-source-row > .reg-field {
   min-width: 0;
+}
+
+/* A key is an opaque secret, not prose: a full-card-width input for one
+   reads as a mistake. Capped so the card's controls step in a deliberate
+   order rather than every row running to a different right edge. */
+.ai-key-field input {
+  max-width: 420px;
 }
 
 /* Difficulty, Number of questions and Generate on one row (AiQuestionPanel).
@@ -3890,12 +3897,20 @@ ul.log li:first-child {
    `align-items: end` is the part that makes it read as one row: the two
    fields are a caption stacked over a control and the button is just a
    control, so aligning to the row's end puts the button on the inputs'
-   line instead of floating level with the captions above them. */
+   line instead of floating level with the captions above them.
+
+   Not 1fr 1fr: an equal split handed Difficulty half the card for a select
+   holding one of three words, while Number of questions had to fit an
+   input plus its "N remaining of M" suffix into the same width. Each
+   column now asks for what it actually needs -- Difficulty capped, the
+   count field given the larger minimum and the slack, Generate its own
+   width. */
 .ai-controls {
   display: grid;
-  grid-template-columns: 1fr 1fr auto;
+  grid-template-columns: minmax(140px, 240px) minmax(240px, 1fr) auto;
   gap: 14px 20px;
   align-items: end;
+  margin-top: 14px;
 }
 
 /* Same 900px step .reg-form-grid takes, and for the same reason -- below
