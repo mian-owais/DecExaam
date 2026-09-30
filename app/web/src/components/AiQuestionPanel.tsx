@@ -45,7 +45,6 @@ export default function AiQuestionPanel({
   const openRouterConnected = !!creds.openrouter;
   const geminiKey = creds.gemini ?? "";
   const activeConfigured = provider === "openrouter" ? openRouterConnected : !!geminiKey.trim();
-  const bothConfigured = openRouterConnected && !!geminiKey.trim();
 
   const refreshCreds = useCallback(() => setCreds(loadAiCredentials()), []);
 
@@ -288,13 +287,6 @@ export default function AiQuestionPanel({
             placeholder="paste your free API key"
           />
         </div>
-      )}
-
-      {bothConfigured && (
-        <p className="hint">
-          If {provider === "openrouter" ? "OpenRouter" : "Gemini"} is unavailable, DecExam will try the other
-          one and tell you which answered.
-        </p>
       )}
 
       {/* Topic and its optional PDF side by side, 70/30 -- see
