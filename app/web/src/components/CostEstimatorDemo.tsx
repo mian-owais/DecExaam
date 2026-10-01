@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { LAMPORTS_PER_SOL } from "@solana/web3.js";
-import { estimateSessionCost } from "../rentEstimate";
+import { estimateSessionCost, refreshRentParams } from "../rentEstimate";
+import { RPC_URL } from "../rpcConfig";
 import { STUDENT_FUND_LAMPORTS } from "../fundingConfig";
 import { MAX_QUESTIONS } from "../questionTypes";
 
@@ -10,9 +11,11 @@ import { MAX_QUESTIONS } from "../questionTypes";
 const MAX_SIGNERS = 5;
 
 // Reference price only, not a live feed -- keeps the estimate legible
-// without pretending to track the market. Matches the price used
-// throughout this app's own cost-analysis conversations.
-const SOL_PRICE_USD = 93;
+// without pretending to track the market, and keeps a marketing page off
+// a third-party price API. Spot price on 2026-10-01; update it when it
+// has drifted far enough to mislead. The SOL figures beside each dollar
+// amount are the real ones and do not depend on this.
+const SOL_PRICE_USD = 118;
 
 // Illustrative service fee, not an on-chain figure -- DecExam itself
 // charges nothing today; this is a placeholder for what a $1/student
@@ -42,10 +45,14 @@ function formatUsd(usd: number): string {
 }
 
 /**
- * Live rent-exemption estimate for visitors, using the exact same
- * `estimateSessionCost` the in-app Create Session page shows a creator
- * while they build a real exam -- not a separate, hand-copied formula that
- * could quietly drift from it.
+ * Rent-exemption estimate for visitors.
+ *
+ * `estimateSessionCost` is shared with the rest of the app rather than
+ * being a hand-copied formula here, and its byte counts are a port of
+ * state.rs guarded by rentEstimate.property.test.ts. The rent *rate* is
+ * read off the chain on mount -- it is a cluster parameter, it has moved
+ * before, and no amount of agreement with the Rust would have caught
+ * that.
  *
  * Two things come back to the creator, not one: `creatorSol` (the session +
  * roster accounts) is reclaimed via `close_session`/`remove_student`, and
@@ -62,6 +69,20 @@ export default function CostEstimatorDemo() {
   const [questionCount, setQuestionCount] = useState(30);
   const [numSigners, setNumSigners] = useState(3);
   const [students, setStudents] = useState(100);
+  // Bumped when the chain answers, to re-run the estimate below with the
+  // real rent rate. The rate is module state rather than React state --
+  // see rentEstimate.ts -- so this only needs to trigger a render.
+  const [, setRentTick] = useState(0);
+
+  useEffect(() => {
+    let live = true;
+    refreshRentParams({ rpcUrl: RPC_URL }).then(() => {
+      if (live) setRentTick((t) => t + 1);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
 
   const est = estimateSessionCost({
     numSigners,
@@ -71,9 +92,16 @@ export default function CostEstimatorDemo() {
     registeredStudents: students,
   });
 
-  const sessionRefundSol = est.creatorSol;
+  // Two different quantities, and conflating them is what went wrong
+  // here before: the creator pays ALL of creatorSol up front, but only
+  // creatorRefundableSol ever comes back. The difference is certificate
+  // rent, which no instruction can close -- close_session says plainly
+  // that it orphans certificates rather than cascading into them.
+  const creatorRentSol = est.creatorSol;
+  const sessionRefundSol = est.creatorRefundableSol;
+  const certificateLockedSol = est.creatorPermanentSol;
   const studentFundSol = (STUDENT_FUND_LAMPORTS / LAMPORTS_PER_SOL) * students;
-  const upfrontSol = sessionRefundSol + studentFundSol;
+  const upfrontSol = creatorRentSol + studentFundSol;
   const studentRentSol = est.perStudentSol * students;
   const studentSweepbackSol = Math.max(0, studentFundSol - studentRentSol);
   const feeUsd = students * DECEXAM_FEE_USD_PER_STUDENT;
@@ -139,7 +167,7 @@ export default function CostEstimatorDemo() {
           </span>
         </div>
         <div className="landing-cost-row landing-cost-subtract">
-          <span>− Refundable (test rent + unused student funds)</span>
+          <span>− Refundable (test + roster rent, unused student funds)</span>
           <span className="landing-cost-value">
             −{formatSol(usdToSol(refundableUsd))}{" "}
             <span className="landing-cost-usd">−{formatUsd(refundableUsd)}</span>
@@ -152,6 +180,13 @@ export default function CostEstimatorDemo() {
           </span>
         </div>
       </div>
+      {certificateLockedSol > 0 && (
+        <p className="landing-cost-note">
+          Net cost is mostly rent that cannot be reclaimed: {formatSol(certificateLockedSol)} of certificate
+          rent (one per student, issued on chain and never closed) plus the rent each submission consumes.
+          Everything else &mdash; the test account, the roster, and unused student funds &mdash; comes back.
+        </p>
+      )}
     </div>
   );
 }

@@ -37,7 +37,7 @@ const CREATOR_STEPS: Step[] = [
     icon: "edit",
     title: "4. Add questions",
     body:
-      "Multiple-choice and true/false are DecExam's only question types. Add either by hand, or generate a first draft of multiple-choice questions from a topic or an uploaded PDF using a free AI provider -- sign in to OpenRouter in one click, or paste your own free Gemini key. Drafts are always shown for review before anything is saved. True/false questions are yours to write. The page shows a live estimated on-chain cost as you add questions.",
+      "Multiple-choice and true/false are DecExam's only question types. Add either by hand, or generate a first draft of multiple-choice questions from a topic or an uploaded PDF using a free AI provider -- sign in to OpenRouter in one click, or paste your own free Gemini key. Drafts are always shown for review before anything is saved. True/false questions are yours to write.",
   },
   {
     icon: "check",

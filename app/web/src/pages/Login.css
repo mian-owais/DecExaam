@@ -1244,6 +1244,19 @@
   font-size: var(--l-text-xl);
 }
 
+/* Why the net number isn't zero. The card nets refunds out of the
+   upfront total, which reads as though everything comes back; this names
+   the part that does not. Quieter than a row -- it explains the table
+   rather than being a line in it. */
+.landing-cost-note {
+  /* .landing-cost-card is a flex column with its own 24px gap, so a
+     margin here would stack on top of it. */
+  margin: 0;
+  font-size: var(--l-text-sm);
+  line-height: 1.5;
+  color: var(--l-ink-soft);
+}
+
 /* The upfront sum before either refundable portion comes back out --
    a step along the way, not the headline number, so it's styled between
    a plain row and the final .landing-cost-total. */
