@@ -523,12 +523,27 @@ export async function chainTime(): Promise<number> {
   return blockTime;
 }
 
+/**
+ * Chain-aware counterpart to errors.ts's `describeError`. The
+ * empty-message fallback below is there for the same reason as in that
+ * file -- a `crypto.subtle` rejection is a `DOMException` with no
+ * message at all, and without this the caller renders a bare "failed
+ * to...:" with nothing after it.
+ */
 export function describeError(err: unknown): string {
   if (err instanceof anchor.AnchorError) {
     return `${err.error.errorCode.code}: ${err.error.errorMessage}`;
   }
-  if (err instanceof Error) return err.message;
-  return String(err);
+  if (err instanceof Error) return err.message?.trim() || err.name?.trim() || "unknown error";
+  if (err === null || err === undefined) return "unknown error";
+  try {
+    return String(err).trim() || "unknown error";
+  } catch {
+    // Null-prototype objects have no toString. This runs inside catch
+    // blocks, so throwing here would turn a handled failure into an
+    // unhandled one.
+    return "unknown error";
+  }
 }
 
 /**
