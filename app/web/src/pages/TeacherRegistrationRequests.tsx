@@ -144,6 +144,7 @@ export default function TeacherRegistrationRequests() {
             }}
           />
           <select
+            aria-label="Filter by status"
             value={status}
             onChange={(e) => {
               setStatus(e.target.value);
@@ -158,6 +159,7 @@ export default function TeacherRegistrationRequests() {
             <option value="cancelled">Cancelled</option>
           </select>
           <select
+            aria-label="Filter by country"
             value={country}
             onChange={(e) => {
               setCountry(e.target.value);
@@ -169,7 +171,7 @@ export default function TeacherRegistrationRequests() {
               <option key={c}>{c}</option>
             ))}
           </select>
-          <select value={sort} onChange={(e) => setSort(e.target.value)}>
+          <select aria-label="Sort order" value={sort} onChange={(e) => setSort(e.target.value)}>
             <option value="newest">Newest first</option>
             <option value="oldest">Oldest first</option>
             <option value="name">Name (A-Z)</option>

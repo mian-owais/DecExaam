@@ -84,7 +84,7 @@ export default function AdminUsers() {
             value={q}
             onChange={(e) => setQ(e.target.value)}
           />
-          <select value={role} onChange={(e) => setRole(e.target.value as AccountRole | "")}>
+          <select aria-label="Filter by role" value={role} onChange={(e) => setRole(e.target.value as AccountRole | "")}>
             <option value="">All roles</option>
             <option value="candidate">Candidate</option>
             <option value="editor">Editor</option>

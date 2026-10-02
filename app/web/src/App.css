@@ -55,7 +55,12 @@
 
   --text: #121b2b;
   --text-muted: #3d4a60;
-  --text-faint: #6c7c93;
+  /* 1.4.3 wants 4.5:1 for text this size, and the previous #6c7c93
+     measured 4.25:1 on --surface -- close, but failing, and .hint uses
+     it at 12px all over the app. Nothing flagged it for a long time
+     because every .hint sits in a .card, and .card and body both carried
+     gradients that stopped contrast being computed at all. */
+  --text-faint: #5f6f87;
 
   --accent: #e0b354;
   --accent-2: #c49942;
@@ -81,10 +86,17 @@
   --danger: #dc2626;
   --danger-soft: rgba(220, 38, 38, 0.09);
   --danger-border: rgba(220, 38, 38, 0.3);
+  /* Same split as --success-ink. --danger reads 4.19:1 as text on
+     --danger-soft, which is under 1.4.3's 4.5:1 for body-size text. Fill
+     and border stay --danger; labels take this. */
+  --danger-ink: #991b1b;
 
   --warning: #d97706;
   --warning-soft: rgba(217, 119, 6, 0.13);
   --warning-border: rgba(217, 119, 6, 0.3);
+  /* Amber is the worst offender of the set: --warning on --warning-soft
+     is 2.77:1. This is 6.16:1 on the same ground. */
+  --warning-ink: #92400e;
 
   --radius-xs: 4px;
   --radius-sm: 8px;
@@ -214,10 +226,36 @@ html {
 body {
   margin: 0;
   font-family: var(--font-sans);
-  background: var(--bg-glow), var(--bg);
-  background-attachment: fixed;
+  /* Flat. The glow moved to ::before below -- see why there. */
+  background: var(--bg);
   color: var(--text);
   line-height: 1.45;
+}
+
+/* The page glow -- two very faint radial gradients that used to sit on
+   `body` itself with background-attachment: fixed.
+
+   They are painted by a pseudo-element now for a reason that has nothing
+   to do with how they look: a contrast checker resolves an element's
+   background by compositing the boxes underneath it, and it gives up the
+   moment one of them carries a gradient it cannot evaluate statically.
+   `body` is underneath everything, so two 6%-alpha gradients made every
+   piece of text on every page unmeasurable -- an audit of one admin page
+   returned 37 "background color could not be determined" findings, and
+   that fog was hiding four badge colours that genuinely failed 1.4.3.
+
+   A pseudo-element is not an element, so it is not in the box stack the
+   checker walks; `body` now answers with a flat colour and the text above
+   it can actually be checked. Pixels are unchanged: fixed + inset: 0
+   reproduces background-attachment: fixed, and a negative z-index keeps
+   it above the canvas background but behind all in-flow content. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: var(--bg-glow);
+  pointer-events: none;
 }
 
 /* Nothing constrained replaced content before this. A question paper can
@@ -1133,24 +1171,32 @@ samp {
   color: var(--text-muted);
   border-color: var(--border);
 }
+/* Every variant sets its label in the -ink tone, not the base hue. A
+   badge is small text (0.76rem) on a tinted ground, so 1.4.3 wants
+   4.5:1, and the base hues are fills -- as text they measured 1.78:1
+   (accent), 2.25:1 (success), 2.77:1 (warning) and 4.19:1 (danger).
+   Only --warning was ever reported, because the rest sat inside .card,
+   whose background used to be a gradient that contrast checkers give up
+   on. Fills and borders are unchanged, so the badges look the same
+   except for darker text. */
 .badge-accent {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-ink);
   border-color: var(--accent-border);
 }
 .badge-success {
   background: var(--success-soft);
-  color: var(--success);
+  color: var(--success-ink);
   border-color: var(--success-border);
 }
 .badge-danger {
   background: var(--danger-soft);
-  color: var(--danger);
+  color: var(--danger-ink);
   border-color: var(--danger-border);
 }
 .badge-warning {
   background: var(--warning-soft);
-  color: var(--warning);
+  color: var(--warning-ink);
   border-color: var(--warning-border);
 }
 
@@ -1159,7 +1205,15 @@ samp {
 /* ---------------------------------------------------------------------- */
 
 .card {
-  background: linear-gradient(180deg, var(--surface) 0%, var(--surface) 100%);
+  /* Was `linear-gradient(180deg, var(--surface) 0%, var(--surface) 100%)`
+     -- a flat colour written as a gradient between two identical stops,
+     so it painted exactly these pixels. It was not harmless: automated
+     contrast checkers cannot resolve a gradient statically, so every
+     piece of text inside any card came back "background color could not
+     be determined" instead of being checked. One audit of this page
+     raised 47 findings and 37 of them were that, which also meant three
+     genuinely failing badge colours underneath went unmeasured. */
+  background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   padding: 20px;
@@ -1661,6 +1715,25 @@ ul {
 
 .table-scroll table {
   min-width: 480px;
+}
+
+/* WCAG 2.2 target size (2.5.8): a pointer target needs 24x24 CSS px, or
+   enough clear space around it to make up the difference.
+   A row-action <a> is the case that fails. It is inline, so it was only
+   as tall as its text -- "View" measured 31.3x19 -- while the <button>s
+   beside it already clear 24 through their own padding. inline-flex is
+   what lets min-height apply to the link at all; the padding keeps the
+   two kinds of control on the same visual line rather than making the
+   link look like a button. */
+.table-scroll td a,
+.table-scroll td button {
+  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.table-scroll td a {
+  padding-block: 2px;
 }
 
 /* Fixed column widths (via <colgroup>) so widening the actions cell to

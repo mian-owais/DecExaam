@@ -101,7 +101,14 @@ export default function AdminCreators() {
             value={q}
             onChange={(e) => setQ(e.target.value)}
           />
-          <select value={status} onChange={(e) => setStatus(e.target.value as CreatorStatus | "")}>
+          {/* The visible cue is the "All statuses" option itself, which a
+              screen reader only reaches after the control is announced --
+              by which point it has no name. */}
+          <select
+            aria-label="Filter by status"
+            value={status}
+            onChange={(e) => setStatus(e.target.value as CreatorStatus | "")}
+          >
             <option value="">All statuses</option>
             <option value="pending">Pending review</option>
             <option value="approved">Approved</option>
@@ -147,9 +154,15 @@ export default function AdminCreators() {
                       <CreatorStatusBadge status={request.status} />
                       {request.rejectionReason && <p className="hint">{request.rejectionReason}</p>}
                     </td>
+                    {/* The tier select is named per row, not just "Tier":
+                        the column header labels the column, but a screen
+                        reader moving control to control hears each select
+                        on its own, and four identically-named ones give no
+                        way to tell whose tier is whose. */}
                     <td data-label="Tier">
                       {request.status === "approved" ? (
                         <select
+                          aria-label={`Tier for ${request.fullName || request.wallet}`}
                           value={request.tier}
                           disabled={tierBusyId === request.id}
                           onChange={(e) => handleTierChange(request, e.target.value as Tier)}
