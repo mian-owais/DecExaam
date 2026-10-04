@@ -335,3 +335,51 @@ fn the_reference_root_agrees_at_a_realistic_cohort_size() {
         merkle::published_root(&root, 119)
     );
 }
+
+/// Compute units for the instructions most at risk from a size-tuned
+/// build. `score_submission_v2` is the one to watch: it hashes a leaf
+/// and walks the Merkle frontier, so it is the only v2 instruction whose
+/// cost grows with anything.
+///
+/// Not an assertion -- a measurement, printed so a profile change can be
+/// judged rather than guessed at.
+///   cargo test --test v2_results compute_units -- --ignored --nocapture
+#[test]
+#[ignore = "prints compute units; run with --ignored --nocapture"]
+fn compute_units() {
+    let mut ctx = new_session_v2(1, 1, 120, 3600, 0);
+    let alice = ctx.new_candidate();
+    let reg = ctx.register(&alice.pubkey(), 1, "Alice", 0);
+    println!("CU register_student_v2   {}", cu(&reg));
+
+    ctx.approve(0).unwrap();
+    ctx.unlock().unwrap();
+    let entries: Vec<AnswerEntryV2> = (0..120u8).map(|i| entry(i, i % 4)).collect();
+    let ans = ctx.answer(&alice, entries);
+    println!("CU submit_answers_v2 x120 {}", cu(&ans));
+
+    ctx.warp_seconds(3601);
+    ctx.end_test().unwrap();
+    let key = ctx.answer_key.clone();
+    let rev = ctx.reveal_key_chunk(0, key);
+    println!("CU reveal_answer_key_v2   {}", cu(&rev));
+
+    let open = ctx.open_results();
+    println!("CU open_results           {}", cu(&open));
+    let score = ctx.score(&alice.pubkey(), 1);
+    println!("CU score_submission_v2    {}", cu(&score));
+    let pubres = ctx.publish_results();
+    println!("CU publish_results        {}", cu(&pubres));
+
+    ctx.warp_seconds(MIN_DISPUTE_WINDOW_SECONDS as i64 + 1);
+    let cranker = ctx.new_candidate();
+    let close = ctx.close_candidate(&cranker, &alice.pubkey(), 1);
+    println!("CU close_candidate        {}", cu(&close));
+}
+
+fn cu(res: &litesvm::types::TransactionResult) -> u64 {
+    match res {
+        Ok(m) => m.compute_units_consumed,
+        Err(e) => e.meta.compute_units_consumed,
+    }
+}
