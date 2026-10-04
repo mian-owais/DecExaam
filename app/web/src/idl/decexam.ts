@@ -71,6 +71,34 @@ export type Decexam = {
       "args": []
     },
     {
+      "name": "approveUnlockV2",
+      "docs": [
+        "A listed signer approves unlocking, recorded as a bit rather than",
+        "a pubkey pushed onto a vector."
+      ],
+      "discriminator": [
+        229,
+        210,
+        111,
+        34,
+        185,
+        27,
+        192,
+        173
+      ],
+      "accounts": [
+        {
+          "name": "testSession",
+          "writable": true
+        },
+        {
+          "name": "signer",
+          "signer": true
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "closeSession",
       "docs": [
         "Authority closes a TestSession it no longer wants (a mistaken or",
@@ -105,6 +133,41 @@ export type Decexam = {
       "args": []
     },
     {
+      "name": "closeSessionV2",
+      "docs": [
+        "Discards an unused session, refunding `rent_payer`. Refused once",
+        "the exam has begun -- the session is the permanent record."
+      ],
+      "discriminator": [
+        202,
+        119,
+        21,
+        164,
+        226,
+        140,
+        29,
+        78
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "signer": true,
+          "relations": [
+            "testSession"
+          ]
+        },
+        {
+          "name": "rentPayer",
+          "writable": true
+        },
+        {
+          "name": "testSession",
+          "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "endTest",
       "docs": [
         "Permissionless: flips the session to `Ended` once the shared exam",
@@ -120,6 +183,29 @@ export type Decexam = {
         175,
         31,
         209
+      ],
+      "accounts": [
+        {
+          "name": "testSession",
+          "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "endTestV2",
+      "docs": [
+        "Permissionless: closes the exam window once its time is up."
+      ],
+      "discriminator": [
+        246,
+        177,
+        227,
+        138,
+        191,
+        206,
+        24,
+        166
       ],
       "accounts": [
         {
@@ -256,6 +342,147 @@ export type Decexam = {
         {
           "name": "answerByteCap",
           "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "initializeTestSessionV2",
+      "docs": [
+        "Creates a v2 session: `payer` is separate from `authority` and is",
+        "recorded, so every later close refunds whoever actually paid."
+      ],
+      "discriminator": [
+        201,
+        87,
+        158,
+        70,
+        46,
+        14,
+        105,
+        140
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "docs": [
+            "Controls the test. Signs, but never pays."
+          ],
+          "signer": true
+        },
+        {
+          "name": "payer",
+          "docs": [
+            "Pays for every account this session creates, and is refunded by",
+            "every close. The same wallet as `authority` on an unsponsored",
+            "test; DecExam's relayer on a sponsored one."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "testSession",
+          "docs": [
+            "Seeded on `authority`, not `payer`: the creator's address is what",
+            "identifies their tests, and who paid must not change where a",
+            "session lives."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  115,
+                  115,
+                  105,
+                  111,
+                  110,
+                  50
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "authority"
+              },
+              {
+                "kind": "arg",
+                "path": "testId"
+              }
+            ]
+          }
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "testId",
+          "type": "u64"
+        },
+        {
+          "name": "name",
+          "type": "string"
+        },
+        {
+          "name": "signers",
+          "type": {
+            "vec": "pubkey"
+          }
+        },
+        {
+          "name": "threshold",
+          "type": "u8"
+        },
+        {
+          "name": "startTime",
+          "type": "i64"
+        },
+        {
+          "name": "questionCount",
+          "type": "u8"
+        },
+        {
+          "name": "durationSeconds",
+          "type": "i64"
+        },
+        {
+          "name": "disputeWindowSeconds",
+          "type": "u32"
+        },
+        {
+          "name": "questionsContentHash",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "questionsUri",
+          "type": "string"
+        },
+        {
+          "name": "contentKeyCommitment",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "answerKeyCommitment",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
         }
       ]
     },
@@ -424,6 +651,137 @@ export type Decexam = {
       ]
     },
     {
+      "name": "registerStudentV2",
+      "docs": [
+        "Registers a student and creates their submission up front, so the",
+        "student's wallet never has to hold rent."
+      ],
+      "discriminator": [
+        44,
+        85,
+        61,
+        44,
+        145,
+        175,
+        86,
+        175
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "signer": true,
+          "relations": [
+            "testSession"
+          ]
+        },
+        {
+          "name": "payer",
+          "docs": [
+            "Must be the address the session recorded at creation, so the rent",
+            "these two accounts hold is refundable to exactly one known party."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "testSession",
+          "writable": true
+        },
+        {
+          "name": "registration",
+          "docs": [
+            "Shares v1's `roster` seeds and layout -- the registration account",
+            "did not need to change, and reusing it keeps roll-number lookups",
+            "identical across both versions."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  114,
+                  111,
+                  115,
+                  116,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "testSession"
+              },
+              {
+                "kind": "arg",
+                "path": "rollNumber"
+              }
+            ]
+          }
+        },
+        {
+          "name": "submission",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  117,
+                  98,
+                  109,
+                  105,
+                  115,
+                  115,
+                  105,
+                  111,
+                  110,
+                  50
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "testSession"
+              },
+              {
+                "kind": "account",
+                "path": "candidate"
+              }
+            ]
+          }
+        },
+        {
+          "name": "candidate",
+          "docs": [
+            "The student's derived exam keypair (rollNumber.ts's",
+            "`deriveStudentKeypair`). Not a PDA of this program, so it cannot be",
+            "constrained by seeds; the client is trusted to pass the right",
+            "address, exactly as v1 already trusts it for `name`."
+          ],
+          "writable": true
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "rollNumber",
+          "type": "u32"
+        },
+        {
+          "name": "name",
+          "type": "string"
+        },
+        {
+          "name": "fundLamports",
+          "type": "u64"
+        }
+      ]
+    },
+    {
       "name": "removeStudent",
       "docs": [
         "Authority removes a student's registration, freeing their roll",
@@ -474,6 +832,114 @@ export type Decexam = {
               {
                 "kind": "arg",
                 "path": "rollNumber"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "rollNumber",
+          "type": "u32"
+        }
+      ]
+    },
+    {
+      "name": "removeStudentV2",
+      "docs": [
+        "Removes a registration before the exam opens, refunding both",
+        "accounts to `rent_payer`."
+      ],
+      "discriminator": [
+        154,
+        163,
+        48,
+        19,
+        64,
+        226,
+        151,
+        64
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "signer": true,
+          "relations": [
+            "testSession"
+          ]
+        },
+        {
+          "name": "rentPayer",
+          "docs": [
+            "Receives the rent from both closed accounts. Constrained to the",
+            "address the session recorded, so removal cannot be used to route a",
+            "sponsor's deposit to whoever signs."
+          ],
+          "writable": true
+        },
+        {
+          "name": "testSession",
+          "writable": true,
+          "relations": [
+            "submission"
+          ]
+        },
+        {
+          "name": "registration",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  114,
+                  111,
+                  115,
+                  116,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "testSession"
+              },
+              {
+                "kind": "arg",
+                "path": "rollNumber"
+              }
+            ]
+          }
+        },
+        {
+          "name": "submission",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  117,
+                  98,
+                  109,
+                  105,
+                  115,
+                  115,
+                  105,
+                  111,
+                  110,
+                  50
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "testSession"
+              },
+              {
+                "kind": "account",
+                "path": "submission.candidate",
+                "account": "candidateSubmissionV2"
               }
             ]
           }
@@ -543,6 +1009,55 @@ export type Decexam = {
       ]
     },
     {
+      "name": "revealAnswerKeyV2",
+      "docs": [
+        "Authority reveals the flat answer key in chunks, verified against",
+        "the commitment once complete."
+      ],
+      "discriminator": [
+        35,
+        225,
+        32,
+        2,
+        234,
+        237,
+        130,
+        40
+      ],
+      "accounts": [
+        {
+          "name": "testSession",
+          "writable": true
+        },
+        {
+          "name": "authority",
+          "signer": true,
+          "relations": [
+            "testSession"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "startIndex",
+          "type": "u8"
+        },
+        {
+          "name": "chunk",
+          "type": "bytes"
+        },
+        {
+          "name": "salt",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        }
+      ]
+    },
+    {
       "name": "revealContentKey",
       "docs": [
         "Authority reveals the AES-256-GCM key needed to decrypt the question",
@@ -558,6 +1073,47 @@ export type Decexam = {
         49,
         87,
         84
+      ],
+      "accounts": [
+        {
+          "name": "testSession",
+          "writable": true
+        },
+        {
+          "name": "authority",
+          "signer": true,
+          "relations": [
+            "testSession"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "contentKey",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "revealContentKeyV2",
+      "docs": [
+        "Authority publishes the question-paper decryption key, checked",
+        "against the commitment made at creation."
+      ],
+      "discriminator": [
+        91,
+        59,
+        251,
+        209,
+        61,
+        112,
+        238,
+        74
       ],
       "accounts": [
         {
@@ -615,74 +1171,33 @@ export type Decexam = {
       "args": []
     },
     {
-      "name": "selfRegisterStudent",
+      "name": "scoreSubmissionV2",
       "docs": [
-        "Permissionless: a candidate registers themselves for an existing",
-        "session, no wallet or authority approval needed -- signed by their",
-        "own roll-number-derived keypair (see `studentIdentity.ts`). Same",
-        "on-chain uniqueness guarantees as `register_student`."
+        "Permissionless: scores one candidate once the key is revealed."
       ],
       "discriminator": [
-        238,
-        145,
-        183,
-        151,
-        138,
-        171,
-        180,
-        204
+        126,
+        161,
+        107,
+        247,
+        235,
+        251,
+        13,
+        243
       ],
       "accounts": [
         {
-          "name": "candidate",
-          "writable": true,
-          "signer": true
+          "name": "testSession",
+          "relations": [
+            "submission"
+          ]
         },
         {
-          "name": "testSession"
-        },
-        {
-          "name": "registration",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  114,
-                  111,
-                  115,
-                  116,
-                  101,
-                  114
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "testSession"
-              },
-              {
-                "kind": "arg",
-                "path": "rollNumber"
-              }
-            ]
-          }
-        },
-        {
-          "name": "systemProgram",
-          "address": "11111111111111111111111111111111"
+          "name": "submission",
+          "writable": true
         }
       ],
-      "args": [
-        {
-          "name": "rollNumber",
-          "type": "u32"
-        },
-        {
-          "name": "name",
-          "type": "string"
-        }
-      ]
+      "args": []
     },
     {
       "name": "submitAnswers",
@@ -761,6 +1276,82 @@ export type Decexam = {
       ]
     },
     {
+      "name": "submitAnswersV2",
+      "docs": [
+        "Candidate writes or clears answers. One byte per answer; 0xFF",
+        "clears."
+      ],
+      "discriminator": [
+        84,
+        130,
+        128,
+        63,
+        209,
+        8,
+        226,
+        138
+      ],
+      "accounts": [
+        {
+          "name": "candidate",
+          "signer": true,
+          "relations": [
+            "submission"
+          ]
+        },
+        {
+          "name": "testSession",
+          "relations": [
+            "submission"
+          ]
+        },
+        {
+          "name": "submission",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  117,
+                  98,
+                  109,
+                  105,
+                  115,
+                  115,
+                  105,
+                  111,
+                  110,
+                  50
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "testSession"
+              },
+              {
+                "kind": "account",
+                "path": "candidate"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "entries",
+          "type": {
+            "vec": {
+              "defined": {
+                "name": "answerEntryV2"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "submitTest",
       "docs": [
         "Candidate explicitly finalizes their submission early. Immediate",
@@ -824,6 +1415,70 @@ export type Decexam = {
       "args": []
     },
     {
+      "name": "submitTestV2",
+      "docs": [
+        "Candidate ends their own attempt early."
+      ],
+      "discriminator": [
+        181,
+        46,
+        114,
+        226,
+        88,
+        160,
+        98,
+        164
+      ],
+      "accounts": [
+        {
+          "name": "candidate",
+          "signer": true,
+          "relations": [
+            "submission"
+          ]
+        },
+        {
+          "name": "testSession",
+          "relations": [
+            "submission"
+          ]
+        },
+        {
+          "name": "submission",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  117,
+                  98,
+                  109,
+                  105,
+                  115,
+                  115,
+                  105,
+                  111,
+                  110,
+                  50
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "testSession"
+              },
+              {
+                "kind": "account",
+                "path": "candidate"
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "unlockSession",
       "docs": [
         "Permissionless: flips the session open once threshold approvals",
@@ -847,6 +1502,30 @@ export type Decexam = {
         }
       ],
       "args": []
+    },
+    {
+      "name": "unlockSessionV2",
+      "docs": [
+        "Permissionless: opens the exam window once the threshold is met",
+        "and `start_time` has passed."
+      ],
+      "discriminator": [
+        226,
+        65,
+        182,
+        24,
+        255,
+        53,
+        57,
+        217
+      ],
+      "accounts": [
+        {
+          "name": "testSession",
+          "writable": true
+        }
+      ],
+      "args": []
     }
   ],
   "accounts": [
@@ -861,6 +1540,19 @@ export type Decexam = {
         78,
         47,
         235
+      ]
+    },
+    {
+      "name": "candidateSubmissionV2",
+      "discriminator": [
+        77,
+        170,
+        161,
+        190,
+        99,
+        120,
+        174,
+        85
       ]
     },
     {
@@ -900,6 +1592,19 @@ export type Decexam = {
         144,
         159,
         219
+      ]
+    },
+    {
+      "name": "testSessionV2",
+      "discriminator": [
+        42,
+        63,
+        249,
+        36,
+        223,
+        6,
+        117,
+        149
       ]
     }
   ],
@@ -1154,6 +1859,31 @@ export type Decexam = {
       "code": 6028,
       "name": "invalidAnswerByteCap",
       "msg": "Answer byte cap must be between 1 and the program maximum"
+    },
+    {
+      "code": 6029,
+      "name": "invalidDuration",
+      "msg": "Exam duration must be positive and fit a u16 of seconds"
+    },
+    {
+      "code": 6030,
+      "name": "invalidDisputeWindow",
+      "msg": "Dispute window is outside the allowed range"
+    },
+    {
+      "code": 6031,
+      "name": "fundingTooLarge",
+      "msg": "Student funding exceeds the per-student cap"
+    },
+    {
+      "code": 6032,
+      "name": "reservedAnswerByte",
+      "msg": "0xFF is reserved to mean 'unanswered' and cannot be an answer key byte"
+    },
+    {
+      "code": 6033,
+      "name": "sessionHasCandidates",
+      "msg": "Session still has registered candidates"
     }
   ],
   "types": [
@@ -1172,6 +1902,31 @@ export type Decexam = {
           {
             "name": "answer",
             "type": "bytes"
+          }
+        ]
+      }
+    },
+    {
+      "name": "answerEntryV2",
+      "docs": [
+        "One answer in a batch. Two bytes, against v1's six: the answer is a",
+        "single byte rather than a length-prefixed `Vec<u8>`, because mcq and",
+        "trueFalse are the only question types and both encode to exactly one."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "questionIndex",
+            "type": "u8"
+          },
+          {
+            "name": "answer",
+            "docs": [
+              "`UNANSWERED` (0xFF) clears a previously given answer. Every other",
+              "value is stored as-is."
+            ],
+            "type": "u8"
           }
         ]
       }
@@ -1268,6 +2023,97 @@ export type Decexam = {
             "docs": [
               "PDA bump."
             ],
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "candidateSubmissionV2",
+      "docs": [
+        "One candidate's answers. Temporary: closed once results are published",
+        "and the dispute window has passed, with the rent returning to whoever",
+        "`rent_payer_kind` names.",
+        "",
+        "Created by `register_student_v2` rather than on first answer, so the",
+        "student's wallet never pays rent and can be funded for fees alone --",
+        "which is what removes the silent-drop failure mode, since an",
+        "underfunded payer's transaction is accepted and then never processed."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "layoutVersion",
+            "type": "u8"
+          },
+          {
+            "name": "candidate",
+            "type": "pubkey"
+          },
+          {
+            "name": "testSession",
+            "type": "pubkey"
+          },
+          {
+            "name": "rollNumber",
+            "docs": [
+              "Needed to build this candidate's results leaf and to find their",
+              "registration without a second lookup."
+            ],
+            "type": "u32"
+          },
+          {
+            "name": "rentPayerKind",
+            "docs": [
+              "Covers the paired `StudentRegistration` too: `register_student_v2`",
+              "creates both with the same payer and `close_candidate` closes both."
+            ],
+            "type": {
+              "defined": {
+                "name": "rentPayerKind"
+              }
+            }
+          },
+          {
+            "name": "answers",
+            "docs": [
+              "One byte per question. `UNANSWERED` (0xFF) means no answer -- free,",
+              "because mcq and trueFalse answers are an option index or a 0/1 flag",
+              "and can never reach 255. The answer key rejects 0xFF so the",
+              "sentinel can never be scored as correct."
+            ],
+            "type": "bytes"
+          },
+          {
+            "name": "timestamps",
+            "docs": [
+              "Seconds since `start_time`, per question. Nothing on-chain reads",
+              "these; the client does (time taken, and the newer-wins merge",
+              "against its offline cache), which is why they shrank to `u16`",
+              "rather than going away."
+            ],
+            "type": {
+              "vec": "u16"
+            }
+          },
+          {
+            "name": "locked",
+            "type": "bool"
+          },
+          {
+            "name": "score",
+            "docs": [
+              "Correct answers. `u8` because `question_count` is a `u8`."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "scored",
+            "type": "bool"
+          },
+          {
+            "name": "bump",
             "type": "u8"
           }
         ]
@@ -1388,6 +2234,45 @@ export type Decexam = {
       }
     },
     {
+      "name": "rentPayerKind",
+      "docs": [
+        "Who paid the rent on an account, so a close can give it back to them.",
+        "",
+        "Refund routing is the one place a bug moves real money without anyone",
+        "noticing. Pay rent from a DecExam relayer and refund the creator, and",
+        "every test quietly drains the treasury into customer wallets; pay from",
+        "the creator and refund the relayer, and DecExam pockets its customers'",
+        "deposits. v1 already has the smaller version of this bug, which is why",
+        "`self_register_student` is gone.",
+        "",
+        "This is one byte rather than a stored `Pubkey` because a close already",
+        "has every candidate address in scope: `close_candidate` must load the",
+        "session (for the dispute window) and the submission, so",
+        "`session.authority`, `session.rent_payer` and `submission.candidate`",
+        "are all on hand and the discriminant just picks between them. A",
+        "`Pubkey` field would re-record 32 bytes per student of information the",
+        "instruction already holds.",
+        "",
+        "It cannot name an arbitrary fourth payer. Add a variant if one appears",
+        "-- do not reach for a raw pubkey and lose the invariant that every",
+        "refund target is one the program can independently verify."
+      ],
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "authority"
+          },
+          {
+            "name": "sponsor"
+          },
+          {
+            "name": "candidate"
+          }
+        ]
+      }
+    },
+    {
       "name": "sessionClosed",
       "type": {
         "kind": "struct",
@@ -1499,6 +2384,14 @@ export type Decexam = {
           },
           {
             "name": "selfRegistered",
+            "docs": [
+              "Always `false` since `self_register_student` was removed (it",
+              "refunded the creator for rent the student had paid). Kept rather",
+              "than dropped: removing a field changes this event's serialized",
+              "layout, and every `StudentRegistered` already written to chain",
+              "history would then decode wrong. v2's self-service path sets a",
+              "payer on the account itself instead of flagging it here."
+            ],
             "type": "bool"
           },
           {
@@ -1819,6 +2712,218 @@ export type Decexam = {
             "docs": [
               "PDA bump."
             ],
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "testSessionV2",
+      "docs": [
+        "The exam's permanent record.",
+        "",
+        "Unlike v1 this is never closable once unlocked: it carries the results",
+        "root every certificate verifies against, and at ~0.004 SOL it is the",
+        "cheapest thing in the design to keep forever. Everything else a test",
+        "creates is temporary and refundable.",
+        "",
+        "Separate type, not a new field on `TestSession`. Anchor derives an",
+        "account's 8-byte discriminator from its struct *name*, so adding a",
+        "field to `TestSession` would leave old and new accounts sharing one",
+        "discriminator: `Account<TestSession>` would accept a v1 account and",
+        "then fail inside Borsh, or -- worse -- decode it into garbage if the",
+        "length prefixes happened to line up. There is no realloc and no",
+        "migration path in this program, so those accounts could never be",
+        "repaired."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "layoutVersion",
+            "docs": [
+              "Always 2. Sits at a fixed offset before any variable-length field,",
+              "so a future v3 can branch on it without decoding the whole account.",
+              "The discriminator is the real version switch; this is cheap",
+              "insurance on top of it."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "authority",
+            "type": "pubkey"
+          },
+          {
+            "name": "rentPayer",
+            "docs": [
+              "Who paid for this account, and the `Sponsor` target for every",
+              "account created under this session. The session is the one account",
+              "with no parent to read this from, so it stores the address itself."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "name": "signers",
+            "type": {
+              "vec": "pubkey"
+            }
+          },
+          {
+            "name": "threshold",
+            "type": "u8"
+          },
+          {
+            "name": "approvalBitmap",
+            "docs": [
+              "One bit per entry in `signers`. v1 spent `4 + 32 * MAX_SIGNERS`",
+              "bytes on a `Vec<Pubkey>` to record at most five booleans."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "startTime",
+            "type": "i64"
+          },
+          {
+            "name": "isUnlocked",
+            "type": "bool"
+          },
+          {
+            "name": "questionCount",
+            "type": "u8"
+          },
+          {
+            "name": "durationSeconds",
+            "docs": [
+              "Bounded to `MAX_DURATION_SECONDS` at init so elapsed time always",
+              "fits the `u16` timestamps on `CandidateSubmissionV2`."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "questionsContentHash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "questionsUri",
+            "type": "string"
+          },
+          {
+            "name": "contentKeyCommitment",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "questionsDecryptionKey",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "contentKeyRevealed",
+            "type": "bool"
+          },
+          {
+            "name": "answerKeyCommitment",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "revealedAnswerKey",
+            "docs": [
+              "Flat, one byte per question -- v1 stored a `Vec<QuestionAnswerKey>`",
+              "that reserved two variant slots and three length prefixes per",
+              "question to hold a single byte. Only mcq and trueFalse exist, and",
+              "both are exactly one byte.",
+              "",
+              "This is also the commitment format: `reveal_answer_key_v2` hashes",
+              "these bytes with the salt and checks the result against",
+              "`answer_key_commitment`, so the client's commitment builder has to",
+              "change in lockstep or a session becomes permanently unscorable."
+            ],
+            "type": "bytes"
+          },
+          {
+            "name": "keyRevealed",
+            "type": "bool"
+          },
+          {
+            "name": "salt",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "status",
+            "type": {
+              "defined": {
+                "name": "testStatus"
+              }
+            }
+          },
+          {
+            "name": "disputeWindowSeconds",
+            "docs": [
+              "How long after `results_published_at` the per-candidate accounts",
+              "stay readable before anyone may close them."
+            ],
+            "type": "u32"
+          },
+          {
+            "name": "submissionsCount",
+            "docs": [
+              "Registered candidates with a submission account. `publish_results`",
+              "refuses unless the accumulator has scored exactly this many, so an",
+              "authority cannot publish a root that leaves a student out."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "resultsCount",
+            "type": "u16"
+          },
+          {
+            "name": "resultsRoot",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "resultsPublishedAt",
+            "docs": [
+              "Zero until `publish_results`. Also the clock the dispute window",
+              "counts from."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "bump",
             "type": "u8"
           }
         ]

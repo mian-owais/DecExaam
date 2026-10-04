@@ -60,4 +60,19 @@ pub enum DecExamError {
     RevealApprovalsNotMet,
     #[msg("Answer byte cap must be between 1 and the program maximum")]
     InvalidAnswerByteCap,
+
+    #[msg("Exam duration must be positive and fit a u16 of seconds")]
+    InvalidDuration,
+
+    #[msg("Dispute window is outside the allowed range")]
+    InvalidDisputeWindow,
+
+    #[msg("Student funding exceeds the per-student cap")]
+    FundingTooLarge,
+
+    #[msg("0xFF is reserved to mean 'unanswered' and cannot be an answer key byte")]
+    ReservedAnswerByte,
+
+    #[msg("Session still has registered candidates")]
+    SessionHasCandidates,
 }

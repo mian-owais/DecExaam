@@ -1,5 +1,10 @@
 #![allow(dead_code)] // shared by multiple test binaries; each uses only a subset
 
+/// v2 harness. A submodule rather than a sibling file in `tests/`,
+/// because cargo compiles every top-level `tests/*.rs` as its own test
+/// binary -- a helpers file there would build as an empty one.
+pub mod v2;
+
 use anchor_lang::{
     prelude::Pubkey, system_program, AccountDeserialize, AnchorSerialize, InstructionData,
     ToAccountMetas,

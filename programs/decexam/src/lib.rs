@@ -160,4 +160,127 @@ pub mod decexam {
     pub fn issue_certificate(ctx: Context<IssueCertificate>) -> Result<()> {
         instructions::issue_certificate::handler(ctx)
     }
+
+    /* ------------------------------------------------------------------ */
+    /* v2                                                                  */
+    /*                                                                     */
+    /* Separate entry points, not replacements. v1 sessions are live on    */
+    /* devnet and must keep working against this same binary -- and an     */
+    /* account's discriminator comes from its struct name, so the two      */
+    /* layouts cannot share one set of handlers however similar they look. */
+    /* ------------------------------------------------------------------ */
+
+    /// Creates a v2 session: `payer` is separate from `authority` and is
+    /// recorded, so every later close refunds whoever actually paid.
+    #[allow(clippy::too_many_arguments)]
+    pub fn initialize_test_session_v2(
+        ctx: Context<InitializeTestSessionV2>,
+        test_id: u64,
+        name: String,
+        signers: Vec<Pubkey>,
+        threshold: u8,
+        start_time: i64,
+        question_count: u8,
+        duration_seconds: i64,
+        dispute_window_seconds: u32,
+        questions_content_hash: [u8; 32],
+        questions_uri: String,
+        content_key_commitment: [u8; 32],
+        answer_key_commitment: [u8; 32],
+    ) -> Result<()> {
+        instructions::initialize_test_session_v2::handler(
+            ctx,
+            test_id,
+            name,
+            signers,
+            threshold,
+            start_time,
+            question_count,
+            duration_seconds,
+            dispute_window_seconds,
+            questions_content_hash,
+            questions_uri,
+            content_key_commitment,
+            answer_key_commitment,
+        )
+    }
+
+    /// A listed signer approves unlocking, recorded as a bit rather than
+    /// a pubkey pushed onto a vector.
+    pub fn approve_unlock_v2(ctx: Context<ApproveUnlockV2>) -> Result<()> {
+        instructions::approve_unlock_v2::handler(ctx)
+    }
+
+    /// Permissionless: opens the exam window once the threshold is met
+    /// and `start_time` has passed.
+    pub fn unlock_session_v2(ctx: Context<UnlockSessionV2>) -> Result<()> {
+        instructions::unlock_session_v2::handler(ctx)
+    }
+
+    /// Discards an unused session, refunding `rent_payer`. Refused once
+    /// the exam has begun -- the session is the permanent record.
+    pub fn close_session_v2(ctx: Context<CloseSessionV2>) -> Result<()> {
+        instructions::close_session_v2::handler(ctx)
+    }
+
+    /// Registers a student and creates their submission up front, so the
+    /// student's wallet never has to hold rent.
+    pub fn register_student_v2(
+        ctx: Context<RegisterStudentV2>,
+        roll_number: u32,
+        name: String,
+        fund_lamports: u64,
+    ) -> Result<()> {
+        instructions::register_student_v2::handler(ctx, roll_number, name, fund_lamports)
+    }
+
+    /// Removes a registration before the exam opens, refunding both
+    /// accounts to `rent_payer`.
+    pub fn remove_student_v2(ctx: Context<RemoveStudentV2>, roll_number: u32) -> Result<()> {
+        instructions::remove_student_v2::handler(ctx, roll_number)
+    }
+
+    /// Permissionless: closes the exam window once its time is up.
+    pub fn end_test_v2(ctx: Context<EndTestV2>) -> Result<()> {
+        instructions::end_test_v2::handler(ctx)
+    }
+
+    /// Candidate writes or clears answers. One byte per answer; 0xFF
+    /// clears.
+    pub fn submit_answers_v2(
+        ctx: Context<SubmitAnswersV2>,
+        entries: Vec<AnswerEntryV2>,
+    ) -> Result<()> {
+        instructions::submit_answers_v2::handler(ctx, entries)
+    }
+
+    /// Candidate ends their own attempt early.
+    pub fn submit_test_v2(ctx: Context<SubmitTestV2>) -> Result<()> {
+        instructions::submit_test_v2::handler(ctx)
+    }
+
+    /// Authority publishes the question-paper decryption key, checked
+    /// against the commitment made at creation.
+    pub fn reveal_content_key_v2(
+        ctx: Context<RevealContentKeyV2>,
+        content_key: [u8; 32],
+    ) -> Result<()> {
+        instructions::reveal_content_key_v2::handler(ctx, content_key)
+    }
+
+    /// Authority reveals the flat answer key in chunks, verified against
+    /// the commitment once complete.
+    pub fn reveal_answer_key_v2(
+        ctx: Context<RevealAnswerKeyV2>,
+        start_index: u8,
+        chunk: Vec<u8>,
+        salt: [u8; 32],
+    ) -> Result<()> {
+        instructions::reveal_answer_key_v2::handler(ctx, start_index, chunk, salt)
+    }
+
+    /// Permissionless: scores one candidate once the key is revealed.
+    pub fn score_submission_v2(ctx: Context<ScoreSubmissionV2>) -> Result<()> {
+        instructions::score_submission_v2::handler(ctx)
+    }
 }
