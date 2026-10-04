@@ -27,3 +27,32 @@ pub use reveal_answer_key::*;
 pub use approve_reveal::*;
 pub use score_submission::*;
 pub use issue_certificate::*;
+
+// v2. Separate modules beside the v1 ones rather than replacing them:
+// v1 sessions are live on devnet and keep working against the same
+// upgraded binary, so every v1 handler has to stay exactly as it is.
+pub mod initialize_test_session_v2;
+pub mod approve_unlock_v2;
+pub mod unlock_session_v2;
+pub mod close_session_v2;
+pub mod register_student_v2;
+pub mod remove_student_v2;
+pub mod end_test_v2;
+pub mod submit_answers_v2;
+pub mod submit_test_v2;
+pub mod reveal_content_key_v2;
+pub mod reveal_answer_key_v2;
+pub mod score_submission_v2;
+
+pub use initialize_test_session_v2::*;
+pub use approve_unlock_v2::*;
+pub use unlock_session_v2::*;
+pub use close_session_v2::*;
+pub use register_student_v2::*;
+pub use remove_student_v2::*;
+pub use end_test_v2::*;
+pub use submit_answers_v2::*;
+pub use submit_test_v2::*;
+pub use reveal_content_key_v2::*;
+pub use reveal_answer_key_v2::*;
+pub use score_submission_v2::*;
