@@ -1,4 +1,5 @@
-import { Keypair, PublicKey } from "@solana/web3.js";
+import { PublicKey } from "@solana/web3.js";
+import { deriveStudentKeypair, rosterPdaFor } from "./studentKeypair";
 import { searchRollLabel } from "./rollLabels";
 import { normalizeStudentName } from "./studentName";
 import { certificatePda, getAccountsInfoChunked, PROGRAM_ID, readOnlyProgram, submissionPda } from "./solana";
@@ -18,39 +19,17 @@ export type StudentRegistrationAccount = {
   name: string;
 };
 
-function rollNumberBytes(rollNumber: number): Buffer {
-  const buf = Buffer.alloc(4);
-  buf.writeUInt32LE(rollNumber, 0);
-  return buf;
-}
-
 export function rosterPda(sessionPda: PublicKey, rollNumber: number): PublicKey {
-  return PublicKey.findProgramAddressSync(
-    [Buffer.from("roster"), sessionPda.toBuffer(), rollNumberBytes(rollNumber)],
-    PROGRAM_ID
-  )[0];
+  return rosterPdaFor(sessionPda, rollNumber, PROGRAM_ID);
 }
 
 
 /**
- * Deterministically derives a student's signing identity from
- * `sha256(sessionPda || rollNumber)` -- entering the same roll number
- * always reconstructs the same keypair, on any device, with nothing to
- * store client-side.
- *
- * Security note: the roll number is this identity's *only* credential.
- * Anyone who knows or guesses a registered roll number can derive the same
- * keypair and act as that student (submit answers, view their result).
- * That's an accepted tradeoff for a classroom testing tool, matching what
- * was asked (roll number alone, nothing else) -- a higher-stakes
- * deployment would want a second secret (e.g. a PIN issued at
- * registration) mixed into the derivation too.
+ * Re-exported from studentKeypair.ts, which holds the derivation with no
+ * app imports so Node-side tools can share it. Importing from here still
+ * works everywhere it did before.
  */
-export async function deriveStudentKeypair(sessionPda: PublicKey, rollNumber: number): Promise<Keypair> {
-  const preimage = new Uint8Array([...sessionPda.toBytes(), ...rollNumberBytes(rollNumber)]);
-  const digest = await crypto.subtle.digest("SHA-256", preimage as BufferSource);
-  return Keypair.fromSeed(new Uint8Array(digest));
-}
+export { deriveStudentKeypair };
 
 
 
