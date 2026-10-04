@@ -99,6 +99,113 @@ export type Decexam = {
       "args": []
     },
     {
+      "name": "closeCandidate",
+      "docs": [
+        "Permissionless: reclaims one candidate's registration and",
+        "submission after the dispute window, refunding whoever paid."
+      ],
+      "discriminator": [
+        241,
+        131,
+        80,
+        29,
+        254,
+        200,
+        56,
+        131
+      ],
+      "accounts": [
+        {
+          "name": "cranker",
+          "docs": [
+            "Whoever cranks this. Pays the fee, receives nothing."
+          ],
+          "signer": true
+        },
+        {
+          "name": "rentPayer",
+          "docs": [
+            "The address the submission's `rent_payer_kind` names. Resolved in",
+            "the constraint below rather than trusted, so a cranker cannot",
+            "point the refund at themselves."
+          ],
+          "writable": true
+        },
+        {
+          "name": "testSession",
+          "relations": [
+            "submission"
+          ]
+        },
+        {
+          "name": "registration",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  114,
+                  111,
+                  115,
+                  116,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "testSession"
+              },
+              {
+                "kind": "arg",
+                "path": "rollNumber"
+              }
+            ]
+          }
+        },
+        {
+          "name": "submission",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  117,
+                  98,
+                  109,
+                  105,
+                  115,
+                  115,
+                  105,
+                  111,
+                  110,
+                  50
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "testSession"
+              },
+              {
+                "kind": "account",
+                "path": "submission.candidate",
+                "account": "candidateSubmissionV2"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "rollNumber",
+          "type": "u32"
+        }
+      ]
+    },
+    {
       "name": "closeSession",
       "docs": [
         "Authority closes a TestSession it no longer wants (a mistaken or",
@@ -214,6 +321,41 @@ export type Decexam = {
         }
       ],
       "args": []
+    },
+    {
+      "name": "extendDisputeWindow",
+      "docs": [
+        "Authority lengthens the dispute window. Increase only."
+      ],
+      "discriminator": [
+        4,
+        129,
+        81,
+        157,
+        90,
+        156,
+        4,
+        231
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "signer": true,
+          "relations": [
+            "testSession"
+          ]
+        },
+        {
+          "name": "testSession",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "newWindowSeconds",
+          "type": "u32"
+        }
+      ]
     },
     {
       "name": "initializeTestSession",
@@ -557,6 +699,122 @@ export type Decexam = {
         {
           "name": "systemProgram",
           "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "openResults",
+      "docs": [
+        "Opens the results tree. Must land before any scoring."
+      ],
+      "discriminator": [
+        130,
+        14,
+        1,
+        61,
+        7,
+        184,
+        78,
+        42
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "testSession"
+        },
+        {
+          "name": "accumulator",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  114,
+                  101,
+                  115,
+                  117,
+                  108,
+                  116,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "testSession"
+              }
+            ]
+          }
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "publishResults",
+      "docs": [
+        "Permissionless: writes the results root onto the session once",
+        "every registered candidate has been scored, and closes the",
+        "accumulator."
+      ],
+      "discriminator": [
+        198,
+        64,
+        157,
+        180,
+        215,
+        21,
+        224,
+        119
+      ],
+      "accounts": [
+        {
+          "name": "rentPayer",
+          "docs": [
+            "Gets the accumulator's rent back. Not a signer -- publication is",
+            "permissionless, and the destination is fixed by the session, so",
+            "whoever sends the transaction cannot redirect it."
+          ],
+          "writable": true
+        },
+        {
+          "name": "testSession",
+          "writable": true,
+          "relations": [
+            "accumulator"
+          ]
+        },
+        {
+          "name": "accumulator",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  114,
+                  101,
+                  115,
+                  117,
+                  108,
+                  116,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "testSession"
+              }
+            ]
+          }
         }
       ],
       "args": []
@@ -1189,12 +1447,75 @@ export type Decexam = {
         {
           "name": "testSession",
           "relations": [
-            "submission"
+            "submission",
+            "accumulator"
           ]
         },
         {
           "name": "submission",
           "writable": true
+        },
+        {
+          "name": "registration",
+          "docs": [
+            "Supplies the student's name for the leaf. Seeded on the roll",
+            "number the submission itself carries, so a cranker cannot pair a",
+            "submission with somebody else's registration."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  114,
+                  111,
+                  115,
+                  116,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "testSession"
+              },
+              {
+                "kind": "account",
+                "path": "submission.rollNumber",
+                "account": "candidateSubmissionV2"
+              }
+            ]
+          }
+        },
+        {
+          "name": "accumulator",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  114,
+                  101,
+                  115,
+                  117,
+                  108,
+                  116,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "testSession"
+              }
+            ]
+          }
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": []
@@ -1569,6 +1890,19 @@ export type Decexam = {
       ]
     },
     {
+      "name": "resultsAccumulator",
+      "discriminator": [
+        48,
+        198,
+        83,
+        247,
+        213,
+        41,
+        70,
+        94
+      ]
+    },
+    {
       "name": "studentRegistration",
       "discriminator": [
         56,
@@ -1623,6 +1957,19 @@ export type Decexam = {
       ]
     },
     {
+      "name": "candidateClosed",
+      "discriminator": [
+        13,
+        75,
+        66,
+        20,
+        62,
+        49,
+        106,
+        86
+      ]
+    },
+    {
       "name": "certificateIssued",
       "discriminator": [
         62,
@@ -1646,6 +1993,32 @@ export type Decexam = {
         222,
         41,
         157
+      ]
+    },
+    {
+      "name": "resultLeafAppended",
+      "discriminator": [
+        203,
+        229,
+        179,
+        41,
+        136,
+        32,
+        241,
+        208
+      ]
+    },
+    {
+      "name": "resultsPublished",
+      "discriminator": [
+        33,
+        196,
+        78,
+        202,
+        48,
+        234,
+        70,
+        236
       ]
     },
     {
@@ -1884,6 +2257,26 @@ export type Decexam = {
       "code": 6033,
       "name": "sessionHasCandidates",
       "msg": "Session still has registered candidates"
+    },
+    {
+      "code": 6034,
+      "name": "resultsAlreadyPublished",
+      "msg": "Results have already been published for this session"
+    },
+    {
+      "code": 6035,
+      "name": "resultsNotPublished",
+      "msg": "Results have not been published yet"
+    },
+    {
+      "code": 6036,
+      "name": "resultsIncomplete",
+      "msg": "Not every registered candidate has been scored"
+    },
+    {
+      "code": 6037,
+      "name": "disputeWindowOpen",
+      "msg": "The dispute window has not closed yet"
     }
   ],
   "types": [
@@ -1946,6 +2339,26 @@ export type Decexam = {
           },
           {
             "name": "revealedAt",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "candidateClosed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "testSession",
+            "type": "pubkey"
+          },
+          {
+            "name": "rollNumber",
+            "type": "u32"
+          },
+          {
+            "name": "closedAt",
             "type": "i64"
           }
         ]
@@ -2268,6 +2681,153 @@ export type Decexam = {
           },
           {
             "name": "candidate"
+          }
+        ]
+      }
+    },
+    {
+      "name": "resultLeafAppended",
+      "docs": [
+        "One candidate's result, as it went into the tree.",
+        "",
+        "Carries the whole leaf preimage, not a summary: these events are the",
+        "fallback for rebuilding a proof once `close_candidate` has removed",
+        "the submissions, so anything missing here is unrecoverable from",
+        "chain history. Emitted via CPI (see score_submission_v2) because ten",
+        "of them in one transaction would crowd the 10 KB program-log limit."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "testSession",
+            "type": "pubkey"
+          },
+          {
+            "name": "leafIndex",
+            "type": "u16"
+          },
+          {
+            "name": "rollNumber",
+            "type": "u32"
+          },
+          {
+            "name": "candidate",
+            "type": "pubkey"
+          },
+          {
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "name": "score",
+            "type": "u8"
+          },
+          {
+            "name": "questionCount",
+            "type": "u8"
+          },
+          {
+            "name": "attempted",
+            "type": "bool"
+          },
+          {
+            "name": "timeTaken",
+            "type": "u16"
+          },
+          {
+            "name": "answers",
+            "type": "bytes"
+          },
+          {
+            "name": "timestamps",
+            "type": {
+              "vec": "u16"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "resultsAccumulator",
+      "docs": [
+        "Holds the growing Merkle frontier while results are being scored, and",
+        "is closed when they are published.",
+        "",
+        "A separate account rather than fields on the session because the",
+        "frontier is 512 bytes of scaffolding: useful for the minutes between",
+        "the first score and `publish_results`, worthless afterwards. Keeping",
+        "it off the one account that is never closable means those bytes are",
+        "refunded instead of paid for forever."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "layoutVersion",
+            "type": "u8"
+          },
+          {
+            "name": "testSession",
+            "type": "pubkey"
+          },
+          {
+            "name": "count",
+            "docs": [
+              "Leaves appended so far. `publish_results` requires this to equal",
+              "the session's `submissions_count`."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "frontier",
+            "docs": [
+              "One node per level; see `merkle::append`."
+            ],
+            "type": {
+              "array": [
+                {
+                  "array": [
+                    "u8",
+                    32
+                  ]
+                },
+                16
+              ]
+            }
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "resultsPublished",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "testSession",
+            "type": "pubkey"
+          },
+          {
+            "name": "resultsRoot",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "resultsCount",
+            "type": "u16"
+          },
+          {
+            "name": "publishedAt",
+            "type": "i64"
           }
         ]
       }

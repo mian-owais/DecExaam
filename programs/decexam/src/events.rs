@@ -75,3 +75,40 @@ pub struct SessionClosed {
     pub authority: Pubkey,
     pub closed_at: i64,
 }
+
+/// One candidate's result, as it went into the tree.
+///
+/// Carries the whole leaf preimage, not a summary: these events are the
+/// fallback for rebuilding a proof once `close_candidate` has removed
+/// the submissions, so anything missing here is unrecoverable from
+/// chain history. Emitted via CPI (see score_submission_v2) because ten
+/// of them in one transaction would crowd the 10 KB program-log limit.
+#[event]
+pub struct ResultLeafAppended {
+    pub test_session: Pubkey,
+    pub leaf_index: u16,
+    pub roll_number: u32,
+    pub candidate: Pubkey,
+    pub name: String,
+    pub score: u8,
+    pub question_count: u8,
+    pub attempted: bool,
+    pub time_taken: u16,
+    pub answers: Vec<u8>,
+    pub timestamps: Vec<u16>,
+}
+
+#[event]
+pub struct ResultsPublished {
+    pub test_session: Pubkey,
+    pub results_root: [u8; 32],
+    pub results_count: u16,
+    pub published_at: i64,
+}
+
+#[event]
+pub struct CandidateClosed {
+    pub test_session: Pubkey,
+    pub roll_number: u32,
+    pub closed_at: i64,
+}
