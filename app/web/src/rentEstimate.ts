@@ -165,6 +165,238 @@ export async function refreshRentParams({
 
 const MAX_ACCEPTED_PER_QUESTION = 2; // mirrors state.rs
 
+/* --------------------------------------------------------------------- */
+/* Fee-payer floor                                                        */
+/* --------------------------------------------------------------------- */
+
+/**
+ * The balance a fee payer must still hold *after* a transaction settles.
+ *
+ * Solana lets an account finish a transaction at exactly zero, or at the
+ * rent-exempt minimum for its size -- but not between. A student wallet is
+ * a 0-byte System account, so its floor is the rent on 0 bytes: today
+ * 128 * 5080 = 650,240 lamports, which is a third of a 120-question
+ * submission's rent and more than every fee that student will ever pay.
+ *
+ * Nothing budgeted for it. `fundingConfig.ts` reasons its way to "roughly
+ * 0.00902 SOL (rent + fees)" and stops there; a wallet funded with exactly
+ * that cannot pay the last transaction, and an underfunded payer is not
+ * rejected -- the RPC accepts it and it is simply never processed, which
+ * looks exactly like an expiry. That is the trap any funding cut has to
+ * clear first.
+ */
+export function feePayerFloorLamports(): number {
+  return rentLamports(0);
+}
+
+/* --------------------------------------------------------------------- */
+/* v2 account sizes                                                       */
+/* --------------------------------------------------------------------- */
+
+/**
+ * `CandidateSubmissionV2::space_for(q)` -- 88 + 3q.
+ *
+ * Against v1's 85 + q*(8 + cap): answers lose their 4-byte-per-entry
+ * length prefix (a flat `Vec<u8>`, one byte per question, 0xFF meaning
+ * unanswered), timestamps go from u32 to u16, and `roll_number` is added
+ * so a leaf can name the student without a second account read.
+ */
+export function candidateSubmissionV2Size(questionCount: number): number {
+  const q = Math.max(0, questionCount);
+  return (
+    8 + // discriminator
+    1 + // layout_version
+    32 + // candidate
+    32 + // test_session
+    4 + // roll_number
+    (4 + q) + // answers: Vec<u8>, 0xFF = unanswered
+    (4 + 2 * q) + // timestamps: Vec<u16>, seconds since start_time
+    1 + // locked
+    1 + // score (u8; question_count <= 120)
+    1 + // scored
+    1 // bump
+  );
+}
+
+/**
+ * `TestSessionV2::space_for(...)`. Permanent -- a v2 session is never
+ * closable after unlock, because it is the proof the certificates verify
+ * against. It is also the only account in the design that stays, which is
+ * why the fields it gained (a results root, a count, a published-at) are
+ * worth far more than the bytes they cost.
+ *
+ * Against v1: the answer key flattens to `Vec<u8>`, `approvals` becomes a
+ * bitmap (MAX_SIGNERS is 5), and the dead `reveal_approvals` and
+ * `answer_byte_cap` are gone.
+ */
+export function testSessionV2Size({
+  numSigners,
+  questionCount,
+  nameLen,
+  uriLen = 72,
+}: {
+  numSigners: number;
+  questionCount: number;
+  nameLen: number;
+  uriLen?: number;
+}): number {
+  const s = Math.max(0, numSigners);
+  const q = Math.max(0, questionCount);
+  return (
+    8 + // discriminator
+    1 + // layout_version
+    32 + // authority
+    32 + // rent_payer -- who gets every close refund
+    (4 + nameLen) +
+    (4 + s * 32) + // signers
+    1 + // threshold
+    1 + // approval_bitmap (was a 4 + 32*signers Vec)
+    8 + // start_time
+    1 + // is_unlocked
+    1 + // question_count
+    8 + // duration_seconds
+    32 + // questions_content_hash
+    (4 + uriLen) +
+    32 + // content_key_commitment
+    32 + // questions_decryption_key
+    1 + // content_key_revealed
+    32 + // answer_key_commitment
+    (4 + q) + // revealed_answer_key: flat Vec<u8>
+    1 + // key_revealed
+    32 + // salt
+    1 + // status
+    4 + // dispute_window_seconds
+    2 + // submissions_count
+    2 + // results_count
+    32 + // results_root
+    8 + // results_published_at
+    1 // bump
+  );
+}
+
+/* --------------------------------------------------------------------- */
+/* Student wallet funding                                                 */
+/* --------------------------------------------------------------------- */
+
+/**
+ * Mirrors TakeTest.tsx's autosave cadence -- the flush count is what a
+ * student's fee budget is actually made of.
+ */
+const AUTOSAVE_DIRTY_THRESHOLD = 10;
+const AUTOSAVE_INTERVAL_SECONDS = 120;
+
+/**
+ * Transactions beyond the autosave flushes: submit_test, the sweep, and
+ * one spare for a retry.
+ */
+const STUDENT_EXTRA_TRANSACTIONS = 3;
+
+const BASE_SIGNATURE_FEE_LAMPORTS = 5000;
+
+/**
+ * Compute units a student transaction is allowed, and the most it may pay
+ * per unit.
+ *
+ * Today a student has no ceiling of their own: `resolvePriorityPrice`
+ * clamps to the global PRIORITY_CEILING of 1,000,000 microLamports/CU,
+ * which is 100x their floor. A budget computed against that is either
+ * absurd or meaningless, so a funding formula needs a student-specific
+ * ceiling and an explicit unit limit to multiply it by -- otherwise the
+ * honest answer to "how much does a student need" is unbounded.
+ */
+export const STUDENT_CU_LIMIT = 200_000;
+export const PRIORITY_CEILING_STUDENT = 50_000;
+
+export type StudentFundingInput = {
+  /** 1 while v1 sessions exist: the student still pays submission rent. */
+  layoutVersion: 1 | 2;
+  questionCount: number;
+  durationSeconds: number;
+  /** v1 only; v2 answers are always one byte. */
+  answerByteCap?: number;
+  /**
+   * Multiplier over the computed fee budget.
+   *
+   * 3x, not 2x, and the difference is measured rather than chosen. On the
+   * 50-question devnet exam audited on 2026-10-04 the busiest student sent
+   * 56 transactions where the flush model below predicts 38 -- the model
+   * undercounts by about 1.5x, because the autosave interval keeps firing
+   * on a paper someone is still thinking about. At 2x the v1 proposal came
+   * out at 1.17x the worst observed requirement and `evaluateFundingGate`
+   * refused it. At 3x both layouts clear the 1.25x bar.
+   *
+   * The multiplier is covering model error, not buying luck: re-run
+   * scripts/auditStudentSpend.ts after any change to the autosave cadence.
+   */
+  safetyMultiplier?: number;
+};
+
+export type StudentFundingEstimate = {
+  floorLamports: number;
+  rentLamports: number;
+  feeLamports: number;
+  totalLamports: number;
+  totalSol: number;
+  /** How many transactions the fee budget assumes. */
+  transactions: number;
+};
+
+/**
+ * What one student's derived wallet actually needs, instead of the flat
+ * 0.06 SOL `fundingConfig.ts` hands out today.
+ *
+ * Three parts, and the first is the one that was missing: the wallet has
+ * to still hold `feePayerFloorLamports()` when it is done, or its last
+ * transaction is accepted and silently never processed. Then the rent it
+ * must pay (v1 only -- in v2 the sponsor pre-creates the submission at
+ * registration, so the student pays fees and nothing else). Then the fees
+ * themselves, priced at the student ceiling rather than the global one.
+ *
+ * Deliberately returns the parts, not just a total: the audit in
+ * `fundingAudit.ts` compares each against what real exams actually spent,
+ * and a number nobody can decompose is a number nobody will trust enough
+ * to lower.
+ */
+export function studentFundingLamports({
+  layoutVersion,
+  questionCount,
+  durationSeconds,
+  answerByteCap = 1,
+  safetyMultiplier = 3,
+}: StudentFundingInput): StudentFundingEstimate {
+  const q = Math.max(0, questionCount);
+  const duration = Math.max(0, durationSeconds);
+
+  // The threshold fires once per 10 dirty answers; the interval is the
+  // safety net on a slow paper. A student can hit both, so they add.
+  const thresholdFlushes = Math.ceil(q / AUTOSAVE_DIRTY_THRESHOLD);
+  const intervalFlushes = Math.ceil(duration / AUTOSAVE_INTERVAL_SECONDS);
+  const flushes = Math.min(q, thresholdFlushes + intervalFlushes);
+  const transactions = flushes + STUDENT_EXTRA_TRANSACTIONS;
+
+  const perTransaction =
+    BASE_SIGNATURE_FEE_LAMPORTS +
+    Math.ceil((STUDENT_CU_LIMIT * PRIORITY_CEILING_STUDENT) / 1_000_000);
+  const feeLamports = Math.ceil(safetyMultiplier * transactions * perTransaction);
+
+  const rent =
+    layoutVersion === 1
+      ? rentLamports(candidateSubmissionSize(q, Math.max(1, answerByteCap)))
+      : 0;
+
+  const floor = feePayerFloorLamports();
+  const totalLamports = floor + rent + feeLamports;
+
+  return {
+    floorLamports: floor,
+    rentLamports: rent,
+    feeLamports,
+    totalLamports,
+    totalSol: totalLamports / LAMPORTS_PER_SOL,
+    transactions,
+  };
+}
+
 export type RegistrationCostEstimate = {
   fundingLamports: number;
   rentLamports: number;
@@ -242,6 +474,11 @@ function testSessionSize(numSigners: number, questionCount: number, answerByteCa
   );
 }
 
+/**
+ * v1's `CandidateSubmission::space_for`. Exported as `candidateSubmissionSizeV1`
+ * below so the funding audit can price the rent a v1 student paid out of
+ * their own wallet and a v2 student never will.
+ */
 function candidateSubmissionSize(questionCount: number, answerByteCap: number): number {
   return (
     8 + // discriminator
@@ -319,3 +556,6 @@ export function estimateSessionCost({
     perStudentSol: submissionLamports / LAMPORTS_PER_SOL,
   };
 }
+
+/** v1 submission size, for tools that must price what a v1 student paid. */
+export const candidateSubmissionSizeV1 = candidateSubmissionSize;

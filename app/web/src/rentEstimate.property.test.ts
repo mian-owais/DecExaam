@@ -2,12 +2,16 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import fc from "fast-check";
 import {
+  candidateSubmissionV2Size,
   currentRentParams,
   deriveRentParams,
   estimateRegistrationCost,
   estimateSessionCost,
+  feePayerFloorLamports,
   refreshRentParams,
   resetRentParams,
+  studentFundingLamports,
+  testSessionV2Size,
 } from "./rentEstimate";
 
 /**
@@ -187,4 +191,100 @@ test("registration cost is funding plus rent plus fees, and scales per student",
   const ten = estimateRegistrationCost(Array(10).fill(20), fund, 1);
   assert.equal(ten.rentLamports, one.rentLamports * 10);
   assert.equal(ten.fundingLamports, fund * 10);
+});
+
+/* --------------------------------------------------------------------- */
+/* v2 layouts and student funding                                         */
+/* --------------------------------------------------------------------- */
+
+test("v2 account sizes match the planned formulas", () => {
+  // CandidateSubmissionV2 = 89 + 3q (v1 was 85 + q*(8+cap)).
+  assert.equal(candidateSubmissionV2Size(0), 89);
+  assert.equal(candidateSubmissionV2Size(120), 449);
+  assert.equal(candidateSubmissionV2Size(30), 179);
+
+  // TestSessionV2 at the shape the cost model quotes.
+  assert.equal(testSessionV2Size({ numSigners: 3, questionCount: 120, nameLen: 40 }), 649);
+});
+
+test("v2 is smaller than v1 at every question count", () => {
+  fc.assert(
+    fc.property(fc.integer({ min: 1, max: 120 }), (q) => {
+      const v1Submission = 85 + q * 9; // cap 1
+      assert.ok(
+        candidateSubmissionV2Size(q) < v1Submission,
+        `v2 ${candidateSubmissionV2Size(q)} should beat v1 ${v1Submission} at q=${q}`
+      );
+    })
+  );
+});
+
+test("the fee-payer floor is the rent on a zero-byte account", () => {
+  const { lamportsPerByte, accountOverhead } = currentRentParams();
+  assert.equal(feePayerFloorLamports(), accountOverhead * lamportsPerByte);
+  assert.equal(feePayerFloorLamports(), 650_240);
+});
+
+/**
+ * The floor is the part the old budget forgot. A funding number below it
+ * cannot pay its last transaction, and the failure is silent.
+ */
+test("funding always covers the fee-payer floor", () => {
+  fc.assert(
+    fc.property(
+      fc.constantFrom(1 as const, 2 as const),
+      fc.integer({ min: 1, max: 120 }),
+      fc.integer({ min: 60, max: 65_535 }),
+      (layoutVersion, questionCount, durationSeconds) => {
+        const f = studentFundingLamports({ layoutVersion, questionCount, durationSeconds });
+        assert.ok(f.totalLamports > feePayerFloorLamports());
+        assert.equal(f.floorLamports, feePayerFloorLamports());
+        assert.equal(f.totalLamports, f.floorLamports + f.rentLamports + f.feeLamports);
+      }
+    )
+  );
+});
+
+test("funding rises with question count and with duration", () => {
+  fc.assert(
+    fc.property(fc.integer({ min: 1, max: 119 }), (q) => {
+      const small = studentFundingLamports({ layoutVersion: 2, questionCount: q, durationSeconds: 3600 });
+      const bigger = studentFundingLamports({ layoutVersion: 2, questionCount: q + 1, durationSeconds: 3600 });
+      assert.ok(bigger.totalLamports >= small.totalLamports);
+
+      const longer = studentFundingLamports({ layoutVersion: 2, questionCount: q, durationSeconds: 7200 });
+      assert.ok(longer.totalLamports >= small.totalLamports);
+    })
+  );
+});
+
+test("v2 drops the submission rent the student used to pay", () => {
+  const v1 = studentFundingLamports({ layoutVersion: 1, questionCount: 120, durationSeconds: 7200 });
+  const v2 = studentFundingLamports({ layoutVersion: 2, questionCount: 120, durationSeconds: 7200 });
+  assert.ok(v1.rentLamports > 0, "v1 students pay their own submission rent");
+  assert.equal(v2.rentLamports, 0, "v2 pre-creates the submission at registration");
+  assert.ok(v2.totalLamports < v1.totalLamports);
+});
+
+/**
+ * The whole point of the exercise: both are far under the flat 0.06 SOL
+ * in fundingConfig.ts, which is what ties up 6 SOL per 100 students.
+ */
+test("the formula beats the flat 0.06 SOL at the worst supported shape", () => {
+  const FLAT = 60_000_000;
+  for (const layoutVersion of [1, 2] as const) {
+    const f = studentFundingLamports({ layoutVersion, questionCount: 120, durationSeconds: 65_535 });
+    assert.ok(f.totalLamports < FLAT, `v${layoutVersion} worst case ${f.totalLamports} should beat ${FLAT}`);
+  }
+});
+
+test("a v2 funding amount stays under the on-chain cap", () => {
+  // register_student_v2 will reject fund_lamports above 0.01 SOL.
+  const CAP = 10_000_000;
+  fc.assert(
+    fc.property(fc.integer({ min: 1, max: 120 }), fc.integer({ min: 60, max: 65_535 }), (q, d) => {
+      const f = studentFundingLamports({ layoutVersion: 2, questionCount: q, durationSeconds: d });
+      assert.ok(f.totalLamports <= CAP, `${f.totalLamports} exceeds the on-chain cap`);
+    })
+  );
 });
