@@ -197,17 +197,29 @@ test("registration cost is funding plus rent plus fees, and scales per student",
 /* v2 layouts and student funding                                         */
 /* --------------------------------------------------------------------- */
 
-test("v2 account sizes match the planned formulas", () => {
-  // CandidateSubmissionV2 = 89 + 3q (v1 was 85 + q*(8+cap)).
-  assert.equal(candidateSubmissionV2Size(0), 89);
-  assert.equal(candidateSubmissionV2Size(120), 449);
-  assert.equal(candidateSubmissionV2Size(30), 179);
+/**
+ * These must agree with programs/decexam/tests/v2_account_sizes.rs,
+ * which checks the same numbers against what Borsh actually writes. The
+ * two sides are the reason the cost model can be trusted at all, so they
+ * are pinned on both.
+ */
+test("v2 account sizes match the Rust space_for functions", () => {
+  // CandidateSubmissionV2 = 90 + 3q (v1 was 85 + q*(8+cap)).
+  assert.equal(candidateSubmissionV2Size(0), 90);
+  assert.equal(candidateSubmissionV2Size(120), 450);
+  assert.equal(candidateSubmissionV2Size(30), 180);
 
   // TestSessionV2 at the shape the cost model quotes.
   assert.equal(testSessionV2Size({ numSigners: 3, questionCount: 120, nameLen: 40 }), 649);
 });
 
-test("v2 is smaller than v1 at every question count", () => {
+/**
+ * From one question up. v2 carries three fixed bytes v1 does not
+ * (layout_version, roll_number, rent_payer_kind), so it is larger on a
+ * zero-question exam and smaller on every real one.
+ */
+test("v2 is smaller than v1 at every real question count", () => {
+  assert.ok(candidateSubmissionV2Size(0) > 85, "the crossover claim below depends on this");
   fc.assert(
     fc.property(fc.integer({ min: 1, max: 120 }), (q) => {
       const v1Submission = 85 + q * 9; // cap 1

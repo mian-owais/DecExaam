@@ -194,12 +194,18 @@ export function feePayerFloorLamports(): number {
 /* --------------------------------------------------------------------- */
 
 /**
- * `CandidateSubmissionV2::space_for(q)` -- 88 + 3q.
+ * `CandidateSubmissionV2::space_for(q)` -- 90 + 3q, verified against
+ * Borsh in programs/decexam/tests/v2_account_sizes.rs.
  *
  * Against v1's 85 + q*(8 + cap): answers lose their 4-byte-per-entry
  * length prefix (a flat `Vec<u8>`, one byte per question, 0xFF meaning
- * unanswered), timestamps go from u32 to u16, and `roll_number` is added
- * so a leaf can name the student without a second account read.
+ * unanswered), timestamps go from u32 to u16, and three fixed bytes are
+ * added -- `layout_version`, `roll_number`, and `rent_payer_kind` so the
+ * close refunds whoever actually paid.
+ *
+ * Those fixed bytes mean v2 is five bytes *larger* than v1 on a
+ * zero-question exam and smaller on every real one; the crossover is at
+ * the first question.
  */
 export function candidateSubmissionV2Size(questionCount: number): number {
   const q = Math.max(0, questionCount);
@@ -209,6 +215,7 @@ export function candidateSubmissionV2Size(questionCount: number): number {
     32 + // candidate
     32 + // test_session
     4 + // roll_number
+    1 + // rent_payer_kind (RentPayerKind discriminant)
     (4 + q) + // answers: Vec<u8>, 0xFF = unanswered
     (4 + 2 * q) + // timestamps: Vec<u16>, seconds since start_time
     1 + // locked

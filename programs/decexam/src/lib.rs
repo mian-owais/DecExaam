@@ -83,17 +83,16 @@ pub mod decexam {
         instructions::register_student::handler(ctx, roll_number, name, fund_lamports)
     }
 
-    /// Permissionless: a candidate registers themselves for an existing
-    /// session, no wallet or authority approval needed -- signed by their
-    /// own roll-number-derived keypair (see `studentIdentity.ts`). Same
-    /// on-chain uniqueness guarantees as `register_student`.
-    pub fn self_register_student(
-        ctx: Context<SelfRegisterStudent>,
-        roll_number: u32,
-        name: String,
-    ) -> Result<()> {
-        instructions::self_register_student::handler(ctx, roll_number, name)
-    }
+    // `self_register_student` was removed here. It was `payer = candidate`
+    // while `remove_student` is `close = authority`, so a student who
+    // registered themselves paid their own rent and the creator collected
+    // it back -- rent has to return to whoever actually paid it. Nothing in
+    // the app ever called it (it existed only in the IDL), and it also
+    // allocated a fixed `8 + INIT_SPACE` instead of `space_for(name.len())`,
+    // overpaying on every short name. With it gone, every closable v1
+    // account is authority-paid and `close = authority` is correct by
+    // construction, with no layout change and no migration. Self-service
+    // registration returns in v2, where the account records its own payer.
 
     /// Authority removes a student's registration, freeing their roll
     /// number to register again.

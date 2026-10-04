@@ -502,35 +502,6 @@ impl TestCtx {
         send(&mut self.svm, signer, &[ix], &[])
     }
 
-    /// Candidate self-registers, signed by their own keypair (the on-chain
-    /// account doesn't require it to be roll-number-derived the way the
-    /// frontend's `studentIdentity.ts` does -- any funded keypair works for
-    /// test purposes).
-    pub fn self_register_student_as(
-        &mut self,
-        candidate: &Keypair,
-        roll_number: u32,
-        name: &str,
-    ) -> TransactionResult {
-        let registration = self.roster_pda(roll_number);
-        let ix = Instruction::new_with_bytes(
-            self.program_id,
-            &decexam::instruction::SelfRegisterStudent {
-                roll_number,
-                name: name.to_string(),
-            }
-            .data(),
-            decexam::accounts::SelfRegisterStudent {
-                candidate: candidate.pubkey(),
-                test_session: self.test_session,
-                registration,
-                system_program: system_program::ID,
-            }
-            .to_account_metas(None),
-        );
-        send(&mut self.svm, candidate, &[ix], &[])
-    }
-
     pub fn unlock(&mut self) -> TransactionResult {
         let ix = Instruction::new_with_bytes(
             self.program_id,
