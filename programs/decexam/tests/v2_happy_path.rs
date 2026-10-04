@@ -93,7 +93,10 @@ fn full_v2_lifecycle_scores_and_refunds_the_payer() {
     assert!(ctx.reveal_key().is_ok());
     assert_eq!(ctx.session().status, TestStatus::Completed);
 
-    assert!(ctx.score(&candidate.pubkey()).is_ok());
+    // Scoring takes the accumulator, so results must be opened first --
+    // which is what guarantees every scored paper is in the tree.
+    assert!(ctx.open_results().is_ok());
+    assert!(ctx.score(&candidate.pubkey(), 1).is_ok());
     let scored = ctx.submission(&candidate.pubkey());
     assert!(scored.scored);
     assert_eq!(scored.score, 3, "three correct, one wrong, one blank");
@@ -176,7 +179,8 @@ fn an_answer_can_be_cleared_and_stops_scoring() {
     ctx.warp_seconds(3601);
     ctx.end_test().unwrap();
     ctx.reveal_key().unwrap();
-    ctx.score(&candidate.pubkey()).unwrap();
+    ctx.open_results().unwrap();
+    ctx.score(&candidate.pubkey(), 1).unwrap();
 
     assert_eq!(
         ctx.submission(&candidate.pubkey()).score,
@@ -207,7 +211,8 @@ fn the_answer_key_reveals_in_chunks() {
     assert!(ctx.session().key_revealed);
     assert_eq!(ctx.session().status, TestStatus::Completed);
 
-    ctx.score(&candidate.pubkey()).unwrap();
+    ctx.open_results().unwrap();
+    ctx.score(&candidate.pubkey(), 1).unwrap();
     assert_eq!(ctx.submission(&candidate.pubkey()).score, 3);
 }
 

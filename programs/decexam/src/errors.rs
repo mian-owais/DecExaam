@@ -75,4 +75,16 @@ pub enum DecExamError {
 
     #[msg("Session still has registered candidates")]
     SessionHasCandidates,
+
+    #[msg("Results have already been published for this session")]
+    ResultsAlreadyPublished,
+
+    #[msg("Results have not been published yet")]
+    ResultsNotPublished,
+
+    #[msg("Not every registered candidate has been scored")]
+    ResultsIncomplete,
+
+    #[msg("The dispute window has not closed yet")]
+    DisputeWindowOpen,
 }

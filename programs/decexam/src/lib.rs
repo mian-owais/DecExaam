@@ -1,6 +1,7 @@
 use anchor_lang::prelude::*;
 
 pub mod errors;
+pub mod merkle;
 pub mod events;
 pub mod instructions;
 pub mod state;
@@ -282,5 +283,31 @@ pub mod decexam {
     /// Permissionless: scores one candidate once the key is revealed.
     pub fn score_submission_v2(ctx: Context<ScoreSubmissionV2>) -> Result<()> {
         instructions::score_submission_v2::handler(ctx)
+    }
+
+    /// Opens the results tree. Must land before any scoring.
+    pub fn open_results(ctx: Context<OpenResults>) -> Result<()> {
+        instructions::open_results::handler(ctx)
+    }
+
+    /// Permissionless: writes the results root onto the session once
+    /// every registered candidate has been scored, and closes the
+    /// accumulator.
+    pub fn publish_results(ctx: Context<PublishResults>) -> Result<()> {
+        instructions::publish_results::handler(ctx)
+    }
+
+    /// Permissionless: reclaims one candidate's registration and
+    /// submission after the dispute window, refunding whoever paid.
+    pub fn close_candidate(ctx: Context<CloseCandidate>, roll_number: u32) -> Result<()> {
+        instructions::close_candidate::handler(ctx, roll_number)
+    }
+
+    /// Authority lengthens the dispute window. Increase only.
+    pub fn extend_dispute_window(
+        ctx: Context<ExtendDisputeWindow>,
+        new_window_seconds: u32,
+    ) -> Result<()> {
+        instructions::extend_dispute_window::handler(ctx, new_window_seconds)
     }
 }

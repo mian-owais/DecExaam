@@ -10,7 +10,11 @@
 use anchor_lang::{prelude::Pubkey, system_program, AccountDeserialize, InstructionData, ToAccountMetas};
 use decexam::{
     instructions::submit_answers_v2::AnswerEntryV2,
-    state::{CandidateSubmissionV2, StudentRegistration, TestSessionV2, MIN_DISPUTE_WINDOW_SECONDS},
+    merkle,
+    state::{
+        CandidateSubmissionV2, ResultsAccumulator, StudentRegistration, TestSessionV2,
+        MIN_DISPUTE_WINDOW_SECONDS,
+    },
 };
 use litesvm::{types::TransactionResult, LiteSVM};
 use solana_clock::Clock;
@@ -412,18 +416,154 @@ impl CtxV2 {
         send(&mut self.svm, &authority, &[ix], &[])
     }
 
-    pub fn score(&mut self, candidate: &Pubkey) -> TransactionResult {
+    pub fn results_pda(&self) -> Pubkey {
+        Pubkey::find_program_address(&[b"results", self.test_session.as_ref()], &self.program_id).0
+    }
+
+    pub fn accumulator(&self) -> ResultsAccumulator {
+        let acct = self.svm.get_account(&self.results_pda()).unwrap();
+        ResultsAccumulator::try_deserialize(&mut acct.data.as_slice()).unwrap()
+    }
+
+    pub fn open_results(&mut self) -> TransactionResult {
+        let ix = Instruction::new_with_bytes(
+            self.program_id,
+            &decexam::instruction::OpenResults {}.data(),
+            decexam::accounts::OpenResults {
+                payer: self.payer.pubkey(),
+                test_session: self.test_session,
+                accumulator: self.results_pda(),
+                system_program: system_program::ID,
+            }
+            .to_account_metas(None),
+        );
+        let payer = self.payer.insecure_clone();
+        send(&mut self.svm, &payer, &[ix], &[])
+    }
+
+    pub fn score(&mut self, candidate: &Pubkey, roll_number: u32) -> TransactionResult {
         let ix = Instruction::new_with_bytes(
             self.program_id,
             &decexam::instruction::ScoreSubmissionV2 {}.data(),
             decexam::accounts::ScoreSubmissionV2 {
                 test_session: self.test_session,
                 submission: self.submission_pda(candidate),
+                registration: self.roster_pda(roll_number),
+                accumulator: self.results_pda(),
+                event_authority: Pubkey::find_program_address(
+                    &[b"__event_authority"],
+                    &self.program_id,
+                )
+                .0,
+                program: self.program_id,
             }
             .to_account_metas(None),
         );
         let payer = self.payer.insecure_clone();
         send(&mut self.svm, &payer, &[ix], &[])
+    }
+
+    pub fn publish_results(&mut self) -> TransactionResult {
+        let ix = Instruction::new_with_bytes(
+            self.program_id,
+            &decexam::instruction::PublishResults {}.data(),
+            decexam::accounts::PublishResults {
+                rent_payer: self.payer.pubkey(),
+                test_session: self.test_session,
+                accumulator: self.results_pda(),
+            }
+            .to_account_metas(None),
+        );
+        let payer = self.payer.insecure_clone();
+        send(&mut self.svm, &payer, &[ix], &[])
+    }
+
+    /// Cranked by a third wallet on purpose: the refund must reach the
+    /// payer regardless of who sends the transaction.
+    pub fn close_candidate(&mut self, cranker: &Keypair, candidate: &Pubkey, roll_number: u32) -> TransactionResult {
+        self.close_candidate_to(cranker, candidate, roll_number, self.payer.pubkey())
+    }
+
+    pub fn close_candidate_to(
+        &mut self,
+        cranker: &Keypair,
+        candidate: &Pubkey,
+        roll_number: u32,
+        rent_payer: Pubkey,
+    ) -> TransactionResult {
+        let ix = Instruction::new_with_bytes(
+            self.program_id,
+            &decexam::instruction::CloseCandidate { roll_number }.data(),
+            decexam::accounts::CloseCandidate {
+                cranker: cranker.pubkey(),
+                rent_payer,
+                test_session: self.test_session,
+                registration: self.roster_pda(roll_number),
+                submission: self.submission_pda(candidate),
+            }
+            .to_account_metas(None),
+        );
+        let kp = cranker.insecure_clone();
+        send(&mut self.svm, &kp, &[ix], &[])
+    }
+
+/// Several closes in one transaction -- the batching the reclaim UI
+    /// depends on, since a hundred students should cost ten transactions
+    /// rather than a hundred.
+    pub fn close_candidates_batch(
+        &mut self,
+        cranker: &Keypair,
+        candidates: &[Keypair],
+        rolls: &[u32],
+    ) -> TransactionResult {
+        let ixs: Vec<Instruction> = candidates
+            .iter()
+            .zip(rolls)
+            .map(|(candidate, roll)| {
+                Instruction::new_with_bytes(
+                    self.program_id,
+                    &decexam::instruction::CloseCandidate { roll_number: *roll }.data(),
+                    decexam::accounts::CloseCandidate {
+                        cranker: cranker.pubkey(),
+                        rent_payer: self.payer.pubkey(),
+                        test_session: self.test_session,
+                        registration: self.roster_pda(*roll),
+                        submission: self.submission_pda(&candidate.pubkey()),
+                    }
+                    .to_account_metas(None),
+                )
+            })
+            .collect();
+        let kp = cranker.insecure_clone();
+        send(&mut self.svm, &kp, &ixs, &[])
+    }
+
+    pub fn extend_dispute_window(&mut self, seconds: u32) -> TransactionResult {
+        let ix = Instruction::new_with_bytes(
+            self.program_id,
+            &decexam::instruction::ExtendDisputeWindow {
+                new_window_seconds: seconds,
+            }
+            .data(),
+            decexam::accounts::ExtendDisputeWindow {
+                authority: self.authority.pubkey(),
+                test_session: self.test_session,
+            }
+            .to_account_metas(None),
+        );
+        let authority = self.authority.insecure_clone();
+        send(&mut self.svm, &authority, &[ix], &[])
+    }
+
+    /// The root the chain should hold, rebuilt from leaves the test
+    /// computed itself -- the reference the on-chain tree is checked
+    /// against.
+    pub fn expected_root(&self, leaves: &[[u8; 32]]) -> [u8; 32] {
+        let mut frontier = [[0u8; 32]; merkle::TREE_DEPTH];
+        for (i, leaf) in leaves.iter().enumerate() {
+            merkle::append(&mut frontier, i as u32, *leaf).unwrap();
+        }
+        merkle::published_root(&merkle::root(&frontier, leaves.len() as u32), leaves.len() as u16)
     }
 
     pub fn close_session(&mut self) -> TransactionResult {

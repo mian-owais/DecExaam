@@ -665,3 +665,35 @@ impl CandidateSubmissionV2 {
             + 1 // bump
     }
 }
+
+/// Holds the growing Merkle frontier while results are being scored, and
+/// is closed when they are published.
+///
+/// A separate account rather than fields on the session because the
+/// frontier is 512 bytes of scaffolding: useful for the minutes between
+/// the first score and `publish_results`, worthless afterwards. Keeping
+/// it off the one account that is never closable means those bytes are
+/// refunded instead of paid for forever.
+#[account]
+#[derive(InitSpace)]
+pub struct ResultsAccumulator {
+    pub layout_version: u8,
+    pub test_session: Pubkey,
+    /// Leaves appended so far. `publish_results` requires this to equal
+    /// the session's `submissions_count`.
+    pub count: u16,
+    /// One node per level; see `merkle::append`.
+    pub frontier: [[u8; 32]; crate::merkle::TREE_DEPTH],
+    pub bump: u8,
+}
+
+impl ResultsAccumulator {
+    pub const fn space() -> usize {
+        8 // discriminator
+            + 1 // layout_version
+            + 32 // test_session
+            + 2 // count
+            + 32 * crate::merkle::TREE_DEPTH // frontier
+            + 1 // bump
+    }
+}
