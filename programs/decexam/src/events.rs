@@ -52,6 +52,12 @@ pub struct CertificateIssued {
 pub struct StudentRegistered {
     pub test_session: Pubkey,
     pub roll_number: u32,
+    /// Always `false` since `self_register_student` was removed (it
+    /// refunded the creator for rent the student had paid). Kept rather
+    /// than dropped: removing a field changes this event's serialized
+    /// layout, and every `StudentRegistered` already written to chain
+    /// history would then decode wrong. v2's self-service path sets a
+    /// payer on the account itself instead of flagging it here.
     pub self_registered: bool,
     pub registered_at: i64,
 }

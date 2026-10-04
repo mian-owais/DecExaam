@@ -307,15 +307,6 @@ fn register_student_funds_candidate_in_the_same_instruction() {
     assert_eq!(ctx.registration(1).name, "Alice", "registration itself should still succeed alongside funding");
 }
 
-#[test]
-fn self_register_student_succeeds() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    let candidate = ctx.new_candidate();
-    let res = ctx.self_register_student_as(&candidate, 1, "Alice");
-    assert!(res.is_ok(), "self_register_student failed: {res:?}");
-    assert_eq!(ctx.registration(1).name, "Alice");
-}
-
 /// The question-paper content key can only be revealed once the session is
 /// unlocked, and once revealed matches the key the session was created
 /// with (proving the commit-reveal round-trips correctly).
