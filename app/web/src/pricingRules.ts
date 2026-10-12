@@ -19,10 +19,25 @@ export type Tier = "free" | "extended";
 export const FREE_MAX_TESTS = 4;
 export const FREE_MAX_MCQS = 20;
 export const FREE_MAX_STUDENTS = 10;
-export const FREE_PRICE = 0;
+export const FREE_PRICE_USD = 0;
 
 export const EXTENDED_MAX_MCQS = 120;
-export const EXTENDED_PRICE = 50;
+
+/**
+ * US dollars per student, per test.
+ *
+ * The unit is in the name on purpose. This was `EXTENDED_PRICE = 50` in
+ * rupees, and a bare `EXTENDED_PRICE` is exactly how a 25x unit error
+ * ships unnoticed: nothing about the number 2 says which currency it is,
+ * and nothing about the number 50 said so either.
+ *
+ * Display-only today. Nothing bills against it -- the server's tier
+ * enforcement below is about MCQ ceilings, not money -- so this drives
+ * the Pricing page's cards, worked examples and estimator and nothing
+ * else. When the live-rate quote lands it becomes the base price that
+ * the fee formula marks up, not the figure shown directly.
+ */
+export const EXTENDED_PRICE_USD = 2;
 
 // The ceiling for any test regardless of tier.
 export const MAX_SUPPORTED_MCQS = EXTENDED_MAX_MCQS;

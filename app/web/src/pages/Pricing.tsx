@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import Icon from "../components/Icon";
-import { FREE_MAX_TESTS, FREE_MAX_MCQS, FREE_MAX_STUDENTS, EXTENDED_MAX_MCQS, EXTENDED_PRICE, MAX_SUPPORTED_MCQS } from "../pricingRules";
+import { FREE_MAX_TESTS, FREE_MAX_MCQS, FREE_MAX_STUDENTS, EXTENDED_MAX_MCQS, EXTENDED_PRICE_USD, MAX_SUPPORTED_MCQS } from "../pricingRules";
 import "./Login.css";
 import "./Pricing.css";
 
@@ -29,7 +29,7 @@ const EXTENDED_PLAN: Plan = {
   name: "Extended",
   tone: "accent",
   maxMcqs: EXTENDED_MAX_MCQS,
-  price: EXTENDED_PRICE,
+  price: EXTENDED_PRICE_USD,
   icon: "layers",
   blurb: "Built for a comprehensive midterm, final, or board-style examination.",
   features: [
@@ -52,15 +52,17 @@ const EXAMPLES: { students: number; plan: Plan }[] = [
 
 const MAX_STUDENTS = 100000;
 
-function formatRs(n: number): string {
-  return `Rs. ${n.toLocaleString("en-US")}`;
+/** Whole dollars stay whole ($2, $40); a fractional price gets cents ($1.50). */
+function formatUsd(n: number): string {
+  const digits = Number.isInteger(n) ? 0 : 2;
+  return `$${n.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
 }
 
 type CalcResult =
   | { ok: true; plan: Plan; students: number; mcqs: number; total: number }
   | { ok: false; message: string };
 
-/** Estimates the cost of Extended for a given student/question count -- there's only one paid plan now, so this is a straight students × EXTENDED_PRICE estimate, not a plan-picker. This is informational only: Extended is admin-assigned (AdminCreators.tsx), so this never actually starts a purchase. */
+/** Estimates the cost of Extended for a given student/question count -- there's only one paid plan now, so this is a straight students × EXTENDED_PRICE_USD estimate, not a plan-picker. This is informational only: Extended is admin-assigned (AdminCreators.tsx), so this never actually starts a purchase. */
 function calculatePrice(studentsRaw: string, mcqsRaw: string): CalcResult | null {
   if (!studentsRaw.trim() && !mcqsRaw.trim()) return null; // untouched -- show the empty state, not an error
 
@@ -110,7 +112,7 @@ export default function Pricing() {
   }, [studentsInput, mcqsInput]);
 
   const exampleLine = useMemo(
-    () => EXAMPLES.map((e) => `${e.students} students × ${formatRs(e.plan.price)} = ${formatRs(e.students * e.plan.price)}`),
+    () => EXAMPLES.map((e) => `${e.students} students × ${formatUsd(e.plan.price)} = ${formatUsd(e.students * e.plan.price)}`),
     []
   );
 
@@ -154,7 +156,7 @@ export default function Pricing() {
               </p>
 
               <div className="pricing-card-price">
-                <span className="pricing-card-price-amount">Rs. 0</span>
+                <span className="pricing-card-price-amount">$0</span>
               </div>
               <p className="pricing-card-cap">
                 {FREE_MAX_TESTS} tests total &middot; up to {FREE_MAX_MCQS} MCQs &middot; up to {FREE_MAX_STUDENTS} students per test
@@ -188,7 +190,7 @@ export default function Pricing() {
               <p className="landing-grid-card-body pricing-card-blurb">{EXTENDED_PLAN.blurb}</p>
 
               <div className="pricing-card-price">
-                <span className="pricing-card-price-amount">{formatRs(EXTENDED_PLAN.price)}</span>
+                <span className="pricing-card-price-amount">{formatUsd(EXTENDED_PLAN.price)}</span>
                 <span className="pricing-card-price-unit">/ student</span>
               </div>
               <p className="pricing-card-cap">Up to {EXTENDED_PLAN.maxMcqs} MCQs per test</p>
@@ -228,9 +230,9 @@ export default function Pricing() {
                 <span className="pricing-example-students">{e.students} students</span>
                 <span className={`pricing-example-plan pricing-example-plan-${e.plan.tone}`}>{e.plan.name} plan</span>
                 <span className="pricing-example-formula">
-                  {e.students} &times; {formatRs(e.plan.price)}
+                  {e.students} &times; {formatUsd(e.plan.price)}
                 </span>
-                <span className="pricing-example-total">{formatRs(e.students * e.plan.price)}</span>
+                <span className="pricing-example-total">{formatUsd(e.students * e.plan.price)}</span>
               </div>
             ))}
           </div>
@@ -290,10 +292,10 @@ export default function Pricing() {
                 <>
                   <div className="pricing-calc-result-head">
                     <span className={`pricing-example-plan pricing-example-plan-${result.plan.tone}`}>{result.plan.name} plan</span>
-                    <span className="pricing-calc-result-total">{formatRs(result.total)}</span>
+                    <span className="pricing-calc-result-total">{formatUsd(result.total)}</span>
                   </div>
                   <p className="pricing-calc-result-formula">
-                    {result.students} student{result.students === 1 ? "" : "s"} &times; {formatRs(result.plan.price)} = {formatRs(result.total)}
+                    {result.students} student{result.students === 1 ? "" : "s"} &times; {formatUsd(result.plan.price)} = {formatUsd(result.total)}
                   </p>
                   <p className="hint" style={{ margin: 0 }}>Ask an admin to enable Extended for your account.</p>
                 </>
