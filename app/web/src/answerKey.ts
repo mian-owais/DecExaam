@@ -1,4 +1,4 @@
-import { AnswerKeyEntry, MAX_ANSWER_BYTES, Question, RawAnswer } from "./questionTypes";
+import { AnswerKeyEntry, Question, RawAnswer } from "./questionTypes";
 
 /**
  * Normalization is the contract between this app and the on-chain program:

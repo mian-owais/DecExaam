@@ -1,5 +1,5 @@
 //! Prints the true minimum account sizes, so the client-side floors in
-//! solana.ts / accountVersion.ts are derived from the program rather than
+//! solana.ts / accountDecode.ts are derived from the program rather than
 //! from a hand-computed literal.
 //!
 //! These floors exist to rule out the "garbage-length hang" case before
@@ -23,7 +23,7 @@ fn print_minimum_sizes() {
 
 /// The floors the clients compute, pinned here.
 ///
-/// Both are now derived in accountVersion.ts from the shared size
+/// Both are now derived in accountDecode.ts from the shared size
 /// formulas rather than hardcoded, so this is a cross-language check that
 /// those formulas still agree with the program. It exists because the
 /// previous hardcoded v1 floor (403, attributed to a four-argument call to

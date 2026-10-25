@@ -113,7 +113,7 @@ export function idLookupHash(normalizedId: string): string {
  *
  * Encrypted rather than hashed, and that is forced by the design rather
  * than chosen: the code determines the candidate pubkey recorded at
- * registration (studentKeypair.ts's `deriveStudentExamKeypair`), so it
+ * registration (studentKeypair.ts's `deriveStudentKeypair`), so it
  * cannot be rotated afterwards without orphaning the student's existing
  * submission account. A hash would make a lost slip unrecoverable and the
  * student unable to sit the exam.

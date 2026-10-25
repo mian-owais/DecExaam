@@ -8,7 +8,6 @@ import {
   connection,
   describeError,
   programFor,
-  readOnlyProgram,
   sendBatch,
   statusLabel,
   submissionPda,
@@ -18,7 +17,6 @@ import {
   listRegistrations,
   listSubmissionOwners,
   rosterPda,
-  toHex,
   MAX_STUDENT_NAME_LEN,
   type StudentRegistrationAccount,
 } from "../rollNumber";

@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
 import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
-import { KeyValueList, KeyValueRow } from "../components/KeyValue";
 import Badge from "../components/Badge";
 import StatusBadge from "../components/StatusBadge";
 import StatCard from "../components/StatCard";

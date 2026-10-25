@@ -5,15 +5,10 @@ import { useConnection } from "@solana/wallet-adapter-react";
 import {
   chainTime,
   connection as rpcConnection,
-  readOnlyProgram,
   rpcFailoverStats,
   submissionPda,
 } from "./solana";
 import { decodeSession, decodeSubmission, isLegacySession } from "./accountDecode";
-
-export type QuestionAnswerKeyAccount = {
-  accepted: Buffer[];
-};
 
 /**
  * A `TestSessionV2` account, as decoded by accountDecode.ts.

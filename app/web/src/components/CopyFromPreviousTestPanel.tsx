@@ -5,7 +5,7 @@ import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
 import { useLog } from "../log";
 import { describeError, listTestSessions, sessionRoleFor } from "../solana";
 import type { TestSessionAccount } from "../hooks";
-import { listRegistrations, toHex, type StudentRegistrationAccount } from "../rollNumber";
+import { listRegistrations, type StudentRegistrationAccount } from "../rollNumber";
 import { runRegistrationBatch, type RegisterProgress } from "../registrationBatch";
 import { useEnsureTeacherSession } from "../teacherAuth";
 import { cached } from "../chainCache";

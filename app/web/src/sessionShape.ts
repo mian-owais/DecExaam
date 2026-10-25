@@ -45,16 +45,6 @@ export function revealApprovalCount(session: TestSessionAccount): number {
   return popcount(session.revealApprovalBitmap);
 }
 
-/** How many approvals the reveal needs before `reveal_answer_key_v2` will run. */
-export function revealThresholdOf(session: TestSessionAccount): number {
-  return session.revealThreshold;
-}
-
-/** How many answer-key bytes have been revealed so far; complete at `questionCount`. */
-export function revealedKeyLength(session: TestSessionAccount): number {
-  return session.revealedAnswerKey.length;
-}
-
 /**
  * The accepted answer byte for one question, or `null` if that question
  * has not been revealed yet. An array so a caller can compare against
@@ -79,7 +69,3 @@ export function submittedAnswerFor(
   return new Uint8Array([byte]);
 }
 
-/** Seconds since `startTime` that a question was last answered, or 0. */
-export function answeredAtFor(submission: CandidateSubmissionAccount, questionIndex: number): number {
-  return submission.timestamps[questionIndex] ?? 0;
-}

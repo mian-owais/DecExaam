@@ -5,7 +5,6 @@ import { normalizeStudentName } from "../studentName";
 import type { Program } from "@coral-xyz/anchor";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import type { Decexam } from "../idl/decexam";
-import type { TestSessionAccount } from "../hooks";
 import AnswerInput from "../components/AnswerInput";
 import Badge from "../components/Badge";
 import Modal from "../components/Modal";
@@ -21,7 +20,6 @@ import {
   PRIORITY_FLOOR_STUDENT,
   sendInBatches,
   sha256,
-  statusLabel,
   submissionPda,
 } from "../solana";
 import { storage } from "../storage";
@@ -44,7 +42,7 @@ import {
 import { submittedAnswerFor } from "../sessionShape";
 import { LEGACY_SESSION_MESSAGE } from "../accountDecode";
 import { deriveStudentKeypair } from "../studentKeypair";
-import { formatExamCode, isValidExamCode, normalizeExamCode } from "../examCode";
+import { isValidExamCode, normalizeExamCode } from "../examCode";
 import { consumeExamCodeFragment, parseExamCodeLink } from "../examCodeLink";
 import { decodeQrFromImage } from "../qrDecode";
 

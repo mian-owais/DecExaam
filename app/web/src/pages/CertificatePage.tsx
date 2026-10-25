@@ -1,7 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { PublicKey } from "@solana/web3.js";
-import Badge from "../components/Badge";
 import { KeyValueList, KeyValueRow } from "../components/KeyValue";
 import CopyableMono from "../components/CopyableMono";
 import { DEFAULT_PASS_PERCENT, formatExamDateTime, gradeFor } from "../grading";

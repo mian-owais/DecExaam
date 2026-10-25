@@ -9,7 +9,6 @@ import {
   PublicKey,
   SystemProgram,
   Transaction,
-  TransactionExpiredBlockheightExceededError,
   type AccountInfo,
   type Signer,
   type SignatureStatus,
@@ -129,12 +128,6 @@ export const readOnlyProgram: Program<Decexam> = new anchor.Program<Decexam>(
   idl as Decexam,
   new anchor.AnchorProvider(connection, unsignableWallet, { commitment: COMMITMENT })
 );
-
-function isBlockhashExpiredError(err: unknown): boolean {
-  if (err instanceof TransactionExpiredBlockheightExceededError) return true;
-  const message = err instanceof Error ? err.message : String(err);
-  return /blockhash not found/i.test(message) || /block height exceeded/i.test(message);
-}
 
 /**
  * `getMultipleAccounts` caps at 100 keys per request and
@@ -607,9 +600,6 @@ export class PartialBatchFailureError extends Error {
     this.cause = cause;
   }
 }
-
-// Solana's hard ceiling on a legacy transaction's serialized size.
-const MAX_TX_BYTES = 1232;
 
 // A fixed 32-byte value, valid base58, needed only to occupy the
 // recentBlockhash field's slot while *measuring* candidate chunk sizes

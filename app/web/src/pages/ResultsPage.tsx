@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { PublicKey } from "@solana/web3.js";
-import { useAnchorWallet, useConnection, useWallet } from "@solana/wallet-adapter-react";
+import { useConnection } from "@solana/wallet-adapter-react";
 import { useTestSessionState } from "../hooks";
 import Badge from "../components/Badge";
 import { KeyValueList, KeyValueRow } from "../components/KeyValue";
@@ -17,8 +17,6 @@ import {
   connection as rpcConnection,
   describeError,
   PROGRAM_ID,
-  programFor,
-  readOnlyProgram,
   sha256,
   statusLabel,
 } from "../solana";
@@ -28,7 +26,6 @@ import {
   fetchRegistration,
   listRegistrations,
   listSubmissionOwners,
-  rosterPda,
   type StudentRegistrationAccount,
 } from "../rollNumber";
 import { decodeSession } from "../accountDecode";
@@ -46,7 +43,6 @@ import {
   savePassPercent,
   summarizeClass,
   type ClassResultRow,
-  type RankedRow,
 } from "../grading";
 import { buildResultCsv, printResultSheet, resultSheetFilename, type ShareContext } from "../shareResults";
 import { fetchTestListing, type TestListing } from "../testListingApi";
@@ -99,27 +95,6 @@ function resolvePassPercent(passParam: string | null, sessionKey: string | null)
 }
 
 /**
- * "Time taken", as far as the chain can tell.
- *
- * `CandidateSubmission.timestamps` holds, per question, the seconds since
- * `start_time` at which that answer was last written (see
- * submit_answer.rs). There is no separate "finished at" field, so the
- * largest entry -- the moment they last touched the paper -- is the
- * closest honest answer. All-zero means a submission that was locked
- * without a single answer ever being recorded, which is not a duration
- * and is reported as "--" rather than "0s".
- */
-function timeTakenFrom(timestamps: unknown): number | null {
-  if (!Array.isArray(timestamps) || timestamps.length === 0) return null;
-  // u32 decodes to a plain number, but the account type declares BN and a
-  // future IDL change could widen it -- Number() handles both.
-  const seconds = timestamps.map((t) => Number(t)).filter((n) => Number.isFinite(n));
-  if (seconds.length === 0) return null;
-  const max = Math.max(...seconds);
-  return max > 0 ? max : null;
-}
-
-/**
  * The verified results tree for a session, or null when unpublished (or not a current session).
  *
  * Reads the session itself rather than taking it as an argument, so it can
@@ -149,8 +124,6 @@ export default function ResultsPage() {
   const { pda } = useParams<{ pda: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const { log } = useLog();
-  const { publicKey } = useWallet();
-  const anchorWallet = useAnchorWallet();
 
   const sessionPda = useMemo(() => {
     try {
@@ -374,7 +347,6 @@ export default function ResultsPage() {
     refreshClassResults();
   }, [refreshClassResults]);
 
-  const isAuthority = !!session && !!publicKey && session.authority.equals(publicKey);
 
   /* -------------------------------------------------------------------- */
   /* The result sheet: derived figures, exports and sharing               */

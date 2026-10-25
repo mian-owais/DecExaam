@@ -22,7 +22,6 @@ import {
   lookupRegistrationsByRoll,
   MAX_STUDENT_NAME_LEN,
   rosterPda,
-  toHex,
 } from "./rollNumber";
 import { studentFundLamportsFor } from "./fundingConfig";
 import { fetchTestUsage } from "./creatorApi";

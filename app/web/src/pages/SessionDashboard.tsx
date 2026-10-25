@@ -14,7 +14,6 @@ import { revealApprovalCount, revealApprovers, unlockApprovalCount, unlockApprov
 import {
   accumulatorCount,
   approveRevealV2,
-  approveUnlockV2,
   endTestV2,
   listSubmissionsV2,
   openResultsV2,
