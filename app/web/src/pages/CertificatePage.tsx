@@ -6,8 +6,8 @@ import CopyableMono from "../components/CopyableMono";
 import { DEFAULT_PASS_PERCENT, formatExamDateTime, gradeFor } from "../grading";
 import { useLog } from "../log";
 import { connection as rpcConnection, describeError, PROGRAM_ID } from "../solana";
-import { decodeSession, LEGACY_SESSION_MESSAGE } from "../accountDecode";
-import { lookupV2Certificate } from "../v2Certificates";
+import { decodeSession } from "../accountDecode";
+import { lookupCertificate } from "../examCertificates";
 import { fetchRegistration, type StudentRegistrationAccount } from "../rollNumber";
 import {
   downloadBlob,
@@ -51,7 +51,6 @@ type VerifyState =
   | { status: "roll-unknown"; roll: string }
   | { status: "no-certificate"; roll: string; registered: boolean }
   | { status: "resolve-failed" }
-  | { status: "legacy-session" }
   | {
       status: "verified";
       certificate: VerifiedCertificate;
@@ -82,10 +81,8 @@ export default function CertificatePage() {
   const [registration, setRegistration] = useState<StudentRegistrationAccount | null>(null);
   const [candidatePubkey, setCandidatePubkey] = useState<PublicKey | null>(null);
   // A "certificate" is not an account: it is a leaf proven against the root
-  // the session published (v2Certificates.ts).
+  // the session published (examCertificates.ts).
   const [certificate, setCertificate] = useState<CertificateData | null>(null);
-  // Set when this exam was created with an earlier version of DecExam.
-  const [legacyNotice, setLegacyNotice] = useState(false);
   const [testName, setTestName] = useState<string | null>(null);
   const [creatorWallet, setCreatorWallet] = useState<string | null>(null);
   const [checked, setChecked] = useState(false);
@@ -108,17 +105,15 @@ export default function CertificatePage() {
     setRegistration(null);
     setCandidatePubkey(null);
     setCertificate(null);
-    setLegacyNotice(false);
     setChecked(false);
     if (!sessionPda || rollNumber === null) return;
     setResolving(true);
 
-    lookupV2Certificate(rpcConnection, PROGRAM_ID, sessionPda, rollNumber)
+    lookupCertificate(rpcConnection, PROGRAM_ID, sessionPda, rollNumber)
       .then(async (found) => {
         if (found.kind === "unavailable") {
-          // Neither "no such certificate" nor "not registered": the exam
-          // can't be read at all.
-          setLegacyNotice(found.legacy);
+          // The exam can't be read at all: neither "no such certificate"
+          // nor "not registered".
         } else if (found.kind === "ok") {
           // Rendered from the PROVEN leaf. `issuedAt` is when the root was
           // published, the only wall-clock moment a session records for
@@ -306,9 +301,9 @@ export default function CertificatePage() {
 
       // A printed certificate's QR is the ONLY way back to its proof
       // (nothing is embedded in the file).
-      const v2 = await lookupV2Certificate(rpcConnection, PROGRAM_ID, linkSession, roll);
+      const v2 = await lookupCertificate(rpcConnection, PROGRAM_ID, linkSession, roll);
       if (v2.kind === "unavailable") {
-        setVerify(v2.legacy ? { status: "legacy-session" } : { status: "resolve-failed" });
+        setVerify({ status: "resolve-failed" });
         return;
       }
       if (v2.kind === "not-published") {
@@ -422,8 +417,7 @@ export default function CertificatePage() {
         {!resolving && rollInput.trim() !== "" && rollNumber === null && (
           <p className="hint error">"{rollInput}" isn't registered for this test.</p>
         )}
-        {!resolving && legacyNotice && <p className="hint error">{LEGACY_SESSION_MESSAGE}</p>}
-        {!resolving && !legacyNotice && rollNumber !== null && !registration && (
+        {!resolving && rollNumber !== null && !registration && (
           <p className="hint error">Roll number {displayRoll(rollNumber, rollLabelMap)} isn't registered for this test.</p>
         )}
       </section>
@@ -637,11 +631,6 @@ export default function CertificatePage() {
         {verify.status === "resolve-failed" && (
           <p className="hint error" style={{ marginTop: 12 }}>
             Couldn't reach the chain to check this certificate. Check your connection and try again.
-          </p>
-        )}
-        {verify.status === "legacy-session" && (
-          <p className="hint error" style={{ marginTop: 12 }}>
-            {LEGACY_SESSION_MESSAGE}
           </p>
         )}
         {verify.status === "verified" && (

@@ -1,7 +1,7 @@
 // Offline regression tests for result-leaf recovery (resultLeaves.ts).
 //
 // The fixture below is REAL: the two event-CPI instructions emitted when a
-// devnet session (verified end to end by scripts/verifyV2Lifecycle.ts) scored
+// devnet session (verified end to end by scripts/verifyLifecycle.ts) scored
 // its two students, captured from that session's transaction history along
 // with the root it published. So these tests pin the decoder to bytes the
 // program actually wrote -- not to bytes this file's author imagined it

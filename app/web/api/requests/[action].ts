@@ -132,7 +132,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
  * is enough to sit the exam as that student.
  *
  * Codes are written by the teacher's browser rather than minted here. The
- * derived candidate pubkey is an input to `register_student_v2`, so the
+ * derived candidate pubkey is an input to `register_student`, so the
  * client must know the code before it can build the registration
  * instruction; generating it server-side would mean a round trip in the
  * middle of batch construction with nothing gained. The server's job is

@@ -40,14 +40,13 @@ import {
   type PendingSubmissionReason,
 } from "../examSubmissionStore";
 import { submittedAnswerFor } from "../sessionShape";
-import { LEGACY_SESSION_MESSAGE } from "../accountDecode";
 import { deriveStudentKeypair } from "../studentKeypair";
 import { isValidExamCode, normalizeExamCode } from "../examCode";
 import { consumeExamCodeFragment, parseExamCodeLink } from "../examCodeLink";
 import { decodeQrFromImage } from "../qrDecode";
 
 /**
- * Builds the `submit_answers_v2` call, in one place because it is needed at
+ * Builds the `submit_answers` call, in one place because it is needed at
  * both the single-answer save and the batched flush and the two must never
  * drift.
  *
@@ -64,7 +63,7 @@ function submitAnswersBuilder(
   entries: { index: number; bytes: Uint8Array }[]
 ) {
   return program.methods
-    .submitAnswersV2(entries.map(({ index, bytes }) => ({ questionIndex: index, answer: bytes[0] })))
+    .submitAnswers(entries.map(({ index, bytes }) => ({ questionIndex: index, answer: bytes[0] })))
     .accounts({ candidate, testSession: sessionPda });
 }
 
@@ -389,7 +388,6 @@ export default function TakeTest() {
     // submission on chain", and collectUnsavedAnswers would call every
     // seeded local answer dirty and re-send answers already committed.
     loaded: submissionLoaded,
-    legacy,
   } = useTestSessionState(sessionPda, studentKeypair?.publicKey ?? null);
 
   useEffect(() => {
@@ -401,10 +399,9 @@ export default function TakeTest() {
     }
     // Wait for the session read before deriving anything.
     // `useTestSessionState` is called with a null candidate until a keypair
-    // exists, so the session itself loads regardless. A legacy session
-    // never arrives (it can't be decoded), so don't wait on one.
+    // exists, so the session itself loads regardless.
     if (!session) {
-      setChecking(!legacy);
+      setChecking(true);
       return;
     }
 
@@ -428,8 +425,8 @@ export default function TakeTest() {
         if (cancelled) return;
         setRegistration(reg);
 
-        // The derived identity is checkable: `register_student_v2`
-        // pre-creates the submission at ["submission2", session,
+        // The derived identity is checkable: `register_student`
+        // pre-creates the submission at ["submission", session,
         // candidate], so that account existing is exactly "this code
         // derives the registered student". A wrong code derives a
         // different, valid keypair whose submission was never created.
@@ -468,7 +465,7 @@ export default function TakeTest() {
     // can derive until the code arrives and the session read lands. Keyed
     // on `session !== null` rather than the whole object so a routine 6s
     // poll does not re-derive (PBKDF2 at 600k iterations is not free).
-  }, [sessionPda, activeRoll, onlineStatus, log, session !== null, examCode, legacy]);
+  }, [sessionPda, activeRoll, onlineStatus, log, session !== null, examCode]);
 
 
   // Smooth 1s countdown between the (once-a-minute) chain-clock syncs --
@@ -805,7 +802,7 @@ export default function TakeTest() {
       // No system_program: the submission was created at registration, so
       // locking allocates nothing.
       await program.methods
-        .submitTestV2()
+        .submitTest()
         .accounts({ candidate: studentKeypair.publicKey, testSession: sessionPda })
         .rpc();
       clearPending();
@@ -1212,8 +1209,7 @@ export default function TakeTest() {
         <p className="hint">
           {registration?.name} (Roll No. {activeRoll}) -- {funded ? "ready" : "setting up..."}, no wallet needed.
         </p>
-        {!session && legacy && <p className="error">{LEGACY_SESSION_MESSAGE}</p>}
-        {!session && !legacy && <p>loading test...</p>}
+        {!session && <p>loading test...</p>}
         {session && !session.isUnlocked && (
           <p>
             This exam hasn't started yet.{" "}

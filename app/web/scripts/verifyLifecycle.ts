@@ -1,6 +1,6 @@
 /**
  * Drives a complete v2 exam on devnet through the SAME instruction
- * builders the dashboard uses (src/v2Instructions.ts), and checks the
+ * builders the dashboard uses (src/examInstructions.ts), and checks the
  * outcome rather than just that each transaction confirmed.
  *
  * Create -> register with exam codes -> approve + unlock -> students answer
@@ -25,26 +25,26 @@ import { Connection, Keypair, PublicKey, SystemProgram, Transaction } from "@sol
 import { loadLocalEnv, withRetry } from "./_env.js";
 import { generateExamCode } from "../src/examCode";
 import { deriveStudentKeypair } from "../src/studentKeypair";
-import { answerKeyBytes, answerKeyCommitmentV2 } from "../src/answerKey";
+import { answerKeyBytes, answerKeyCommitment } from "../src/answerKey";
 import { studentFundLamportsFor } from "../src/fundingConfig";
 import { assembleResultTree, fetchResultLeafEvents, proofForRoll, verifyResultProof } from "../src/resultLeaves";
-import { lookupV2Certificate } from "../src/v2Certificates";
+import { lookupCertificate } from "../src/examCertificates";
 import {
   accumulatorCount,
-  approveRevealV2,
-  approveUnlockV2,
-  endTestV2,
-  listSubmissionsV2,
-  openResultsV2,
-  publishResultsV2,
+  approveReveal,
+  approveUnlock,
+  endTest,
+  listSubmissions,
+  openResults,
+  publishResults,
   resultsPdaOf,
-  revealAnswerKeyV2,
-  revealContentKeyV2,
+  revealAnswerKey,
+  revealContentKey,
   rosterPdaOf,
-  scoreSubmissionV2,
-  submissionV2PdaOf,
-  unlockSessionV2,
-} from "../src/v2Instructions";
+  scoreSubmission,
+  submissionPdaOf,
+  unlockSession,
+} from "../src/examInstructions";
 
 loadLocalEnv();
 
@@ -125,7 +125,7 @@ const key = answerKeyBytes([...keyEntries]);
 
 const testId = new anchor.BN(Date.now() % 1_000_000);
 const session = PublicKey.findProgramAddressSync(
-  [Buffer.from("session2"), authority.publicKey.toBuffer(), testId.toArrayLike(Buffer, "le", 8)],
+  [Buffer.from("session"), authority.publicKey.toBuffer(), testId.toArrayLike(Buffer, "le", 8)],
   program.programId
 )[0];
 
@@ -140,10 +140,10 @@ const chainNow = await chainTime();
 console.log("1. create");
 // Computed outside the retry closure: it is an `await`, and the closure is
 // a plain arrow function.
-const commitment = Array.from(await answerKeyCommitmentV2(key, salt));
+const commitment = Array.from(await answerKeyCommitment(key, salt));
 await withRetry("init", () =>
   program.methods
-    .initializeTestSessionV2(
+    .initializeTestSession(
       testId, "v2 lifecycle", [authority.publicKey], 1, 1,
       new anchor.BN(chainNow - 5), QC, new anchor.BN(WINDOW_SECONDS), 86_400,
       Array(32).fill(1), "store://lifecycle",
@@ -168,11 +168,11 @@ for (const roll of [1, 2]) {
   students.push({ roll, code, kp });
   await withRetry(`register ${roll}`, () =>
     program.methods
-      .registerStudentV2(roll, `Student ${roll}`, new anchor.BN(fund))
+      .registerStudent(roll, `Student ${roll}`, new anchor.BN(fund))
       .accountsPartial({
         authority: authority.publicKey, payer: authority.publicKey, testSession: session,
         registration: rosterPdaOf(program, session, roll),
-        submission: submissionV2PdaOf(program, session, kp.publicKey),
+        submission: submissionPdaOf(program, session, kp.publicKey),
         candidate: kp.publicKey, systemProgram: SystemProgram.programId,
       })
       .rpc()
@@ -180,19 +180,19 @@ for (const roll of [1, 2]) {
 }
 check("2 students registered", true, `funded ${fund} lamports each`);
 
-const found = await rd("list", () => listSubmissionsV2(conn, session, program.programId));
-check("listSubmissionsV2 finds both, by roll, with no keypair derivation", found.length === 2 && found[0].rollNumber === 1 && found[1].rollNumber === 2);
+const found = await rd("list", () => listSubmissions(conn, session, program.programId));
+check("listSubmissions finds both, by roll, with no keypair derivation", found.length === 2 && found[0].rollNumber === 1 && found[1].rollNumber === 2);
 check("each submission's candidate matches the code-derived wallet",
   found.every((f) => students.find((s) => s.roll === f.rollNumber)!.kp.publicKey.equals(f.candidate)));
 
 /* ---- 3. approve + unlock (+ reveal the paper key, as handleUnlock does) ---- */
 console.log("3. unlock");
-await send("approve", () => [approveUnlockV2(program, session, authority.publicKey)]);
+await send("approve", () => [approveUnlock(program, session, authority.publicKey)]);
 await send("unlock+key", () => [
-  unlockSessionV2(program, session),
-  revealContentKeyV2(program, session, authority.publicKey, contentKey),
+  unlockSession(program, session),
+  revealContentKey(program, session, authority.publicKey, contentKey),
 ]);
-const unlocked = await rd("fetch", () => program.account.testSessionV2.fetch(session));
+const unlocked = await rd("fetch", () => program.account.testSession.fetch(session));
 check("unlocked and content key revealed in one transaction", unlocked.isUnlocked && unlocked.contentKeyRevealed);
 
 /* ---- 4. students answer ---- */
@@ -202,19 +202,19 @@ console.log("4. answers");
 const s1 = programAs(students[0].kp);
 await withRetry("s1 answers", () =>
   s1.methods
-    .submitAnswersV2([
+    .submitAnswers([
       { questionIndex: 0, answer: 0 }, { questionIndex: 1, answer: 1 }, { questionIndex: 2, answer: 2 },
     ])
     .accounts({ candidate: students[0].kp.publicKey, testSession: session })
     .rpc()
 );
 await withRetry("s1 lock", () =>
-  s1.methods.submitTestV2().accounts({ candidate: students[0].kp.publicKey, testSession: session }).rpc()
+  s1.methods.submitTest().accounts({ candidate: students[0].kp.publicKey, testSession: session }).rpc()
 );
 const s2 = programAs(students[1].kp);
 await withRetry("s2 answers", () =>
   s2.methods
-    .submitAnswersV2([{ questionIndex: 0, answer: 0 }, { questionIndex: 1, answer: 0 }])
+    .submitAnswers([{ questionIndex: 0, answer: 0 }, { questionIndex: 1, answer: 0 }])
     .accounts({ candidate: students[1].kp.publicKey, testSession: session })
     .rpc()
 );
@@ -229,27 +229,27 @@ for (;;) {
   await sleep(2000);
 }
 await send("end+approve+reveal", () => [
-  endTestV2(program, session),
-  approveRevealV2(program, session, authority.publicKey),
-  revealAnswerKeyV2(program, session, authority.publicKey, key, salt),
+  endTest(program, session),
+  approveReveal(program, session, authority.publicKey),
+  revealAnswerKey(program, session, authority.publicKey, key, salt),
 ]);
-const revealed = await rd("fetch", () => program.account.testSessionV2.fetch(session));
+const revealed = await rd("fetch", () => program.account.testSession.fetch(session));
 check("ended, approved and revealed in one transaction", revealed.keyRevealed);
 
 /* ---- 6. results: open (own tx) -> score -> publish ---- */
 console.log("6. results");
-await send("open", () => [openResultsV2(program, session, authority.publicKey)]);
+await send("open", () => [openResults(program, session, authority.publicKey)]);
 check("accumulator opened", (await rd("count", () => accumulatorCount(conn, program, session))) === 0);
 
-const rows = await rd("list", () => listSubmissionsV2(conn, session, program.programId));
-await send("score", () => rows.map((r) => scoreSubmissionV2(program, session, r.pubkey, r.rollNumber)));
+const rows = await rd("list", () => listSubmissions(conn, session, program.programId));
+await send("score", () => rows.map((r) => scoreSubmission(program, session, r.pubkey, r.rollNumber)));
 check("both scored into the accumulator", (await rd("count", () => accumulatorCount(conn, program, session))) === 2);
 
-await send("publish", () => [publishResultsV2(program, session, authority.publicKey)]);
+await send("publish", () => [publishResults(program, session, authority.publicKey)]);
 
 /* ---- 7. outcomes, not just confirmations ---- */
 console.log("7. outcomes");
-const done = await rd("fetch", () => program.account.testSessionV2.fetch(session));
+const done = await rd("fetch", () => program.account.testSession.fetch(session));
 const isZero = (a: number[]) => a.every((b) => b === 0);
 check("results root published and non-zero", !isZero(done.resultsRoot));
 check("published_at set", done.resultsPublishedAt.toNumber() > 0);
@@ -259,7 +259,7 @@ check(
   (await rd("acct", () => conn.getAccountInfo(resultsPdaOf(program, session)))) === null
 );
 
-const final = await rd("list", () => listSubmissionsV2(conn, session, program.programId));
+const final = await rd("list", () => listSubmissions(conn, session, program.programId));
 check("student 1 scored 3/3", final[0].score === 3 && final[0].scored);
 check("student 2 scored 1/3 (one right, one wrong, one blank)", final[1].score === 1 && final[1].scored);
 
@@ -276,9 +276,9 @@ for (const roll of [1, 2]) {
   const proof = proofForRoll(tree, roll);
   check(`roll ${roll}: proof verifies`, !!proof && verifyResultProof(proof, new Uint8Array(done.resultsRoot)));
 }
-const cert = await rd("cert", () => lookupV2Certificate(conn, program.programId, session, 1));
+const cert = await rd("cert", () => lookupCertificate(conn, program.programId, session, 1));
 check("student 1's certificate resolves from the proof", cert.kind === "ok" && cert.score === 3 && cert.name === "Student 1");
-const none = await rd("cert", () => lookupV2Certificate(conn, program.programId, session, 77));
+const none = await rd("cert", () => lookupCertificate(conn, program.programId, session, 77));
 check("an unknown roll has no certificate", none.kind === "no-such-roll");
 
 console.log(failures === 0 ? "\nPASS: the v2 lifecycle works end to end through the dashboard's builders." : `\nFAIL: ${failures} check(s).`);

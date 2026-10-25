@@ -5,7 +5,7 @@ import {
   type LeafEvent,
   type ResultTree,
 } from "./resultLeaves";
-import { listSubmissionsV2 } from "./v2Instructions";
+import { listSubmissions } from "./examInstructions";
 
 /**
  * How a v2 session's results are found, before and after its submissions
@@ -182,7 +182,7 @@ export async function candidateForRoll(
 /* One student's attempt, for the cross-session history                */
 /* ------------------------------------------------------------------ */
 
-export type V2Attempt = {
+export type Attempt = {
   score: number | null;
   hasSubmission: boolean;
   certificate: { score: number; questionCount: number; issuedAt: number } | null;
@@ -200,15 +200,15 @@ export type V2Attempt = {
  *
  * The "certificate" is the proven leaf, since v2 has no certificate account.
  */
-export async function v2AttemptFor(
+export async function attemptFor(
   connection: Connection,
   programId: PublicKey,
   sessionPda: PublicKey,
   session: { resultsPublishedAt: { toNumber(): number }; resultsRoot: number[]; resultsCount: number },
   rollNumber: number,
   /** Shared across calls for the same session, so a history with several rolls in one exam reads it once. */
-  liveRows?: Map<string, Awaited<ReturnType<typeof listSubmissionsV2>>>
-): Promise<V2Attempt> {
+  liveRows?: Map<string, Awaited<ReturnType<typeof listSubmissions>>>
+): Promise<Attempt> {
   const publishedAt = session.resultsPublishedAt.toNumber();
 
   if (publishedAt > 0) {
@@ -231,7 +231,7 @@ export async function v2AttemptFor(
   const key = sessionPda.toBase58();
   let rows = liveRows?.get(key);
   if (!rows) {
-    rows = await listSubmissionsV2(connection, sessionPda, programId);
+    rows = await listSubmissions(connection, sessionPda, programId);
     liveRows?.set(key, rows);
   }
   const row = rows.find((r) => r.rollNumber === rollNumber);
@@ -242,7 +242,7 @@ export async function v2AttemptFor(
 /* The class sheet                                                     */
 /* ------------------------------------------------------------------ */
 
-export type V2ClassRow = {
+export type ResultClassRow = {
   rollNumber: number;
   name: string;
   score: number | null;
@@ -253,7 +253,7 @@ export type V2ClassRow = {
 };
 
 /** Rows from a verified tree: complete, and the same before and after the submissions are closed. */
-export function rowsFromTree(tree: ResultTree): V2ClassRow[] {
+export function rowsFromTree(tree: ResultTree): ResultClassRow[] {
   return tree.leaves
     .map((l) => ({
       rollNumber: l.rollNumber,
@@ -280,8 +280,8 @@ export async function rowsFromAccounts(
   sessionPda: PublicKey,
   roster: { rollNumber: number; name: string }[],
   questionCount: number
-): Promise<V2ClassRow[]> {
-  const subs = await listSubmissionsV2(connection, sessionPda, programId);
+): Promise<ResultClassRow[]> {
+  const subs = await listSubmissions(connection, sessionPda, programId);
   const byRoll = new Map(subs.map((s) => [s.rollNumber, s]));
   return roster
     .map((r) => {

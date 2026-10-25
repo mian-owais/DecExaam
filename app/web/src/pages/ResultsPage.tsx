@@ -11,7 +11,7 @@ import Tabs from "../components/Tabs";
 import ClassResultSheet from "../components/ClassResultSheet";
 import ShareResultsModal from "../components/ShareResultsModal";
 import { useLog } from "../log";
-import { answerKeyCommitmentV2, bytesEqual, decodeAnswer } from "../answerKey";
+import { answerKeyCommitment, bytesEqual, decodeAnswer } from "../answerKey";
 import { decryptPaper } from "../paperCrypto";
 import {
   connection as rpcConnection,
@@ -31,7 +31,7 @@ import {
 import { decodeSession } from "../accountDecode";
 import type { CandidateSubmissionAccount } from "../hooks";
 import type { ResultTree } from "../resultLeaves";
-import { candidateForRoll, loadPublishedTree, rowsFromAccounts, rowsFromTree } from "../v2Results";
+import { candidateForRoll, loadPublishedTree, rowsFromAccounts, rowsFromTree } from "../examResults";
 import { acceptedAnswersFor, submittedAnswerFor } from "../sessionShape";
 import {
   DEFAULT_PASS_PERCENT,
@@ -190,18 +190,18 @@ export default function ResultsPage() {
   );
 
   // Once results are published, the verified tree is the source. See
-  // v2Results.ts for why it is used for the whole post-publication life and
+  // examResults.ts for why it is used for the whole post-publication life and
   // not only after the submissions have been closed.
   const publishedAt = session ? session.resultsPublishedAt.toNumber() : 0;
-  const [v2Tree, setV2Tree] = useState<ResultTree | null>(null);
-  const [v2TreeError, setV2TreeError] = useState<string | null>(null);
+  const [resultTree, setResultTree] = useState<ResultTree | null>(null);
+  const [resultTreeError, setResultTreeError] = useState<string | null>(null);
   useEffect(() => {
-    setV2Tree(null);
-    setV2TreeError(null);
+    setResultTree(null);
+    setResultTreeError(null);
     if (!sessionPda || publishedAt === 0) return;
     loadTreeFor(sessionPda)
-      .then(setV2Tree)
-      .catch((err) => setV2TreeError(describeError(err)));
+      .then(setResultTree)
+      .catch((err) => setResultTreeError(describeError(err)));
   }, [sessionPda, publishedAt]);
   const status = session ? statusLabel(session.status) : null;
   const [questions, setQuestions] = useState<Question[] | null>(null);
@@ -307,7 +307,7 @@ export default function ResultsPage() {
     if (!session?.keyRevealed) return;
     const salt = new Uint8Array(session.salt);
     // The commitment is DOMAIN || u32le(len) || key || salt.
-    answerKeyCommitmentV2(new Uint8Array(session.revealedAnswerKey), salt).then((computed) => {
+    answerKeyCommitment(new Uint8Array(session.revealedAnswerKey), salt).then((computed) => {
       setComputedHex(toHex(computed));
       setVerified(bytesEqual(computed, new Uint8Array(session.answerKeyCommitment)));
     });
@@ -455,7 +455,7 @@ export default function ResultsPage() {
   // and `submission` is unchanged: after `close_candidate` both accounts are
   // gone, and the tree (verified against the published root) is all that
   // remains of the student's name, answers and score.
-  const leaf = v2Tree && rollNumber !== null ? v2Tree.leaves.find((l) => l.rollNumber === rollNumber) : undefined;
+  const leaf = resultTree && rollNumber !== null ? resultTree.leaves.find((l) => l.rollNumber === rollNumber) : undefined;
   const registration: StudentRegistrationAccount | null =
     liveRegistration ??
     (leaf && sessionPda ? { testSession: sessionPda, rollNumber: leaf.rollNumber, name: leaf.name } : null);
@@ -526,9 +526,9 @@ export default function ResultsPage() {
           )}
         </div>
 
-        {v2TreeError && (
+        {resultTreeError && (
           <p className="hint error">
-            This exam's published results could not be recovered from the chain ({v2TreeError}). Results
+            This exam's published results could not be recovered from the chain ({resultTreeError}). Results
             older than the RPC node's transaction history may need a node with a longer retention.
           </p>
         )}

@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import fc from "fast-check";
 import {
   answerKeyBytes,
-  answerKeyCommitmentV2,
+  answerKeyCommitment,
   bytesEqual,
   canonicalizeAnswer,
   canonicalizeAnswerKeyEntry,
@@ -171,35 +171,35 @@ const sampleKey = (n: number) => new Uint8Array(Array.from({ length: n }, (_, i)
  *
  * This matters more than a normal round-trip test. The commitment is
  * verified on-chain at reveal, so a disagreement between this file and
- * reveal_answer_key_v2.rs surfaces only after the exam has been sat, and
+ * reveal_answer_key.rs surfaces only after the exam has been sat, and
  * leaves the session permanently unscorable with no migration path.
  * Without a shared vector each side would happily keep agreeing with
  * itself.
  */
 test("v2 commitment matches the cross-language vectors", async () => {
   assert.equal(
-    toHex(await answerKeyCommitmentV2(new Uint8Array(0), salt(7))),
+    toHex(await answerKeyCommitment(new Uint8Array(0), salt(7))),
     "d48e9c85949f1cb9a7924d6e6623b8409d29f2e3c730e8d024dd948ae90c7af0"
   );
   assert.equal(
-    toHex(await answerKeyCommitmentV2(new Uint8Array([0, 1]), salt(7))),
+    toHex(await answerKeyCommitment(new Uint8Array([0, 1]), salt(7))),
     "8a2c47d5c4b733e1d714a02420788d8f2f0563d1603ac0498b1b85b11e09c9d2"
   );
   assert.equal(
-    toHex(await answerKeyCommitmentV2(sampleKey(4), salt(7))),
+    toHex(await answerKeyCommitment(sampleKey(4), salt(7))),
     "ce43ef14d31dec07e0607ec231b59da6c8d195041e19e96b233e969e8711a049"
   );
   assert.equal(
-    toHex(await answerKeyCommitmentV2(sampleKey(120), salt(7))),
+    toHex(await answerKeyCommitment(sampleKey(120), salt(7))),
     "1f5f342c9c5f1867dd8a5be4b9a9efca608691d8988e33b91ceb75acc9fd1303"
   );
   assert.equal(
-    toHex(await answerKeyCommitmentV2(new Uint8Array([0xfe]), salt(7))),
+    toHex(await answerKeyCommitment(new Uint8Array([0xfe]), salt(7))),
     "d107b8ae6f8ad91e727f23ddbd221c3c2e447ff32c370b810772b07a1714913f"
   );
   // The salt is committed, not decoration.
   assert.equal(
-    toHex(await answerKeyCommitmentV2(new Uint8Array([0, 1]), new Uint8Array(Array.from({ length: 32 }, (_, i) => i)))),
+    toHex(await answerKeyCommitment(new Uint8Array([0, 1]), new Uint8Array(Array.from({ length: 32 }, (_, i) => i)))),
     "f06970fa614760c3e57b48072b13fca69f12e93e2a46615611a53caf7689f16a"
   );
 });
@@ -210,10 +210,10 @@ test("v2 commitment matches the cross-language vectors", async () => {
  * begins with that third byte, so one key could be presented as another.
  */
 test("v2 commitment commits the key length", async () => {
-  const a = await answerKeyCommitmentV2(new Uint8Array([1, 2, 3]), salt(9));
+  const a = await answerKeyCommitment(new Uint8Array([1, 2, 3]), salt(9));
   const shifted = salt(9);
   shifted[0] = 3;
-  const b = await answerKeyCommitmentV2(new Uint8Array([1, 2]), shifted);
+  const b = await answerKeyCommitment(new Uint8Array([1, 2]), shifted);
   assert.notEqual(toHex(a), toHex(b));
   assert.equal(toHex(a), "bbd03172f6ac7ca3c059bcf7c7c8340cfcb7b2aa39ebab09e9b419f7ef7ecfdc");
   assert.equal(toHex(b), "ab33d3dc4b1ccbc5ee7e4ee665332b31725123691f5e0ddcc5bdec09cd0b3e16");
@@ -228,7 +228,7 @@ test("answerKeyBytes produces one byte per question, in order", () => {
  * The bug this function exists to stop. `canonicalizeAnswerKeyEntry` does
  * `new Uint8Array([correctOptionIndex])`, which truncates mod 256, so -1
  * becomes 255 -- and -1 is this app's own "nothing selected" sentinel
- * (see `decodeAnswer`). 255 is `UNANSWERED`, which reveal_answer_key_v2
+ * (see `decodeAnswer`). 255 is `UNANSWERED`, which reveal_answer_key
  * refuses, so an unselected MCQ would make the exam permanently
  * unscorable *after* everyone had sat it.
  */

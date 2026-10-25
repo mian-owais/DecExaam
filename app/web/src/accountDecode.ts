@@ -32,16 +32,6 @@ import { testSessionSize } from "./rentEstimate";
  * A `BorshCoder` over the IDL is all that is required, and it is the same
  * coder `readOnlyProgram` builds internally, so discriminators and
  * decoding cannot drift between the two.
- *
- * ## Accounts from earlier versions of the program
- *
- * The deployed program still holds accounts from an earlier layout
- * (`TestSession`, `CandidateSubmission`, `Certificate`). The app no longer
- * reads or writes them: they fail the discriminator check here and decode
- * to `null`, exactly like any other account that is not a current session.
- * `isLegacySession` exists only so the few pages a person can reach from an
- * old link or printed certificate can say *why* nothing is there, rather
- * than reporting a confusing "not found".
  */
 
 /**
@@ -94,12 +84,12 @@ export const MIN_TEST_SESSION_SIZE = testSessionSize({ numSigners: 1, questionCo
 
 /** Whether `data` is a current-layout session account. */
 export function isSession(data: Buffer | Uint8Array): boolean {
-  return startsWith(data, discriminatorFor("testSessionV2"));
+  return startsWith(data, discriminatorFor("testSession"));
 }
 
 /** Whether `data` is a current-layout candidate submission. */
 export function isSubmission(data: Buffer | Uint8Array): boolean {
-  return startsWith(data, discriminatorFor("candidateSubmissionV2"));
+  return startsWith(data, discriminatorFor("candidateSubmission"));
 }
 
 /**
@@ -111,7 +101,7 @@ export function isSubmission(data: Buffer | Uint8Array): boolean {
 export function decodeSession(data: Buffer | Uint8Array): Record<string, unknown> | null {
   if (!isSession(data) || data.length < MIN_TEST_SESSION_SIZE) return null;
   try {
-    return coder.accounts.decode("testSessionV2", data as Buffer) as unknown as Record<string, unknown>;
+    return coder.accounts.decode("testSession", data as Buffer) as unknown as Record<string, unknown>;
   } catch {
     return null;
   }
@@ -121,62 +111,30 @@ export function decodeSession(data: Buffer | Uint8Array): Record<string, unknown
 export function decodeSubmission(data: Buffer | Uint8Array): Record<string, unknown> | null {
   if (!isSubmission(data)) return null;
   try {
-    return coder.accounts.decode("candidateSubmissionV2", data as Buffer) as unknown as Record<string, unknown>;
+    return coder.accounts.decode("candidateSubmission", data as Buffer) as unknown as Record<string, unknown>;
   } catch {
     return null;
   }
 }
 
 /**
- * `sha256("account:TestSession")[..8]`, written out.
- *
- * This is the discriminator of the superseded session layout, and it is
- * hardcoded because the current IDL no longer needs the type for anything
- * else -- a recomputed value would quietly agree with whatever the IDL
- * contained, including after it was removed. Pinned by
- * accountDecode.property.test.ts against a real account captured from
- * devnet.
- */
-const LEGACY_SESSION_DISCRIMINATOR = new Uint8Array([0xfb, 0x43, 0x01, 0x9f, 0x2b, 0x90, 0x9f, 0xdb]);
-
-/**
- * Whether `data` is a session from the superseded layout.
- *
- * Used for messaging only. Such an account is never decoded or acted on;
- * this lets a results or certificate page say "this exam was created with
- * an earlier version of DecExam, which is no longer supported" instead of
- * the misleading "not registered" it would otherwise show.
- */
-export function isLegacySession(data: Buffer | Uint8Array): boolean {
-  return startsWith(data, LEGACY_SESSION_DISCRIMINATOR);
-}
-
-/**
- * What to tell someone who reaches an exam from the superseded layout.
- * Shared so every page says the same thing.
- */
-export const LEGACY_SESSION_MESSAGE =
-  "This exam was created with an earlier version of DecExam that is no longer supported, so it can't be opened here.";
-
-/**
- * Decodes a session, or throws the right explanation: the legacy message
- * for a superseded layout, a generic one for anything else. For call sites
- * that cannot continue without a session and want one error path.
+ * Decodes a session, or throws: for call sites that cannot continue without
+ * one and want a single error path.
  */
 export function requireSession(data: Buffer | Uint8Array): Record<string, unknown> {
   const decoded = decodeSession(data);
   if (decoded) return decoded;
-  throw new Error(isLegacySession(data) ? LEGACY_SESSION_MESSAGE : "could not read this test's account");
+  throw new Error("could not read this test's account");
 }
 
 /** The memcmp filter selecting sessions, for `getProgramAccounts`. */
 export function sessionMemcmp() {
-  return coder.accounts.memcmp("testSessionV2");
+  return coder.accounts.memcmp("testSession");
 }
 
 /** The memcmp filter selecting candidate submissions. */
 export function submissionMemcmp() {
-  return coder.accounts.memcmp("candidateSubmissionV2");
+  return coder.accounts.memcmp("candidateSubmission");
 }
 
 /* ------------------------------------------------------------------ */
@@ -184,7 +142,7 @@ export function submissionMemcmp() {
 /* ------------------------------------------------------------------ */
 
 /**
- * Byte offsets inside a `CandidateSubmissionV2` (state.rs), after the
+ * Byte offsets inside a `CandidateSubmission` (state.rs), after the
  * 8-byte discriminator: `layout_version` u8 @8, `candidate` @9..41,
  * `test_session` @41..73, `roll_number` u32 @73..77.
  *

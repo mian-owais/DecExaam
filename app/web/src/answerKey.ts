@@ -51,7 +51,7 @@ export function canonicalizeAnswer(raw: RawAnswer): Uint8Array {
  *
  * Both mattered. The collision silently marks the wrong option correct.
  * The `0xFF` case is worse: it is the program's reserved "unanswered"
- * sentinel, `reveal_answer_key_v2` refuses it outright, and `-1` is
+ * sentinel, `reveal_answer_key` refuses it outright, and `-1` is
  * reachable from the UI's own "nothing selected" state -- so an
  * unselected MCQ made the exam **permanently unscorable at reveal, after
  * everyone had sat it**. Creation is the only point where that is still
@@ -141,7 +141,7 @@ function concatBytes(parts: Uint8Array[]): Uint8Array {
 
 /**
  * Domain tag mixed into the v2 commitment. Must match
- * `ANSWER_KEY_V2_DOMAIN` in reveal_answer_key_v2.rs exactly.
+ * `ANSWER_KEY_V2_DOMAIN` in reveal_answer_key.rs exactly.
  *
  * v1 hashed `borsh(Vec<QuestionAnswerKey>) || salt`, so the storage format
  * *was* the commitment format. Flattening the key to `Vec<u8>` changes
@@ -157,7 +157,7 @@ export const ANSWER_KEY_V2_DOMAIN = new TextEncoder().encode("DECEXAM_KEY_V2");
  * The reserved "no answer recorded" byte. Mirrors `UNANSWERED` in state.rs.
  *
  * A key byte of 0xFF would score every blank as correct, so
- * `reveal_answer_key_v2` refuses it outright (`ReservedAnswerByte`).
+ * `reveal_answer_key` refuses it outright (`ReservedAnswerByte`).
  */
 export const UNANSWERED_BYTE = 0xff;
 
@@ -238,11 +238,11 @@ export function answerKeyBytes(entries: AnswerKeyEntry[], optionCounts?: number[
 /**
  * sha256(DOMAIN || u32le(question_count) || key || salt).
  *
- * Must match `reveal_answer_key_v2`'s preimage byte for byte. The length
+ * Must match `reveal_answer_key`'s preimage byte for byte. The length
  * is committed too, so a key cannot be reinterpreted as a shorter one
  * padded with salt bytes.
  */
-export async function answerKeyCommitmentV2(key: Uint8Array, salt: Uint8Array): Promise<Uint8Array> {
+export async function answerKeyCommitment(key: Uint8Array, salt: Uint8Array): Promise<Uint8Array> {
   const preimage = concatBytes([ANSWER_KEY_V2_DOMAIN, u32le(key.length), key, salt]);
   const digest = await crypto.subtle.digest("SHA-256", preimage as BufferSource);
   return new Uint8Array(digest);

@@ -287,14 +287,14 @@ export async function airdrop(pubkey: PublicKey, sol = 5): Promise<void> {
 
 export function testSessionPda(authority: PublicKey, testId: anchor.BN): PublicKey {
   return PublicKey.findProgramAddressSync(
-    [Buffer.from("session2"), authority.toBuffer(), testId.toArrayLike(Buffer, "le", 8)],
+    [Buffer.from("session"), authority.toBuffer(), testId.toArrayLike(Buffer, "le", 8)],
     PROGRAM_ID
   )[0];
 }
 
 export function submissionPda(testSession: PublicKey, candidate: PublicKey): PublicKey {
   return PublicKey.findProgramAddressSync(
-    [Buffer.from("submission2"), testSession.toBuffer(), candidate.toBuffer()],
+    [Buffer.from("submission"), testSession.toBuffer(), candidate.toBuffer()],
     PROGRAM_ID
   )[0];
 }
@@ -312,7 +312,7 @@ export function resultsPda(testSession: PublicKey): PublicKey {
 
 /**
  * There is deliberately no certificate PDA. A certificate is a Merkle
- * inclusion proof against `TestSessionV2.results_root` (see
+ * inclusion proof against `TestSession.results_root` (see
  * merkleResults.ts), which is what removes the per-student rent that could
  * never be reclaimed. If you find yourself wanting one, you want
  * `resultsPda` and a proof.
@@ -394,8 +394,7 @@ export async function listTestSessions(): Promise<{ pubkey: PublicKey; account: 
   // `decodeSession` is the whole guard: it checks the discriminator,
   // applies the size floor that keeps Borsh from reading a garbage length,
   // and decodes with the camelCase coder. It returns null rather than
-  // throwing, so one unreadable account cannot take out the list -- and an
-  // account from the superseded layout simply isn't listed.
+  // throwing, so one unreadable account cannot take out the list.
   const filter = sessionMemcmp();
   const resp = await connection.getProgramAccounts(PROGRAM_ID, {
     filters: [{ memcmp: { offset: filter.offset, bytes: filter.bytes as string } }],

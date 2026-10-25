@@ -8,10 +8,10 @@ import {
   rpcFailoverStats,
   submissionPda,
 } from "./solana";
-import { decodeSession, decodeSubmission, isLegacySession } from "./accountDecode";
+import { decodeSession, decodeSubmission } from "./accountDecode";
 
 /**
- * A `TestSessionV2` account, as decoded by accountDecode.ts.
+ * A `TestSession` account, as decoded by accountDecode.ts.
  *
  *  - `approvalBitmap` is a popcount for "how many have approved" and a
  *    bitmask over `signers` for "who".
@@ -263,9 +263,6 @@ export function useLocalClock(now: number | null): number | null {
 export function useTestSessionState(sessionPda: PublicKey | null, candidate: PublicKey | null) {
   const [session, setSession] = useState<TestSessionAccount | null>(null);
   const [submission, setSubmission] = useState<CandidateSubmissionAccount | null>(null);
-  // True when the address holds a session from the superseded layout, which
-  // this app does not read. Lets a page say so instead of spinning forever.
-  const [legacy, setLegacy] = useState(false);
   const [now, setNow] = useState<number | null>(null);
   // Distinguishes "haven't polled yet for this candidate" from "polled and
   // genuinely found nothing" -- without this, switching to a new candidate
@@ -286,7 +283,6 @@ export function useTestSessionState(sessionPda: PublicKey | null, candidate: Pub
   useEffect(() => {
     setSession(null);
     setSubmission(null);
-    setLegacy(false);
     setLoaded(false);
     if (!sessionPda) return;
 
@@ -330,7 +326,6 @@ export function useTestSessionState(sessionPda: PublicKey | null, candidate: Pub
           // Null means unrecognised, too short, or undecodable. Leave the
           // last good value alone rather than blanking a page mid-exam.
           if (decoded) setSession(decoded as unknown as TestSessionAccount);
-          else if (isLegacySession(infos[0].data)) setLegacy(true);
         }
         if (wantSubmission) {
           lastSubmissionRead = Date.now();
@@ -424,5 +419,5 @@ export function useTestSessionState(sessionPda: PublicKey | null, candidate: Pub
 
   const refresh = useCallback(() => pollRef.current(), []);
 
-  return { session, submission, now, refresh, loaded, legacy };
+  return { session, submission, now, refresh, loaded };
 }

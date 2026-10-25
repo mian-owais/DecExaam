@@ -11,7 +11,7 @@ import { useLog } from "../log";
 import { saveAnswerKey } from "../answerKeyStore";
 import { savePaperKey } from "../paperKeyStore";
 import { saveRecentSession } from "../recentSession";
-import { answerKeyBytes, answerKeyCommitmentV2 } from "../answerKey";
+import { answerKeyBytes, answerKeyCommitment } from "../answerKey";
 
 /** Mirrors `MAX_DURATION_SECONDS` in state.rs (`u16::MAX`). */
 const MAX_DURATION_SECONDS = 65_535;
@@ -209,7 +209,7 @@ export default function CreateSession() {
       // one byte, and the case that matters is `-1`: the editor's own
       // "nothing selected" value, which used to truncate to 0xFF -- the
       // program's reserved "unanswered" sentinel. v2's
-      // `reveal_answer_key_v2` rejects that byte, so an unselected MCQ
+      // `reveal_answer_key` rejects that byte, so an unselected MCQ
       // would make the exam unscorable at reveal, after everyone had sat
       // it. Creation is the only point where it is still fixable.
       //
@@ -249,7 +249,7 @@ export default function CreateSession() {
       // The v2 commitment is over the flat one-byte-per-question key, not
       // v1's borsh table. `answerKeyBytes` already ran above (before the
       // upload), so this cannot throw on a bad index here.
-      const commitment = await answerKeyCommitmentV2(
+      const commitment = await answerKeyCommitment(
         answerKeyBytes(
           drafts.map((d) => d.answerKey),
           drafts.map((d) => (d.question.type === "mcq" ? d.question.options.length : 2))
@@ -275,7 +275,7 @@ export default function CreateSession() {
 
       setStatus("Waiting for wallet approval…");
       await program.methods
-        .initializeTestSessionV2(
+        .initializeTestSession(
           testId,
           trimmedName,
           signers,

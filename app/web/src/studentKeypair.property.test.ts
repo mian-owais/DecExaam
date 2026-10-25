@@ -60,7 +60,7 @@ test("roll numbers in a session do not collide", async () => {
 });
 
 test("roster PDAs are deterministic and roll-specific", () => {
-  const programId = new PublicKey("DExzNgkZctaxHEcCFL1haLD6QLR46pic38Uq3nwpcGJc");
+  const programId = new PublicKey("6AcZSp7eKWx7hB8QwTpM1MpzCutxq3qwFvkV8JKex6f8");
   fc.assert(
     fc.property(fc.integer({ min: 0, max: 100_000 }), (roll) => {
       const once = rosterPdaFor(SESSION, roll, programId);

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 // impersonation and fund-theft findings.
 //
 // The properties here are security properties, not formatting ones. The
-// attacker model is an OFFLINE ORACLE: CandidateSubmissionV2 publishes
+// attacker model is an OFFLINE ORACLE: CandidateSubmission publishes
 // each student's `candidate` pubkey, so a guessed code can be tested
 // locally with no network and no rate limit. That is why the code is 80
 // bits, and why "a wrong code never derives the right wallet" is the
@@ -24,7 +24,7 @@ import {
 import { deriveStudentKeypair } from "./studentKeypair.ts";
 
 const SESSION = new PublicKey("7MQUHeF2cPtR4t2KTvS84K4CHYKghH9fkaRcetU4WVwW");
-const OTHER_SESSION = new PublicKey("DExzNgkZctaxHEcCFL1haLD6QLR46pic38Uq3nwpcGJc");
+const OTHER_SESSION = new PublicKey("6AcZSp7eKWx7hB8QwTpM1MpzCutxq3qwFvkV8JKex6f8");
 
 /* ---------------------------------------------------------------- */
 /* format                                                           */

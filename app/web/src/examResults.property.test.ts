@@ -1,17 +1,17 @@
-// Offline tests for v2Results.ts: how a v2 session's results are found once
+// Offline tests for examResults.ts: how a v2 session's results are found once
 // the submissions may be gone, and -- the property most worth pinning --
 // that the persistent cache is never trusted.
 //
 // Uses the same REAL fixture as resultLeaves.property.test.ts (events
 // captured from a devnet session, with the root it published).
 //
-// Run with: npx tsx --test src/v2Results.property.test.ts
+// Run with: npx tsx --test src/examResults.property.test.ts
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { PublicKey, type Connection } from "@solana/web3.js";
 import { decodeProgramEvent } from "./accountDecode.ts";
 import { assembleResultTree, type LeafEvent } from "./resultLeaves.ts";
-import { candidateForRoll, loadPublishedTree, rowsFromTree } from "./v2Results.ts";
+import { candidateForRoll, loadPublishedTree, rowsFromTree } from "./examResults.ts";
 
 const FIXTURE = {
   session: "F1Kohh66w8upNVqAYiLGYjvGTKgDmZa4dEQm7mbMR2tM",
@@ -24,7 +24,7 @@ const FIXTURE = {
 };
 
 const SESSION = new PublicKey(FIXTURE.session);
-const PROGRAM = new PublicKey("DExzNgkZctaxHEcCFL1haLD6QLR46pic38Uq3nwpcGJc");
+const PROGRAM = new PublicKey("6AcZSp7eKWx7hB8QwTpM1MpzCutxq3qwFvkV8JKex6f8");
 const root = new Uint8Array(Buffer.from(FIXTURE.rootHex, "hex"));
 
 function eventFrom(b64: string): LeafEvent {

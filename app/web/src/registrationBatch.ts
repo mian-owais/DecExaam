@@ -236,7 +236,7 @@ export async function runRegistrationBatch(
   const program: Program<Decexam> = programFor(anchorWallet);
   const target = await readRegistrationTarget(sessionPda);
 
-  // register_student_v2 takes `payer` as a signer and requires it to
+  // register_student takes `payer` as a signer and requires it to
   // equal the session's recorded rent_payer. On an unsponsored test that
   // is the creator's own wallet; on a sponsored one it is the relayer,
   // which this wallet cannot sign for. Caught here, before any work,
@@ -335,7 +335,7 @@ export async function runRegistrationBatch(
 
   // --- v2: persist the exam codes BEFORE anything touches the chain. ---
   //
-  // The derived candidate pubkey is an input to register_student_v2, so a
+  // The derived candidate pubkey is an input to register_student, so a
   // code has to exist before the instruction can be built. Saving it first
   // means a crash mid-batch leaves a recoverable code rather than a
   // registered student whose credential is gone -- and a code alone grants
@@ -375,7 +375,7 @@ export async function runRegistrationBatch(
   // self-registration and no shared treasury/relay fallback.
   //
   // The program pre-creates the student's submission at registration, so
-  // the student pays fees only; register_student_v2 caps funding at
+  // the student pays fees only; register_student caps funding at
   // 10,000,000 lamports.
   const fundPerStudent = studentFundLamportsFor({
     questionCount: target.questionCount,
@@ -393,7 +393,7 @@ export async function runRegistrationBatch(
         codeByRoll.get(rollNumber)!
       );
       return program.methods
-        .registerStudentV2(rollNumber, c.name, new anchor.BN(fundPerStudent))
+        .registerStudent(rollNumber, c.name, new anchor.BN(fundPerStudent))
         // accountsPartial, not accounts: `submission` is seeded on the
         // candidate argument, which Anchor cannot always resolve on its
         // own, and `payer` must be passed explicitly (it is a signer,

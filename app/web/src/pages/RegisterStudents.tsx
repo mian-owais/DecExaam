@@ -31,7 +31,7 @@ import {
 } from "../rollLabels";
 import { parseRollInput } from "../rollLabels";
 import { studentFundLamportsFor } from "../fundingConfig";
-import { decodeSession, isLegacySession, LEGACY_SESSION_MESSAGE } from "../accountDecode";
+import { decodeSession } from "../accountDecode";
 import { deleteExamCodes } from "../testListingApi";
 import { candidateSubmissionSize, estimateRegistrationCost } from "../rentEstimate";
 import { clearPendingBatch, loadPendingBatch, savePendingBatch, type PendingBatch } from "../pendingBatchStore";
@@ -185,8 +185,6 @@ export default function RegisterStudents() {
   const [progress, setProgress] = useState<RegisterProgress | null>(null);
   const [resumable, setResumable] = useState<PendingBatch | null>(null);
   const [session, setSession] = useState<TestSessionAccount | null>(null);
-  // The test was created with an earlier version of DecExam, which this app no longer opens.
-  const [legacy, setLegacy] = useState(false);
   /** Roll numbers ticked for bulk removal. Roll number, not array index -- the roster reorders on every refresh. */
   const [selected, setSelected] = useState<Set<number>>(new Set());
 
@@ -204,10 +202,7 @@ export default function RegisterStudents() {
       // .testSession.fetch`, which would throw on an account it does not
       // recognise and leave `session` null -- and `isRegistrationOpen(null)`
       // is "open", so the page would look fine while knowing nothing.
-      connection.getAccountInfo(sessionPda).then((info) => {
-        if (info && isLegacySession(info.data)) setLegacy(true);
-        return info ? decodeSession(info.data) : null;
-      }),
+      connection.getAccountInfo(sessionPda).then((info) => (info ? decodeSession(info.data) : null)),
       fetchRollLabels(sessionPda),
     ]);
     if (rosterResult.status === "fulfilled") setRoster(rosterResult.value);
@@ -463,7 +458,7 @@ export default function RegisterStudents() {
    * Builds the removal instruction for one student, for either layout.
    *
    * v2 needs the student's submission account as well, because
-   * `register_student_v2` created both and `remove_student_v2` closes
+   * `register_student` created both and `remove_student` closes
    * both. `owners` is the roll -> candidate map read from chain
    * (`listSubmissionOwners`), so no exam code is needed: a v2 pubkey
    * derives from a secret this page does not hold. It is read once per
@@ -487,7 +482,7 @@ export default function RegisterStudents() {
       );
     }
     return program.methods
-      .removeStudentV2(r.rollNumber)
+      .removeStudent(r.rollNumber)
       .accountsPartial({
         authority: publicKey!,
         rentPayer: session.rentPayer,
@@ -661,11 +656,11 @@ export default function RegisterStudents() {
     setBusy(true);
     try {
       const program = programFor(anchorWallet);
-      // close_session_v2 refunds the recorded rent_payer and refuses once
+      // close_session refunds the recorded rent_payer and refuses once
       // any student is registered (or the test has opened), so it can never
       // leave orphaned accounts behind.
       await program.methods
-        .closeSessionV2()
+        .closeSession()
         .accountsPartial({
           authority: publicKey!,
           rentPayer: session!.rentPayer,
@@ -686,9 +681,7 @@ export default function RegisterStudents() {
       <section className="card">
         <h2>Register students</h2>
 
-        {legacy && <p className="hint error">{LEGACY_SESSION_MESSAGE}</p>}
-
-        {!registrationOpen && !legacy && (
+        {!registrationOpen && (
           <div className="registration-closed" role="status">
             <strong>Registration is closed for this test.</strong>
             <p className="hint" style={{ margin: "4px 0 0" }}>

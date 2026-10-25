@@ -192,7 +192,7 @@ export function feePayerFloorLamports(): number {
 /* --------------------------------------------------------------------- */
 
 /**
- * `CandidateSubmissionV2::space_for(q)` -- 90 + 3q, verified against
+ * `CandidateSubmission::space_for(q)` -- 90 + 3q, verified against
  * Borsh in programs/decexam/tests/v2_account_sizes.rs.
  *
  * Answers are a flat `Vec<u8>` (one byte per question, 0xFF meaning
@@ -220,7 +220,7 @@ export function candidateSubmissionSize(questionCount: number): number {
 }
 
 /**
- * `TestSessionV2::space_for(...)`. Permanent -- a session is never
+ * `TestSession::space_for(...)`. Permanent -- a session is never
  * closable after unlock, because it is the proof the certificates verify
  * against. It is also the only account in the design that stays, which is
  * why the fields it carries (a results root, a count, a published-at) are
@@ -251,7 +251,7 @@ export function testSessionSize({
     (4 + s * 32) + // signers
     1 + // threshold
     1 + // approval_bitmap (was a 4 + 32*signers Vec)
-    1 + // reveal_threshold -- gates reveal_answer_key_v2
+    1 + // reveal_threshold -- gates reveal_answer_key
     1 + // reveal_approval_bitmap
     8 + // start_time
     1 + // is_unlocked
@@ -414,7 +414,7 @@ export function estimateRegistrationCost(
   transactionCount: number,
   priorityLamportsPerTransaction = 0,
   /**
-   * v2 only: bytes of the `CandidateSubmissionV2` that `register_student_v2`
+   * v2 only: bytes of the `CandidateSubmission` that `register_student`
    * creates alongside each registration. Zero (the default) is v1, where
    * the student's wallet pays for its own submission later and the
    * registering wallet pays nothing for it.

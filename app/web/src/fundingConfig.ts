@@ -5,13 +5,13 @@ import { studentFundingLamports } from "./rentEstimate";
  * How much a newly-registered student's exam wallet (derived from their
  * exam code, see studentKeypair.ts) gets funded with -- the creator's own
  * connected wallet funds each student directly, in the same
- * `registerStudentV2` instruction as their registration
+ * `registerStudent` instruction as their registration
  * (RegisterStudents.tsx). The only funding path: there's no
  * self-registration and no shared treasury/relay fallback.
  *
  * ## Why this is small
  *
- * A student pays transaction fees and nothing else: `register_student_v2`
+ * A student pays transaction fees and nothing else: `register_student`
  * has the sponsor pre-create the student's submission, and
  * `close_candidate` refunds that rent after the dispute window. The
  * on-chain program also caps `fund_lamports` at

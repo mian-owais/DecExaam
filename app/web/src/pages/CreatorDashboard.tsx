@@ -329,9 +329,9 @@ export default function CreatorDashboard() {
     return { registered, certificatesIssued, loaded };
   }, [sessions, stats]);
 
-  // Same closeSessionV2 call already used by RegisterStudents.tsx's "Danger
+  // Same closeSession call already used by RegisterStudents.tsx's "Danger
   // zone" -- surfaced here too so deleting a session doesn't require
-  // opening it first. `close_session_v2` refuses once the test has opened
+  // opening it first. `close_session` refuses once the test has opened
   // or any student is registered, so it can never leave orphaned accounts.
   const handleDelete = async (pubkey: PublicKey, name: string, _stat: StatSlot) => {
     if (!anchorWallet) {
@@ -358,7 +358,7 @@ export default function CreatorDashboard() {
       // relation to `testSession`, so Anchor would otherwise fetch the
       // session account just to resolve it.
       await program.methods
-        .closeSessionV2()
+        .closeSession()
         .accountsPartial({ authority: anchorWallet.publicKey, rentPayer: target.rentPayer, testSession: pubkey })
         .rpc();
       // Otherwise the closed test reappears the moment anything (this page's

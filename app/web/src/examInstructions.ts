@@ -9,10 +9,10 @@ import { decodeSubmission, SUBMISSION_SESSION_OFFSET, submissionMemcmp } from ".
  *
  * ## Why this is its own module
  *
- * The dashboard and `scripts/verifyV2Lifecycle.ts` must exercise the
+ * The dashboard and `scripts/verifyLifecycle.ts` must exercise the
  * *same* account shapes. v2's instructions are fussier than v1's -- some
  * seeds are self-referential in the IDL so Anchor's resolver gives up on
- * them, `score_submission_v2` carries event-CPI accounts, and `payer` is a
+ * them, `score_submission` carries event-CPI accounts, and `payer` is a
  * signer distinct from `authority` -- and a script that built its own
  * instructions would prove something other than what the UI sends. Sharing
  * the builders is what makes a green devnet run mean the page works.
@@ -34,9 +34,9 @@ const u32le = (n: number) => {
 export const rosterPdaOf = (program: P, session: PublicKey, roll: number) =>
   PublicKey.findProgramAddressSync([Buffer.from("roster"), session.toBuffer(), u32le(roll)], program.programId)[0];
 
-export const submissionV2PdaOf = (program: P, session: PublicKey, candidate: PublicKey) =>
+export const submissionPdaOf = (program: P, session: PublicKey, candidate: PublicKey) =>
   PublicKey.findProgramAddressSync(
-    [Buffer.from("submission2"), session.toBuffer(), candidate.toBuffer()],
+    [Buffer.from("submission"), session.toBuffer(), candidate.toBuffer()],
     program.programId
   )[0];
 
@@ -47,15 +47,15 @@ export const resultsPdaOf = (program: P, session: PublicKey) =>
 /* Unlock                                                              */
 /* ------------------------------------------------------------------ */
 
-export const approveUnlockV2 = (program: P, session: PublicKey, signer: PublicKey) =>
-  program.methods.approveUnlockV2().accounts({ testSession: session, signer }).instruction();
+export const approveUnlock = (program: P, session: PublicKey, signer: PublicKey) =>
+  program.methods.approveUnlock().accounts({ testSession: session, signer }).instruction();
 
-export const unlockSessionV2 = (program: P, session: PublicKey) =>
-  program.methods.unlockSessionV2().accounts({ testSession: session }).instruction();
+export const unlockSession = (program: P, session: PublicKey) =>
+  program.methods.unlockSession().accounts({ testSession: session }).instruction();
 
-export const revealContentKeyV2 = (program: P, session: PublicKey, authority: PublicKey, key: Uint8Array) =>
+export const revealContentKey = (program: P, session: PublicKey, authority: PublicKey, key: Uint8Array) =>
   program.methods
-    .revealContentKeyV2(Array.from(key))
+    .revealContentKey(Array.from(key))
     // accountsPartial, not accounts: `authority` carries a relation to
     // `testSession`, so Anchor treats it as resolvable and refuses it here
     // -- and resolving it means fetching the session account, one extra
@@ -67,24 +67,24 @@ export const revealContentKeyV2 = (program: P, session: PublicKey, authority: Pu
 /* End and reveal                                                      */
 /* ------------------------------------------------------------------ */
 
-export const endTestV2 = (program: P, session: PublicKey) =>
-  program.methods.endTestV2().accounts({ testSession: session }).instruction();
+export const endTest = (program: P, session: PublicKey) =>
+  program.methods.endTest().accounts({ testSession: session }).instruction();
 
 /**
  * Only valid once the session is `Ended` -- the program refuses an earlier
  * approval, so a quorum cannot be banked in advance and the key published
  * the instant the window shut. Within one transaction that is still
- * satisfiable: `end_test_v2` then this, in order, which is guaranteed
+ * satisfiable: `end_test` then this, in order, which is guaranteed
  * inside a single transaction in a way it is not across several.
  */
-export const approveRevealV2 = (program: P, session: PublicKey, signer: PublicKey) =>
-  program.methods.approveRevealV2().accounts({ testSession: session, signer }).instruction();
+export const approveReveal = (program: P, session: PublicKey, signer: PublicKey) =>
+  program.methods.approveReveal().accounts({ testSession: session, signer }).instruction();
 
 /**
  * The whole key in one instruction: v2's flat `Vec<u8>` makes it
  * `37 + question_count` bytes, so the chunking v1 needed is gone.
  */
-export const revealAnswerKeyV2 = (
+export const revealAnswerKey = (
   program: P,
   session: PublicKey,
   authority: PublicKey,
@@ -92,7 +92,7 @@ export const revealAnswerKeyV2 = (
   salt: Uint8Array
 ) =>
   program.methods
-    .revealAnswerKeyV2(0, Buffer.from(key), Array.from(salt))
+    .revealAnswerKey(0, Buffer.from(key), Array.from(salt))
     .accountsPartial({ testSession: session, authority })
     .instruction();
 
@@ -105,7 +105,7 @@ export const revealAnswerKeyV2 = (
  * On a sponsored test that is the relayer, which the creator's wallet
  * cannot sign for -- an operational constraint, not a code detail.
  */
-export const openResultsV2 = (program: P, session: PublicKey, payer: PublicKey) =>
+export const openResults = (program: P, session: PublicKey, payer: PublicKey) =>
   program.methods
     .openResults()
     .accountsPartial({
@@ -122,9 +122,9 @@ export const openResultsV2 = (program: P, session: PublicKey, payer: PublicKey) 
  * first -- one wasted RPC per candidate, 150 on a class of 150 -- and the
  * caller already has the roll number in hand.
  */
-export const scoreSubmissionV2 = (program: P, session: PublicKey, submission: PublicKey, rollNumber: number) =>
+export const scoreSubmission = (program: P, session: PublicKey, submission: PublicKey, rollNumber: number) =>
   program.methods
-    .scoreSubmissionV2()
+    .scoreSubmission()
     .accountsPartial({
       testSession: session,
       submission,
@@ -133,7 +133,7 @@ export const scoreSubmissionV2 = (program: P, session: PublicKey, submission: Pu
     })
     .instruction();
 
-export const publishResultsV2 = (program: P, session: PublicKey, rentPayer: PublicKey) =>
+export const publishResults = (program: P, session: PublicKey, rentPayer: PublicKey) =>
   program.methods
     .publishResults()
     .accountsPartial({
@@ -147,7 +147,7 @@ export const publishResultsV2 = (program: P, session: PublicKey, rentPayer: Publ
 /* Reads                                                               */
 /* ------------------------------------------------------------------ */
 
-export type SubmissionV2Row = {
+export type SubmissionRow = {
   pubkey: PublicKey;
   /** The session this submission belongs to -- needed when listing across several. */
   testSession: PublicKey;
@@ -160,7 +160,7 @@ export type SubmissionV2Row = {
    * Whether the student actually did anything: locked their paper, or
    * answered at least one question.
    *
-   * Not the same as the account existing. `register_student_v2` creates
+   * Not the same as the account existing. `register_student` creates
    * every student's submission up front, so in v2 *every* registered
    * student has one -- including a no-show. Treating existence as
    * "submitted" (as v1 effectively could, since its submissions were
@@ -187,7 +187,7 @@ export type SubmissionV2Row = {
  * the RPC returns only this session's accounts rather than every
  * submission the program has ever held.
  */
-export async function listSubmissionsV2(
+export async function listSubmissions(
   connection: Connection,
   /**
    * Which session. `null` lists every v2 submission the program holds, for
@@ -207,7 +207,7 @@ export async function listSubmissionsV2(
     ],
   });
 
-  const rows: SubmissionV2Row[] = [];
+  const rows: SubmissionRow[] = [];
   for (const { pubkey, account } of accounts) {
     const d = decodeSubmission(account.data);
     if (!d) continue;

@@ -30,9 +30,9 @@ import {
   type StudentTransaction,
 } from "../src/fundingAudit";
 import { feePayerFloorLamports, studentFundingLamports } from "../src/rentEstimate";
-import { listSubmissionsV2 } from "../src/v2Instructions";
+import { listSubmissions } from "../src/examInstructions";
 
-const PROGRAM_ID = new PublicKey("DExzNgkZctaxHEcCFL1haLD6QLR46pic38Uq3nwpcGJc");
+const PROGRAM_ID = new PublicKey("6AcZSp7eKWx7hB8QwTpM1MpzCutxq3qwFvkV8JKex6f8");
 
 const NONCE_PROGRAM = "11111111111111111111111111111111";
 /** `SystemProgram.nonceInitialize`'s discriminant in the instruction data. */
@@ -132,7 +132,7 @@ async function main(): Promise<void> {
   console.log(`session   : ${args.sessionPda}`);
   console.log(`rpc       : ${args.rpc}`);
 
-  const rows = (await listSubmissionsV2(connection, sessionPda, PROGRAM_ID)).sort(
+  const rows = (await listSubmissions(connection, sessionPda, PROGRAM_ID)).sort(
     (a, b) => a.rollNumber - b.rollNumber
   );
   console.log(`students  : ${rows.length}`);

@@ -14,7 +14,7 @@
  * ## Why it is this long
  *
  * 80 bits, which is far more than a memorable PIN, and the reason is an
- * **offline oracle**. `CandidateSubmissionV2` publishes each student's
+ * **offline oracle**. `CandidateSubmission` publishes each student's
  * `candidate` pubkey, so an attacker can test a guessed code locally --
  * derive, compare, repeat -- with no network and no rate limit to slow
  * them down. A 6-digit PIN is 20 bits and falls in seconds; even 40 bits

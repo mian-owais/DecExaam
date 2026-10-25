@@ -3,14 +3,13 @@ import { rosterPdaFor } from "./studentKeypair";
 import { searchRollLabel } from "./rollLabels";
 import { normalizeStudentName } from "./studentName";
 import {
-  isSession,
   parseSubmissionOwner,
   submissionMemcmp,
   SUBMISSION_OWNER_SLICE,
   SUBMISSION_SESSION_OFFSET,
 } from "./accountDecode";
 import { connection, getAccountsInfoChunked, PROGRAM_ID, readOnlyProgram } from "./solana";
-import { listSubmissionsV2 } from "./v2Instructions";
+import { listSubmissions } from "./examInstructions";
 
 // Mirrors MAX_STUDENT_NAME_LEN in programs/decexam/src/state.rs.
 export const MAX_STUDENT_NAME_LEN = 64;
@@ -178,7 +177,7 @@ export async function listRegistrations(sessionPda: PublicKey): Promise<StudentR
  * This is the roster fan-out that the exam code makes necessary. A v1
  * student's pubkey could be recomputed from public data, which is exactly
  * the weakness; a v2 pubkey derives from a secret code the caller does not
- * (and for most call sites cannot) hold. `CandidateSubmissionV2` records
+ * (and for most call sites cannot) hold. `CandidateSubmission` records
  * both `candidate` and `roll_number`, and is created at registration, so
  * the mapping is simply on chain -- no derivation, no codes, and no
  * 600k-iteration PBKDF2 per student.
@@ -187,7 +186,7 @@ export async function listRegistrations(sessionPda: PublicKey): Promise<StudentR
  * whole accounts: at 120 questions each submission is ~450 bytes, and a
  * 150-student roster would otherwise move ~70 KB to learn 150 pubkeys.
  *
- * Layout (state.rs `CandidateSubmissionV2`), after the 8-byte discriminator:
+ * Layout (state.rs `CandidateSubmission`), after the 8-byte discriminator:
  * `layout_version` u8 @8, `candidate` @9..41, `test_session` @41..73,
  * `roll_number` u32 @73..77. The filter is on `test_session`, so the slice
  * starts at 9 and runs 68 bytes to take all three.
@@ -263,12 +262,7 @@ async function dropClosedSessions(matches: StudentSessionMatch[]): Promise<Stude
   if (matches.length === 0) return matches;
   const unique = [...new Map(matches.map((m) => [m.sessionPda.toBase58(), m.sessionPda])).values()];
   const infos = await getAccountsInfoChunked(unique);
-  // Also drops sessions from the superseded layout: they still exist as
-  // accounts but this app cannot open them, so offering them would lead a
-  // candidate to an exam they cannot sit.
-  const live = new Set(
-    unique.filter((_, i) => infos[i] !== null && isSession(infos[i]!.data)).map((p) => p.toBase58())
-  );
+  const live = new Set(unique.filter((_, i) => infos[i] !== null).map((p) => p.toBase58()));
   return matches.filter((m) => live.has(m.sessionPda.toBase58()));
 }
 
@@ -323,8 +317,8 @@ export async function findStudentSessions(name: string, rollInput: string): Prom
 
 /**
  * The slice of a submission the roster rollup reads. Satisfied by both a
- * decoded `CandidateSubmissionAccount` and a `SubmissionV2Row` from
- * v2Instructions.ts.
+ * decoded `CandidateSubmissionAccount` and a `SubmissionRow` from
+ * examInstructions.ts.
  */
 export type SubmissionProgress = { locked: boolean; scored: boolean; score: number };
 
@@ -425,7 +419,7 @@ export async function fetchSessionRosterStats(
   questionCount?: number,
   published: PublishedResults | null = null
 ): Promise<SessionRosterStats> {
-  const rows = await listSubmissionsV2(connection, sessionPda, PROGRAM_ID);
+  const rows = await listSubmissions(connection, sessionPda, PROGRAM_ID);
   // A submission exists for every registered student from the moment they
   // are registered. Never-started rows become `null` -- "registered,
   // nothing yet".

@@ -9,20 +9,19 @@ import EmptyState from "../components/EmptyState";
 import Skeleton from "../components/Skeleton";
 import TransactionModal, { type TxPhase } from "../components/TransactionModal";
 import { useLocalClock, useTestSessionState } from "../hooks";
-import { LEGACY_SESSION_MESSAGE } from "../accountDecode";
 import { revealApprovalCount, revealApprovers, unlockApprovalCount, unlockApprovers } from "../sessionShape";
 import {
   accumulatorCount,
-  approveRevealV2,
-  endTestV2,
-  listSubmissionsV2,
-  openResultsV2,
-  publishResultsV2,
-  revealAnswerKeyV2,
-  revealContentKeyV2,
-  scoreSubmissionV2,
-  unlockSessionV2,
-} from "../v2Instructions";
+  approveReveal,
+  endTest,
+  listSubmissions,
+  openResults,
+  publishResults,
+  revealAnswerKey,
+  revealContentKey,
+  scoreSubmission,
+  unlockSession,
+} from "../examInstructions";
 import { useLog } from "../log";
 import { loadAnswerKey } from "../answerKeyStore";
 import { loadPaperKey } from "../paperKeyStore";
@@ -38,7 +37,7 @@ const END_REVEAL_BATCH_SIZE = 10;
 /**
  * Scores per transaction for a v2 session.
  *
- * Measured, not guessed: `score_submission_v2` costs 35,024 CU (mostly its
+ * Measured, not guessed: `score_submission` costs 35,024 CU (mostly its
  * self-CPI event), against a 200,000 CU default limit per instruction, so
  * 5 per transaction is ~175k with margin. Reproduce with
  * `cargo test --test v2_results compute_units -- --ignored --nocapture`.
@@ -101,7 +100,7 @@ export default function SessionDashboard() {
 
   const { publicKey, connected } = useWallet();
   const anchorWallet = useAnchorWallet();
-  const { session, now, refresh, legacy } = useTestSessionState(sessionPda, null);
+  const { session, now, refresh } = useTestSessionState(sessionPda, null);
   const localNow = useLocalClock(now);
   const { log } = useLog();
   const [busy, setBusy] = useState(false);
@@ -223,7 +222,7 @@ export default function SessionDashboard() {
         const { program, publicKey } = requireProgram();
         if (!sessionPda) throw new Error("invalid test");
         // Recorded as a bit in `approval_bitmap`.
-        return program.methods.approveUnlockV2().accounts({ signer: publicKey, testSession: sessionPda }).rpc();
+        return program.methods.approveUnlock().accounts({ signer: publicKey, testSession: sessionPda }).rpc();
       },
       "approved as connected wallet",
       handleApprove
@@ -254,13 +253,13 @@ export default function SessionDashboard() {
 
       const instructions: TransactionInstruction[] = [];
       if (!session.isUnlocked) {
-        instructions.push(await unlockSessionV2(program, sessionPda));
+        instructions.push(await unlockSession(program, sessionPda));
       }
 
       const isAuthority = session.authority.equals(publicKey);
       const paperKey = isAuthority && !session.contentKeyRevealed ? loadPaperKey(sessionPda) : null;
       if (paperKey) {
-        instructions.push(await revealContentKeyV2(program, sessionPda, publicKey, paperKey));
+        instructions.push(await revealContentKey(program, sessionPda, publicKey, paperKey));
       }
 
       if (instructions.length === 0) {
@@ -361,14 +360,14 @@ export default function SessionDashboard() {
       /** Set when the reveal threshold is not yet met, so the reveal is deliberately left out. */
       let waitingOnApprovals: string | null = null;
       if (!alreadyEnded) {
-        instructions.push(await endTestV2(program, sessionPda));
+        instructions.push(await endTest(program, sessionPda));
       }
 
       const isAuthority = session.authority.equals(publicKey);
       const saved = isAuthority && !session.keyRevealed ? loadAnswerKey(sessionPda) : null;
 
       // The reveal is gated on `reveal_threshold` approvals from listed
-      // signers. `approve_reveal_v2` requires status == Ended, so the quorum
+      // signers. `approve_reveal` requires status == Ended, so the quorum
       // cannot be collected in advance -- but end, approve and reveal can
       // still share ONE transaction, because order is guaranteed inside a
       // single transaction in a way it is not across several.
@@ -382,14 +381,14 @@ export default function SessionDashboard() {
         // met another is redundant, and a wallet that is not a listed
         // signer has none to give.
         if (!session.keyRevealed && approvals < threshold && myIndex >= 0 && !iHaveApproved) {
-          instructions.push(await approveRevealV2(program, sessionPda, publicKey));
+          instructions.push(await approveReveal(program, sessionPda, publicKey));
           approvals += 1;
         }
 
         if (saved) {
           if (approvals >= threshold) {
             instructions.push(
-              await revealAnswerKeyV2(program, sessionPda, publicKey, answerKeyBytes(saved.answerKey), saved.salt)
+              await revealAnswerKey(program, sessionPda, publicKey, answerKeyBytes(saved.answerKey), saved.salt)
             );
           } else {
             waitingOnApprovals =
@@ -474,7 +473,7 @@ export default function SessionDashboard() {
    * v2 finalize: reveal -> open results -> score -> publish.
    *
    * Four ordered phases instead of v1's single big batch, and the order is
-   * a hard constraint rather than tidiness. `score_submission_v2` takes the
+   * a hard constraint rather than tidiness. `score_submission` takes the
    * results accumulator as a required account, so `open_results` must have
    * landed first -- and `sendBatch` signs every chunk up front and sends
    * them concurrently, so instructions in DIFFERENT transactions are not
@@ -546,7 +545,7 @@ export default function SessionDashboard() {
 
         const ixs: TransactionInstruction[] = [];
         if (approvals < threshold && myIndex >= 0 && !iHaveApproved) {
-          ixs.push(await approveRevealV2(program, sessionPda, publicKey));
+          ixs.push(await approveReveal(program, sessionPda, publicKey));
           approvals += 1;
         }
         if (approvals < threshold) {
@@ -556,7 +555,7 @@ export default function SessionDashboard() {
               `signers to approve, then finalize again.`
           );
         }
-        ixs.push(await revealAnswerKeyV2(program, sessionPda, publicKey, answerKeyBytes(saved.answerKey), saved.salt));
+        ixs.push(await revealAnswerKey(program, sessionPda, publicKey, answerKeyBytes(saved.answerKey), saved.salt));
         await sendOne(ixs);
         revealed = true;
       }
@@ -566,18 +565,18 @@ export default function SessionDashboard() {
       // instruction requires this account to exist.
       let opened = false;
       if ((await accumulatorCount(connection, program, sessionPda)) === null) {
-        await sendOne([await openResultsV2(program, sessionPda, publicKey)]);
+        await sendOne([await openResults(program, sessionPda, publicKey)]);
         opened = true;
       }
 
       // ---- 3. score every unscored submission ----
       // Order-free among themselves: each appends to the accumulator
       // independently, so these can be batched freely.
-      const rows = await listSubmissionsV2(connection, sessionPda, PROGRAM_ID);
+      const rows = await listSubmissions(connection, sessionPda, PROGRAM_ID);
       const unscored = rows.filter((r) => !r.scored);
       if (unscored.length > 0) {
         const ixs = await Promise.all(
-          unscored.map((r) => scoreSubmissionV2(program, sessionPda, r.pubkey, r.rollNumber))
+          unscored.map((r) => scoreSubmission(program, sessionPda, r.pubkey, r.rollNumber))
         );
         await sendInBatches(wallet, ixs, SCORE_BATCH_SIZE, collect);
       }
@@ -593,7 +592,7 @@ export default function SessionDashboard() {
             `finalize again to finish scoring the rest`
         );
       }
-      await sendOne([await publishResultsV2(program, sessionPda, publicKey)]);
+      await sendOne([await publishResults(program, sessionPda, publicKey)]);
 
       const message =
         `Results published for ${session.submissionsCount} student${session.submissionsCount === 1 ? "" : "s"}` +
@@ -828,9 +827,7 @@ export default function SessionDashboard() {
         {session ? (
           <Stepper steps={LIFECYCLE_STEPS} activeIndex={stepIndex} />
         ) : (
-          <p className={legacy ? "hint error" : "hint"}>
-            {legacy ? LEGACY_SESSION_MESSAGE : "loading (or this test doesn't exist)..."}
-          </p>
+          <p className="hint">loading (or this test doesn't exist)...</p>
         )}
 
         <div className="hero-stats">

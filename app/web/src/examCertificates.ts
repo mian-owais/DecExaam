@@ -1,7 +1,7 @@
 import { PublicKey, type Connection } from "@solana/web3.js";
-import { decodeSession, isLegacySession } from "./accountDecode";
+import { decodeSession } from "./accountDecode";
 import { proofForRoll, verifyResultProof, type ResultTree } from "./resultLeaves";
-import { loadPublishedTree } from "./v2Results";
+import { loadPublishedTree } from "./examResults";
 
 /**
  * Looks up a student's certificate -- which is not an account at all.
@@ -24,13 +24,12 @@ import { loadPublishedTree } from "./v2Results";
  * session rather than only through a page.
  */
 
-export type V2CertificateLookup =
+export type CertificateLookup =
   /**
-   * The session can't be read: it is gone, or it was created with an
-   * earlier version of DecExam that this app no longer opens (`legacy`).
-   * Nothing can be proven either way.
+   * The session can't be read (it is gone, or not a session at all), so
+   * nothing can be proven either way.
    */
-  | { kind: "unavailable"; legacy: boolean }
+  | { kind: "unavailable" }
   /** A session whose results have not been published, so nothing can be certified yet. */
   | { kind: "not-published" }
   /** Published, but no student with this roll number is in the tree. */
@@ -49,7 +48,7 @@ export type V2CertificateLookup =
       issuedAt: number;
     };
 
-export async function lookupV2Certificate(
+export async function lookupCertificate(
   connection: Connection,
   programId: PublicKey,
   sessionPda: PublicKey,
@@ -59,13 +58,13 @@ export async function lookupV2Certificate(
     root: Uint8Array,
     resultsCount: number
   ) => Promise<ResultTree> = (root, count) => loadPublishedTree(connection, programId, sessionPda, root, count)
-): Promise<V2CertificateLookup> {
+): Promise<CertificateLookup> {
   const info = await connection.getAccountInfo(sessionPda);
   const session = info ? decodeSession(info.data) : null;
 
   // Reported as unavailable, never as "no such certificate": an unreadable
   // session says nothing about whether the student has a result.
-  if (!session) return { kind: "unavailable", legacy: info ? isLegacySession(info.data) : false };
+  if (!session) return { kind: "unavailable" };
 
   const publishedAt = (session.resultsPublishedAt as { toNumber(): number }).toNumber();
   if (publishedAt === 0) return { kind: "not-published" };

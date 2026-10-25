@@ -26,7 +26,7 @@ import { createHash } from "node:crypto";
 import { generateExamCode, formatExamCode } from "../src/examCode";
 import { deriveStudentKeypair } from "../src/studentKeypair";
 import { attackerKeypair } from "./_attacker.js";
-import { answerKeyBytes, answerKeyCommitmentV2 } from "../src/answerKey";
+import { answerKeyBytes, answerKeyCommitment } from "../src/answerKey";
 import { studentFundLamportsFor } from "../src/fundingConfig";
 
 import { loadLocalEnv } from "./_env.js";
@@ -94,7 +94,7 @@ const key = answerKeyBytes([
 ]);
 
 const testId = new anchor.BN(Date.now() % 1_000_000);
-const session = pda([Buffer.from("session2"), authority.publicKey.toBuffer(), testId.toArrayLike(Buffer, "le", 8)]);
+const session = pda([Buffer.from("session"), authority.publicKey.toBuffer(), testId.toArrayLike(Buffer, "le", 8)]);
 const now = Math.floor(Date.now() / 1000);
 
 console.log(`session  ${session.toBase58()}`);
@@ -111,12 +111,12 @@ const fundLamports = studentFundLamportsFor({
 });
 
 await program.methods
-  .initializeTestSessionV2(
+  .initializeTestSession(
     testId, "exam code flow", [authority.publicKey], 1, 1,
     new anchor.BN(now - 300), QC, new anchor.BN(3600), 86_400,
     Array(32).fill(2), "store://codeflow",
     Array.from(createHash("sha256").update(Buffer.alloc(32, 3)).digest()),
-    Array.from(await answerKeyCommitmentV2(key, salt))
+    Array.from(await answerKeyCommitment(key, salt))
   )
   .accounts({
     authority: authority.publicKey, payer: authority.publicKey,
@@ -126,13 +126,13 @@ await program.methods
 console.log(`1. v2 session created (funding ${fundLamports} lamports, cap 10,000,000)`);
 
 await program.methods
-  .registerStudentV2(ROLL, "Code Flow Student", new anchor.BN(fundLamports))
+  .registerStudent(ROLL, "Code Flow Student", new anchor.BN(fundLamports))
   .accountsPartial({
     authority: authority.publicKey,
     payer: authority.publicKey,
     testSession: session,
     registration: pda([Buffer.from("roster"), session.toBuffer(), u32le(ROLL)]),
-    submission: pda([Buffer.from("submission2"), session.toBuffer(), student.publicKey.toBuffer()]),
+    submission: pda([Buffer.from("submission"), session.toBuffer(), student.publicKey.toBuffer()]),
     candidate: student.publicKey,
     systemProgram: SystemProgram.programId,
   })
@@ -140,7 +140,7 @@ await program.methods
 console.log("2. student registered against the code-derived wallet");
 
 const subPda = (candidate: PublicKey) =>
-  pda([Buffer.from("submission2"), session.toBuffer(), candidate.toBuffer()]);
+  pda([Buffer.from("submission"), session.toBuffer(), candidate.toBuffer()]);
 
 // (1) The right code reaches the registered submission.
 const mine = await accountExists(subPda(student.publicKey));

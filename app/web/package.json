@@ -16,7 +16,7 @@
     "db:backfill-id-hash:write": "tsx scripts/backfillIdLookupHash.ts --write",
     "db:verify-chain": "tsx scripts/verifyAccountDecode.ts",
     "verify:exam-code": "tsx scripts/verifyExamCodeFlow.ts",
-    "verify:v2-lifecycle": "tsx scripts/verifyV2Lifecycle.ts",
+    "verify:lifecycle": "tsx scripts/verifyLifecycle.ts",
     "verify:result-leaves": "tsx scripts/verifyResultLeaves.ts"
   },
   "dependencies": {

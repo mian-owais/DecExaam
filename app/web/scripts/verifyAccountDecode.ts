@@ -8,20 +8,17 @@
  * answers the different question "is there anything on chain my decoder
  * mishandles".
  *
- * The deployed program still holds accounts from an earlier layout. The app
- * does not read them, so the property checked is that they are *recognised
- * and refused* -- they decode to null and are flagged as legacy -- and never
- * misread as current accounts. A wrong decode does not throw: Borsh reads
- * whatever is there and yields plausible nonsense.
+ * A wrong-type decode does not throw: Borsh reads whatever is there and
+ * yields plausible nonsense, so this checks every account is classified one
+ * way and decodes.
  *
  *     npx tsx scripts/verifyAccountDecode.ts [--rpc <url>]
  */
 import { Connection, PublicKey } from "@solana/web3.js";
-import { answerKeyCommitmentV2 } from "../src/answerKey";
+import { answerKeyCommitment } from "../src/answerKey";
 import {
   decodeSession,
   decodeSubmission,
-  isLegacySession,
   isSession,
   isSubmission,
   sessionMemcmp,
@@ -40,7 +37,7 @@ loadLocalEnv();
 
 const rpcFlag = process.argv.indexOf("--rpc");
 const RPC = rpcFlag !== -1 ? process.argv[rpcFlag + 1] : "https://api.devnet.solana.com";
-const PROGRAM = new PublicKey("DExzNgkZctaxHEcCFL1haLD6QLR46pic38Uq3nwpcGJc");
+const PROGRAM = new PublicKey("6AcZSp7eKWx7hB8QwTpM1MpzCutxq3qwFvkV8JKex6f8");
 
 const conn = new Connection(RPC, "confirmed");
 console.log(`rpc     ${RPC}`);
@@ -68,25 +65,16 @@ for (const { pubkey, account } of filtered) {
 }
 console.log(`sessions: ${filtered.length} matched filter -> decoded=${decodedOk}`);
 
-// 2. Full scan: every account is classified one way, and superseded
-//    sessions are refused rather than misread.
+// 2. Full scan: every account is classified one way.
 const all = await conn.getProgramAccounts(PROGRAM);
-const tally = { session: 0, legacySession: 0, submission: 0, other: 0 };
+const tally = { session: 0, submission: 0, other: 0 };
 for (const { pubkey, account } of all) {
-  const flags = [isSession(account.data), isLegacySession(account.data), isSubmission(account.data)];
-  if (flags.filter(Boolean).length > 1) {
-    console.log(`  AMBIGUOUS ${pubkey.toBase58()} is classified as more than one kind`);
+  const flags = [isSession(account.data), isSubmission(account.data)];
+  if (flags.every(Boolean)) {
+    console.log(`  AMBIGUOUS ${pubkey.toBase58()} is classified as both a session and a submission`);
     problems++;
-    continue;
-  }
-  if (flags[0]) tally.session++;
+  } else if (flags[0]) tally.session++;
   else if (flags[1]) {
-    tally.legacySession++;
-    if (decodeSession(account.data) !== null) {
-      console.log(`  LEGACY DECODED ${pubkey.toBase58()} a superseded session decoded as a current one`);
-      problems++;
-    }
-  } else if (flags[2]) {
     tally.submission++;
     if (!decodeSubmission(account.data)) {
       console.log(`  UNDECODABLE submission ${pubkey.toBase58()}`);
@@ -95,15 +83,15 @@ for (const { pubkey, account } of all) {
   } else tally.other++;
 }
 console.log(`\nfull scan of ${all.length} program accounts:`);
-console.log(`  sessions        current=${tally.session}  superseded=${tally.legacySession} (refused)`);
-console.log(`  submissions     current=${tally.submission}`);
-console.log(`  other types     ${tally.other}  (registrations, accumulators, superseded submissions/certificates)`);
+console.log(`  sessions     ${tally.session}`);
+console.log(`  submissions  ${tally.submission}`);
+console.log(`  other types  ${tally.other}  (registrations, accumulators)`);
 
 // 3. For any session whose key is revealed, the client must recompute the
 //    same commitment the program verified.
 //
 //    This is the failure that has no recovery: the commitment is checked
-//    on-chain at reveal, so if answerKey.ts and reveal_answer_key_v2.rs
+//    on-chain at reveal, so if answerKey.ts and reveal_answer_key.rs
 //    disagree the session becomes permanently unscorable -- and only after
 //    everyone has sat the paper. Unit tests pin both sides to shared
 //    vectors; this checks a key that actually went through the program.
@@ -115,7 +103,7 @@ for (const { pubkey, account } of filtered) {
   const key = new Uint8Array(decoded.revealedAnswerKey as number[]);
   const salt = new Uint8Array(decoded.salt as number[]);
   const onChain = new Uint8Array(decoded.answerKeyCommitment as number[]);
-  const recomputed = await answerKeyCommitmentV2(key, salt);
+  const recomputed = await answerKeyCommitment(key, salt);
 
   const match = recomputed.length === onChain.length && recomputed.every((b, i) => b === onChain[i]);
   console.log(

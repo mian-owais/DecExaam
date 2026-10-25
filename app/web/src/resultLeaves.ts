@@ -26,7 +26,7 @@ import {
  * scored, so the chain's own history is the durable copy. And the events
  * are not merely a convenient backup: they are the *only* place the leaf's
  * **index** is recorded. A proof needs the leaves in the order they were
- * appended, which is the order `score_submission_v2` happened to execute --
+ * appended, which is the order `score_submission` happened to execute --
  * and scoring is sent as concurrent chunks, so that order cannot be
  * recovered from the submissions, from the roster, or from anything the
  * browser that ran the scoring knew. `leaf_index` in the event is the
@@ -43,7 +43,7 @@ import {
  * this module exists to avoid: not an error, just an empty result that
  * looks like "no leaves".
  *
- * Node-safe on purpose (no `import.meta.env`): scripts/verifyV2Lifecycle.ts
+ * Node-safe on purpose (no `import.meta.env`): scripts/verifyLifecycle.ts
  * checks this against a real session on devnet, which is the only test that
  * can establish the decoder reads what the program actually wrote.
  */
@@ -51,7 +51,7 @@ import {
 /**
  * `sha256("anchor:event")[..8]`. Anchor puts this at the front of the data
  * of an event-CPI instruction. Not exported by the TypeScript package, so
- * it is written out; the live-chain check in verifyV2Lifecycle.ts is what
+ * it is written out; the live-chain check in verifyLifecycle.ts is what
  * would catch it being wrong.
  */
 const EVENT_IX_TAG = new Uint8Array([0xe4, 0x45, 0xa5, 0x2e, 0x51, 0xcb, 0x9a, 0x1d]);

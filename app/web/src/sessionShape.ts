@@ -28,7 +28,7 @@ export function unlockApprovalCount(session: TestSessionAccount): number {
  * Which signers have approved the unlock.
  *
  * Positional: bit *i* corresponds to `signers[i]`, which is why
- * `initialize_test_session_v2` refuses a duplicate signer set -- a repeated
+ * `initialize_test_session` refuses a duplicate signer set -- a repeated
  * pubkey would make two bits indistinguishable.
  */
 export function unlockApprovers(session: TestSessionAccount): PublicKey[] {

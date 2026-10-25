@@ -194,12 +194,12 @@ test("registration cost is funding plus rent plus fees, and scales per student",
  * are pinned on both.
  */
 test("account sizes match the Rust space_for functions", () => {
-  // CandidateSubmissionV2 = 90 + 3q.
+  // CandidateSubmission = 90 + 3q.
   assert.equal(candidateSubmissionSize(0), 90);
   assert.equal(candidateSubmissionSize(120), 450);
   assert.equal(candidateSubmissionSize(30), 180);
 
-  // TestSessionV2 at the shape the cost model quotes.
+  // TestSession at the shape the cost model quotes.
   //
   // 649 -> 651 when `reveal_threshold` and `reveal_approval_bitmap` were
   // added to gate the answer-key reveal. Two bytes on one permanent
@@ -244,7 +244,7 @@ test("funding rises with question count and with duration", () => {
 });
 
 test("a funding amount stays under the on-chain cap", () => {
-  // register_student_v2 will reject fund_lamports above 0.01 SOL.
+  // register_student will reject fund_lamports above 0.01 SOL.
   const CAP = 10_000_000;
   fc.assert(
     fc.property(fc.integer({ min: 1, max: 120 }), fc.integer({ min: 60, max: 65_535 }), (q, d) => {

@@ -18,8 +18,8 @@ import { Connection, PublicKey } from "@solana/web3.js";
 import { loadLocalEnv, withRetry } from "./_env.js";
 import { decodeSession } from "../src/accountDecode";
 import { assembleResultTree, fetchResultLeafEvents, proofForRoll, verifyResultProof } from "../src/resultLeaves";
-import { candidateForRoll, loadPublishedTree, rowsFromAccounts, rowsFromTree } from "../src/v2Results";
-import { listSubmissionsV2 } from "../src/v2Instructions";
+import { candidateForRoll, loadPublishedTree, rowsFromAccounts, rowsFromTree } from "../src/examResults";
+import { listSubmissions } from "../src/examInstructions";
 
 loadLocalEnv();
 const require = createRequire(import.meta.url);
@@ -85,12 +85,8 @@ const rows = rowsFromTree(loaded);
 check("class sheet rows come from the tree", rows.length === resultsCount && rows.every((r) => r.scored));
 check("each row carries name and score", rows.every((r) => r.name.length > 0 && r.score !== null));
 
-const noDerive = async () => {
-  throw new Error("v2 must not derive a wallet from (session, roll)");
-};
 for (const leaf of tree.leaves) {
-  const viaTree = await candidateForRoll(conn, programId, session, leaf.rollNumber, {
-    deriveLegacy: noDerive,
+  const viaTree = await candidateForRoll(session, leaf.rollNumber, {
     owners: async () => new Map(),
     tree: async () => loaded,
   });
@@ -99,20 +95,18 @@ for (const leaf of tree.leaves) {
     !!viaTree && viaTree.toBytes().every((b, i) => b === leaf.candidate[i])
   );
 }
-const missing = await candidateForRoll(conn, programId, session, 9999, {
-  deriveLegacy: noDerive,
+const missing = await candidateForRoll(session, 9999, {
   owners: async () => new Map(),
   tree: async () => loaded,
 });
 check("an unknown roll resolves to nothing", missing === null);
 
 // While the submissions still exist, the live accounts answer first.
-const live = await listSubmissionsV2(conn, session, programId);
+const live = await listSubmissions(conn, session, programId);
 if (live.length > 0) {
   const owners = new Map(live.map((l) => [l.rollNumber, l.candidate]));
   const first = tree.leaves[0];
-  const viaOwners = await candidateForRoll(conn, programId, session, first.rollNumber, {
-    deriveLegacy: noDerive,
+  const viaOwners = await candidateForRoll(session, first.rollNumber, {
     owners: async () => owners,
     tree: async () => {
       throw new Error("the tree must not be needed while the submission exists");

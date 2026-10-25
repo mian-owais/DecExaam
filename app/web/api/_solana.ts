@@ -83,11 +83,11 @@ async function listCreatorSessions(
   program: anchor.Program<Decexam>,
   creatorWallet: string
 ): Promise<{ pda: string; resultsCount: number }[]> {
-  const filter = program.coder.accounts.memcmp("testSessionV2");
+  const filter = program.coder.accounts.memcmp("testSession");
   const resp = await program.provider.connection.getProgramAccounts(program.programId, {
     filters: [
       { memcmp: { offset: filter.offset, bytes: filter.bytes as string } },
-      // 9, not 8: TestSessionV2 puts a one-byte `layout_version` ahead of
+      // 9, not 8: TestSession puts a one-byte `layout_version` ahead of
       // `authority`. The old offset would match no authority at all, so a
       // creator's tests would silently list as empty.
       { memcmp: { offset: 9, bytes: creatorWallet } },
@@ -100,7 +100,7 @@ async function listCreatorSessions(
       // The discriminator filter above already guarantees the layout, so a
       // decode failure here means a corrupt account, not a different type:
       // skip it rather than fail the whole admin page.
-      const decoded = program.coder.accounts.decode("testSessionV2", account.data) as unknown as {
+      const decoded = program.coder.accounts.decode("testSession", account.data) as unknown as {
         resultsCount: number;
       };
       out.push({ pda: pubkey.toBase58(), resultsCount: decoded.resultsCount });
@@ -264,7 +264,7 @@ export async function findMissingSessions(testPdas: string[]): Promise<string[]>
 export async function fetchTestSessionAuthority(testPda: string): Promise<string | null> {
   try {
     const program = readOnlyProgram();
-    const acc = await program.account.testSessionV2.fetch(new PublicKey(testPda));
+    const acc = await program.account.testSession.fetch(new PublicKey(testPda));
     return (acc as unknown as { authority: PublicKey }).authority.toBase58();
   } catch {
     return null;
@@ -282,7 +282,7 @@ export async function fetchTestSessionAuthority(testPda: string): Promise<string
 export async function fetchTestSessionStartTime(testPda: string): Promise<number | null> {
   try {
     const program = readOnlyProgram();
-    const acc = await program.account.testSessionV2.fetch(new PublicKey(testPda));
+    const acc = await program.account.testSession.fetch(new PublicKey(testPda));
     return (acc as unknown as { startTime: anchor.BN }).startTime.toNumber();
   } catch {
     return null;

@@ -137,7 +137,7 @@ export type IssuedExamCode = { rollNumber: number; code: string };
  * Stores the exam codes a registration batch generated.
  *
  * Called **before** the on-chain registration, not after: the derived
- * candidate pubkey is an input to `register_student_v2`, so the code must
+ * candidate pubkey is an input to `register_student`, so the code must
  * exist first, and persisting it first means a crash mid-batch leaves a
  * recoverable code rather than a registered student whose credential is
  * gone. A code alone grants nothing until its registration lands.

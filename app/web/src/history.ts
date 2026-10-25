@@ -1,8 +1,8 @@
 import type { PublicKey } from "@solana/web3.js";
 import { connection, getAccountsInfoChunked, PROGRAM_ID, statusLabel } from "./solana";
 import { decodeSession } from "./accountDecode";
-import { v2AttemptFor } from "./v2Results";
-import { listSubmissionsV2 } from "./v2Instructions";
+import { attemptFor } from "./examResults";
+import { listSubmissions } from "./examInstructions";
 import { reduceRosterStats, type SessionRosterStats } from "./rollNumber";
 import type { CertificateData, TestSessionAccount } from "./hooks";
 
@@ -40,7 +40,7 @@ export type TakerAttempt = {
  *
  * Nothing is derived from a student's key: a submission records its own roll
  * number, and a published result is a leaf in the tree. A session that is
- * gone, or from the superseded layout, still yields a row (with no title)
+ * gone still yields a row (with no title)
  * rather than throwing, so one stale exam never blanks the history.
  */
 export async function buildTakerAttempts(refs: AttemptRef[]): Promise<TakerAttempt[]> {
@@ -49,7 +49,7 @@ export async function buildTakerAttempts(refs: AttemptRef[]): Promise<TakerAttem
 
   // Shared across every row so a history holding several rolls in one exam
   // reads that exam's submissions once, not once per row.
-  const liveRows = new Map<string, Awaited<ReturnType<typeof listSubmissionsV2>>>();
+  const liveRows = new Map<string, Awaited<ReturnType<typeof listSubmissions>>>();
 
   return Promise.all(
     refs.map(async (ref, i): Promise<TakerAttempt> => {
@@ -70,7 +70,7 @@ export async function buildTakerAttempts(refs: AttemptRef[]): Promise<TakerAttem
         };
       }
 
-      const attempt = await v2AttemptFor(connection, PROGRAM_ID, ref.sessionPda, session, ref.rollNumber, liveRows).catch(
+      const attempt = await attemptFor(connection, PROGRAM_ID, ref.sessionPda, session, ref.rollNumber, liveRows).catch(
         () => ({ score: null, hasSubmission: false, certificate: null })
       );
       return {
@@ -107,7 +107,7 @@ export async function buildCreatorRosterStats(
   if (mySessions.length === 0) return out;
 
   const byKey = new Map(mySessions.map((s) => [s.pubkey.toBase58(), s.account]));
-  const rows = await listSubmissionsV2(connection, null, PROGRAM_ID);
+  const rows = await listSubmissions(connection, null, PROGRAM_ID);
   const bySession = new Map<string, typeof rows>();
   for (const r of rows) {
     const key = r.testSession.toBase58();
@@ -120,7 +120,7 @@ export async function buildCreatorRosterStats(
   for (const [key, account] of byKey) {
     // Never-started rows become null: a submission exists for every
     // registered student from registration, so existence says nothing about
-    // whether they sat the exam (see SubmissionV2Row.attempted).
+    // whether they sat the exam (see SubmissionRow.attempted).
     const submissions = (bySession.get(key) ?? []).map((r) => (r.attempted ? r : null));
     const publishedAt = account.resultsPublishedAt.toNumber();
     out.set(
