@@ -4,43 +4,67 @@ use crate::errors::DecExamError;
 use crate::events::StudentRemoved;
 use crate::state::*;
 
-/// Authority removes a student's registration (e.g. a mis-typed CNIC, a
-/// student who never intended to sit this exam, or freeing up a roll number
-/// after a self-registration mistake). Closes both the `StudentRegistration`
-/// and its paired `CnicMarker`, refunding their rent to the authority --
-/// after this, the roll number and the CNIC hash are both free to register
-/// again. Does not touch `CandidateSubmission`/`Certificate`; those are
-/// scoped to the exam itself and this instruction is about roster
-/// membership, not exam results.
-pub fn handler(ctx: Context<RemoveStudent>) -> Result<()> {
-    // `close = authority` on `registration` runs at the end of
-    // the instruction (after this handler returns), so reading their data
-    // here -- before that happens -- is safe.
+/// Authority removes a registration before the exam opens, freeing the
+/// roll number and returning both accounts' rent.
+///
+/// Only while the session is still `Created`. After unlock the student
+/// may have answered, and `submissions_count` is what `publish_results`
+/// checks the results root against -- letting the count move once papers
+/// exist would let an authority drop an inconvenient candidate and still
+/// publish a root that looked complete.
+pub fn handler(ctx: Context<RemoveStudent>, _roll_number: u32) -> Result<()> {
+    let test_session = &ctx.accounts.test_session;
+    require!(
+        test_session.status == TestStatus::Created,
+        DecExamError::RegistrationClosed
+    );
+
+    let roll_number = ctx.accounts.registration.roll_number;
+
+    let test_session = &mut ctx.accounts.test_session;
+    test_session.submissions_count = test_session.submissions_count.saturating_sub(1);
+
     emit!(StudentRemoved {
-        test_session: ctx.accounts.test_session.key(),
-        roll_number: ctx.accounts.registration.roll_number,
+        test_session: test_session.key(),
+        roll_number,
         removed_at: Clock::get()?.unix_timestamp,
     });
+
     Ok(())
 }
 
 #[derive(Accounts)]
 #[instruction(roll_number: u32)]
 pub struct RemoveStudent<'info> {
-    #[account(mut)]
     pub authority: Signer<'info>,
 
+    /// Receives the rent from both closed accounts. Constrained to the
+    /// address the session recorded, so removal cannot be used to route a
+    /// sponsor's deposit to whoever signs.
+    #[account(mut, address = test_session.rent_payer @ DecExamError::UnauthorizedSigner)]
+    pub rent_payer: SystemAccount<'info>,
+
     #[account(
+        mut,
         has_one = authority @ DecExamError::UnauthorizedSigner,
     )]
     pub test_session: Account<'info, TestSession>,
 
     #[account(
         mut,
-        close = authority,
+        close = rent_payer,
         seeds = [b"roster", test_session.key().as_ref(), &roll_number.to_le_bytes()],
         bump = registration.bump,
     )]
     pub registration: Account<'info, StudentRegistration>,
 
+    #[account(
+        mut,
+        close = rent_payer,
+        has_one = test_session,
+        constraint = submission.roll_number == roll_number @ DecExamError::WrongQuestionIndex,
+        seeds = [b"submission", test_session.key().as_ref(), submission.candidate.as_ref()],
+        bump = submission.bump,
+    )]
+    pub submission: Account<'info, CandidateSubmission>,
 }

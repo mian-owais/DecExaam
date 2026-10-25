@@ -15,7 +15,7 @@
 mod common;
 
 use common::assert_error;
-use common::v2::{new_session_v2, new_session_v2_with, try_new_session_v2};
+use common::{new_session, new_session_with, try_new_session};
 use decexam::errors::DecExamError;
 use decexam::state::MIN_DISPUTE_WINDOW_SECONDS;
 use solana_keypair::Keypair;
@@ -28,7 +28,7 @@ fn keys(n: usize) -> Vec<anchor_lang::prelude::Pubkey> {
 /// 2-of-3 on the reveal: one approval is not enough, two is.
 #[test]
 fn reveal_is_refused_below_the_threshold_and_accepted_at_it() {
-    let mut ctx = new_session_v2_with(3, 1, 2, 2, 3600, 0, MIN_DISPUTE_WINDOW_SECONDS, vec![0, 1]);
+    let mut ctx = new_session_with(3, 1, 2, 2, 3600, 0, MIN_DISPUTE_WINDOW_SECONDS, vec![0, 1]);
     ctx.approve(0).unwrap();
     ctx.unlock().unwrap();
     ctx.warp_seconds(3601);
@@ -64,7 +64,7 @@ fn reveal_is_refused_below_the_threshold_and_accepted_at_it() {
 /// not consent to publish the key.
 #[test]
 fn unlock_approvals_do_not_count_toward_the_reveal() {
-    let mut ctx = new_session_v2_with(3, 1, 3, 2, 3600, 0, MIN_DISPUTE_WINDOW_SECONDS, vec![0, 1, 0]);
+    let mut ctx = new_session_with(3, 1, 3, 2, 3600, 0, MIN_DISPUTE_WINDOW_SECONDS, vec![0, 1, 0]);
     // Three unlock approvals, far past the reveal threshold of 2.
     ctx.approve(0).unwrap();
     ctx.approve(1).unwrap();
@@ -87,7 +87,7 @@ fn unlock_approvals_do_not_count_toward_the_reveal() {
 /// Only listed signers count, and only once each.
 #[test]
 fn approve_reveal_rejects_outsiders_and_double_approval() {
-    let mut ctx = new_session_v2(2, 1, 2, 3600, 0);
+    let mut ctx = new_session(2, 1, 2, 3600, 0);
     ctx.approve(0).unwrap();
     ctx.unlock().unwrap();
     ctx.warp_seconds(3601);
@@ -106,7 +106,7 @@ fn approve_reveal_rejects_outsiders_and_double_approval() {
 /// exam ended.
 #[test]
 fn approve_reveal_rejects_before_the_exam_has_ended() {
-    let mut ctx = new_session_v2(2, 1, 2, 3600, 0);
+    let mut ctx = new_session(2, 1, 2, 3600, 0);
     assert!(
         ctx.approve_reveal(0).is_err(),
         "should refuse while the session is still Created"
@@ -127,7 +127,7 @@ fn approve_reveal_rejects_before_the_exam_has_ended() {
 /// The threshold is re-checked on every chunk, not just the first.
 #[test]
 fn a_multi_chunk_reveal_is_gated_on_every_chunk() {
-    let mut ctx = new_session_v2_with(2, 1, 1, 4, 3600, 0, MIN_DISPUTE_WINDOW_SECONDS, vec![0, 1, 1, 0]);
+    let mut ctx = new_session_with(2, 1, 1, 4, 3600, 0, MIN_DISPUTE_WINDOW_SECONDS, vec![0, 1, 1, 0]);
     ctx.approve(0).unwrap();
     ctx.unlock().unwrap();
     ctx.warp_seconds(3601);
@@ -146,14 +146,14 @@ fn a_multi_chunk_reveal_is_gated_on_every_chunk() {
 /// the paper unscorable after everyone had sat it. Refused at creation.
 #[test]
 fn initialize_rejects_an_unreachable_reveal_threshold() {
-    let res = try_new_session_v2(keys(2), 1, 3, 2);
+    let res = try_new_session(keys(2), 1, 3, 2);
     assert_error(res, DecExamError::InvalidThreshold);
 }
 
 /// Zero would mean no gate at all, which is the state this work removed.
 #[test]
 fn initialize_rejects_a_zero_reveal_threshold() {
-    let res = try_new_session_v2(keys(2), 1, 0, 2);
+    let res = try_new_session(keys(2), 1, 0, 2);
     assert_error(res, DecExamError::InvalidThreshold);
 }
 
@@ -163,7 +163,7 @@ fn initialize_rejects_a_zero_reveal_threshold() {
 #[test]
 fn initialize_rejects_duplicate_signers() {
     let dup = Keypair::new().pubkey();
-    let res = try_new_session_v2(vec![dup, Keypair::new().pubkey(), dup], 2, 2, 2);
+    let res = try_new_session(vec![dup, Keypair::new().pubkey(), dup], 2, 2, 2);
     assert_error(res, DecExamError::DuplicateSigner);
 }
 
@@ -172,7 +172,7 @@ fn initialize_rejects_duplicate_signers() {
 #[test]
 fn initialize_rejects_adjacent_duplicate_signers() {
     let dup = Keypair::new().pubkey();
-    let res = try_new_session_v2(vec![dup, dup], 1, 1, 2);
+    let res = try_new_session(vec![dup, dup], 1, 1, 2);
     assert_error(res, DecExamError::DuplicateSigner);
 }
 
@@ -180,6 +180,6 @@ fn initialize_rejects_adjacent_duplicate_signers() {
 /// is rejecting duplication rather than just any multi-signer set.
 #[test]
 fn initialize_accepts_a_distinct_signer_set() {
-    let res = try_new_session_v2(keys(3), 2, 2, 2);
+    let res = try_new_session(keys(3), 2, 2, 2);
     assert!(res.is_ok(), "a distinct 3-signer set should initialize: {res:?}");
 }

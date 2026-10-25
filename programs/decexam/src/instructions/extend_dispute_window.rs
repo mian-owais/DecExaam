@@ -30,5 +30,5 @@ pub struct ExtendDisputeWindow<'info> {
         mut,
         has_one = authority @ DecExamError::UnauthorizedSigner,
     )]
-    pub test_session: Account<'info, TestSessionV2>,
+    pub test_session: Account<'info, TestSession>,
 }

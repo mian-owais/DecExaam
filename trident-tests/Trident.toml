@@ -3,6 +3,6 @@ enabled = true
 
 
 [[fuzz.programs]]
-address = "DExzNgkZctaxHEcCFL1haLD6QLR46pic38Uq3nwpcGJc"
+address = "6AcZSp7eKWx7hB8QwTpM1MpzCutxq3qwFvkV8JKex6f8"
 program = "../target/deploy/decexam.so"
  

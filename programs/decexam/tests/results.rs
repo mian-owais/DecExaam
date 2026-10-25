@@ -7,17 +7,17 @@
 
 mod common;
 
-use common::v2::{fee_of, new_session_v2, new_session_v2_with};
+use common::{fee_of, new_session, new_session_with};
 use decexam::{
-    instructions::submit_answers_v2::AnswerEntryV2,
+    instructions::submit_answers::AnswerEntry,
     merkle::{self, ResultLeaf},
     state::{MIN_DISPUTE_WINDOW_SECONDS, UNANSWERED},
 };
 use solana_keypair::Keypair;
 use solana_signer::Signer;
 
-fn entry(question_index: u8, answer: u8) -> AnswerEntryV2 {
-    AnswerEntryV2 {
+fn entry(question_index: u8, answer: u8) -> AnswerEntry {
+    AnswerEntry {
         question_index,
         answer,
     }
@@ -27,7 +27,7 @@ fn entry(question_index: u8, answer: u8) -> AnswerEntryV2 {
 /// check the payer ends up holding what it started with, less fees.
 #[test]
 fn the_whole_cycle_returns_the_rent_to_the_payer() {
-    let mut ctx = new_session_v2(1, 1, 4, 3600, 0);
+    let mut ctx = new_session(1, 1, 4, 3600, 0);
     let candidate = ctx.new_candidate();
 
     let payer_start = ctx.balance(&ctx.payer.pubkey());
@@ -94,7 +94,7 @@ fn the_whole_cycle_returns_the_rent_to_the_payer() {
 /// to verify and nobody finds out until a student tries.
 #[test]
 fn the_published_root_matches_a_client_rebuild() {
-    let mut ctx = new_session_v2(1, 1, 3, 3600, 0);
+    let mut ctx = new_session(1, 1, 3, 3600, 0);
     let people = [(1u32, "Alice"), (2, "Bob"), (3, "Carol")];
     let mut candidates = Vec::new();
 
@@ -152,7 +152,7 @@ fn the_published_root_matches_a_client_rebuild() {
 /// candidate", not "the candidates I chose to score".
 #[test]
 fn results_cannot_be_published_with_a_student_left_out() {
-    let mut ctx = new_session_v2(1, 1, 2, 3600, 0);
+    let mut ctx = new_session(1, 1, 2, 3600, 0);
     let alice = ctx.new_candidate();
     let bob = ctx.new_candidate();
     ctx.register(&alice.pubkey(), 1, "Alice", 0).unwrap();
@@ -178,7 +178,7 @@ fn results_cannot_be_published_with_a_student_left_out() {
 
 #[test]
 fn a_candidate_cannot_be_scored_twice_or_after_publication() {
-    let mut ctx = new_session_v2(1, 1, 2, 3600, 0);
+    let mut ctx = new_session(1, 1, 2, 3600, 0);
     let alice = ctx.new_candidate();
     ctx.register(&alice.pubkey(), 1, "Alice", 0).unwrap();
     ctx.approve(0).unwrap();
@@ -200,7 +200,7 @@ fn a_candidate_cannot_be_scored_twice_or_after_publication() {
 /// supplying their own address must be refused outright.
 #[test]
 fn a_cranker_cannot_redirect_the_refund_to_themselves() {
-    let mut ctx = new_session_v2(1, 1, 2, 3600, 0);
+    let mut ctx = new_session(1, 1, 2, 3600, 0);
     let alice = ctx.new_candidate();
     ctx.register(&alice.pubkey(), 1, "Alice", 0).unwrap();
     ctx.approve(0).unwrap();
@@ -227,7 +227,7 @@ fn a_cranker_cannot_redirect_the_refund_to_themselves() {
 
 #[test]
 fn the_dispute_window_can_be_lengthened_but_never_shortened() {
-    let mut ctx = new_session_v2_with(
+    let mut ctx = new_session_with(
         1,
         1,
         1, // reveal_threshold
@@ -250,7 +250,7 @@ fn the_dispute_window_can_be_lengthened_but_never_shortened() {
 
 #[test]
 fn nothing_can_be_reclaimed_before_results_are_published() {
-    let mut ctx = new_session_v2(1, 1, 2, 3600, 0);
+    let mut ctx = new_session(1, 1, 2, 3600, 0);
     let alice = ctx.new_candidate();
     ctx.register(&alice.pubkey(), 1, "Alice", 0).unwrap();
     let cranker = ctx.new_candidate();
@@ -265,7 +265,7 @@ fn nothing_can_be_reclaimed_before_results_are_published() {
 /// fact and backfilled -- every scored paper is in it by construction.
 #[test]
 fn scoring_is_impossible_before_results_are_opened() {
-    let mut ctx = new_session_v2(1, 1, 2, 3600, 0);
+    let mut ctx = new_session(1, 1, 2, 3600, 0);
     let alice = ctx.new_candidate();
     ctx.register(&alice.pubkey(), 1, "Alice", 0).unwrap();
     ctx.approve(0).unwrap();
@@ -283,7 +283,7 @@ fn scoring_is_impossible_before_results_are_opened() {
 /// not a hundred. The instruction is small enough to batch.
 #[test]
 fn ten_candidates_reclaim_in_one_transaction() {
-    let mut ctx = new_session_v2(1, 1, 2, 3600, 0);
+    let mut ctx = new_session(1, 1, 2, 3600, 0);
     let mut candidates = Vec::new();
     for roll in 1..=10u32 {
         let kp = ctx.new_candidate();
@@ -338,7 +338,7 @@ fn the_reference_root_agrees_at_a_realistic_cohort_size() {
 }
 
 /// Compute units for the instructions most at risk from a size-tuned
-/// build. `score_submission_v2` is the one to watch: it hashes a leaf
+/// build. `score_submission` is the one to watch: it hashes a leaf
 /// and walks the Merkle frontier, so it is the only v2 instruction whose
 /// cost grows with anything.
 ///
@@ -348,27 +348,27 @@ fn the_reference_root_agrees_at_a_realistic_cohort_size() {
 #[test]
 #[ignore = "prints compute units; run with --ignored --nocapture"]
 fn compute_units() {
-    let mut ctx = new_session_v2(1, 1, 120, 3600, 0);
+    let mut ctx = new_session(1, 1, 120, 3600, 0);
     let alice = ctx.new_candidate();
     let reg = ctx.register(&alice.pubkey(), 1, "Alice", 0);
-    println!("CU register_student_v2   {}", cu(&reg));
+    println!("CU register_student   {}", cu(&reg));
 
     ctx.approve(0).unwrap();
     ctx.unlock().unwrap();
-    let entries: Vec<AnswerEntryV2> = (0..120u8).map(|i| entry(i, i % 4)).collect();
+    let entries: Vec<AnswerEntry> = (0..120u8).map(|i| entry(i, i % 4)).collect();
     let ans = ctx.answer(&alice, entries);
-    println!("CU submit_answers_v2 x120 {}", cu(&ans));
+    println!("CU submit_answers x120 {}", cu(&ans));
 
     ctx.warp_seconds(3601);
     ctx.end_test().unwrap();
     let key = ctx.answer_key.clone();
     let rev = ctx.reveal_key_chunk(0, key);
-    println!("CU reveal_answer_key_v2   {}", cu(&rev));
+    println!("CU reveal_answer_key   {}", cu(&rev));
 
     let open = ctx.open_results();
     println!("CU open_results           {}", cu(&open));
     let score = ctx.score(&alice.pubkey(), 1);
-    println!("CU score_submission_v2    {}", cu(&score));
+    println!("CU score_submission    {}", cu(&score));
     let pubres = ctx.publish_results();
     println!("CU publish_results        {}", cu(&pubres));
 

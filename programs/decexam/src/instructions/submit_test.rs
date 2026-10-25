@@ -3,11 +3,8 @@ use anchor_lang::prelude::*;
 use crate::errors::DecExamError;
 use crate::state::*;
 
-/// Candidate explicitly finalizes their submission before the exam window
-/// closes on its own. Locking is immediate and irreversible: no further
-/// `submit_answers` calls will succeed for this submission afterwards.
-/// Works even if the candidate never answered anything (an all-blank
-/// submission just scores zero).
+/// Candidate ends their own attempt early. Once locked the paper is
+/// final, even if the window is still open.
 pub fn handler(ctx: Context<SubmitTest>) -> Result<()> {
     let test_session = &ctx.accounts.test_session;
     require!(
@@ -16,37 +13,24 @@ pub fn handler(ctx: Context<SubmitTest>) -> Result<()> {
     );
 
     let submission = &mut ctx.accounts.submission;
-    submission.init_if_fresh(
-        ctx.accounts.candidate.key(),
-        test_session.key(),
-        test_session.question_count,
-        ctx.bumps.submission,
-    );
     require!(!submission.locked, DecExamError::AlreadyLocked);
-
     submission.locked = true;
+
     Ok(())
 }
 
 #[derive(Accounts)]
 pub struct SubmitTest<'info> {
-    #[account(mut)]
     pub candidate: Signer<'info>,
 
     pub test_session: Account<'info, TestSession>,
 
-    // Same dynamic sizing as SubmitAnswers -- see the comment there. A
-    // candidate can call submit_test first (e.g. to lock in an all-blank
-    // submission without ever answering), so this init_if_needed needs the
-    // identical space expression.
     #[account(
-        init_if_needed,
-        payer = candidate,
-        space = CandidateSubmission::space_for(test_session.question_count, test_session.answer_byte_cap),
+        mut,
+        has_one = test_session,
+        has_one = candidate,
         seeds = [b"submission", test_session.key().as_ref(), candidate.key().as_ref()],
-        bump
+        bump = submission.bump,
     )]
     pub submission: Account<'info, CandidateSubmission>,
-
-    pub system_program: Program<'info, System>,
 }

@@ -1,409 +1,129 @@
+//! Each guard on the exam lifecycle, asserted by its specific error code
+//! rather than "it failed" -- a rejection test that accepts any failure
+//! passes just as happily against a stale binary.
+
 mod common;
 
-use common::assert_error;
-use decexam::errors::DecExamError;
-use decexam::state::QuestionAnswerKey;
+use common::{assert_error, new_session, Ctx};
+use decexam::{errors::DecExamError, instructions::submit_answers::AnswerEntry};
+use solana_keypair::Keypair;
 use solana_signer::Signer;
 
-#[test]
-fn register_student_rejects_non_authority() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    let outsider = ctx.new_candidate();
-    let res = ctx.register_student_as(&outsider, 1, "Alice");
-    assert_error(res, DecExamError::UnauthorizedSigner);
+const FUND: u64 = 2_000_000;
+
+fn entry(question_index: u8, answer: u8) -> AnswerEntry {
+    AnswerEntry { question_index, answer }
+}
+
+/// A session with one registered, unlocked-and-ready candidate.
+fn unlocked(question_count: u8, duration: i64) -> (Ctx, Keypair) {
+    let mut ctx = new_session(3, 2, question_count, duration, 0);
+    let candidate = ctx.new_candidate();
+    ctx.register(&candidate.pubkey(), 1, "Alice", FUND).unwrap();
+    ctx.approve(0).unwrap();
+    ctx.approve(1).unwrap();
+    ctx.unlock().unwrap();
+    (ctx, candidate)
 }
 
 #[test]
-fn register_student_rejects_duplicate_roll_number() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    let res = ctx.register_student(1, "Alice");
-    assert!(res.is_ok());
-    // Different CNIC, same roll number -- isolates the failure to the roll
-    // number collision, not a CNIC collision.
-    let res = ctx.register_student(1, "Bob");
+fn registering_twice_at_one_roll_number_is_rejected_and_changes_nothing() {
+    let mut ctx = new_session(3, 2, 1, 60, 0);
+    let a = ctx.new_candidate();
+    let b = ctx.new_candidate();
+    ctx.register(&a.pubkey(), 1, "Alice", FUND).unwrap();
+    let res = ctx.register(&b.pubkey(), 1, "Bob", FUND);
     assert!(res.is_err(), "duplicate roll number should be rejected: {res:?}");
-    // Original registration must be untouched.
     assert_eq!(ctx.registration(1).name, "Alice");
 }
 
 #[test]
-fn register_student_rejects_after_test_ended() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    ctx.unlock_fully();
-    ctx.end_test_after_window();
-    let res = ctx.register_student(1, "Alice");
+fn registration_is_closed_once_the_test_has_ended() {
+    let mut ctx = new_session(3, 2, 1, 60, 0);
+    ctx.approve(0).unwrap();
+    ctx.approve(1).unwrap();
+    ctx.unlock().unwrap();
+    ctx.warp_seconds(61);
+    ctx.end_test().unwrap();
+    let late = ctx.new_candidate();
+    let res = ctx.register(&late.pubkey(), 1, "Late", FUND);
     assert_error(res, DecExamError::RegistrationClosed);
 }
 
 #[test]
-fn approve_unlock_rejects_unauthorized_signer() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    let outsider = ctx.new_candidate();
-    let res = ctx.approve_unlock_as(&outsider);
-    assert_error(res, DecExamError::UnauthorizedSigner);
+fn funding_above_the_cap_is_rejected() {
+    let mut ctx = new_session(3, 2, 1, 60, 0);
+    let c = ctx.new_candidate();
+    let res = ctx.register(&c.pubkey(), 1, "Alice", 10_000_001);
+    assert_error(res, DecExamError::FundingTooLarge);
 }
 
 #[test]
-fn approve_unlock_rejects_double_approval() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    let res = ctx.approve(0);
-    assert!(res.is_ok());
-    let res = ctx.approve(0);
-    assert_error(res, DecExamError::AlreadyApproved);
+fn a_signer_cannot_approve_the_unlock_twice() {
+    let mut ctx = new_session(3, 2, 1, 60, 0);
+    ctx.approve(0).unwrap();
+    assert_error(ctx.approve(0), DecExamError::AlreadyApproved);
 }
 
 #[test]
-fn unlock_session_rejects_before_threshold_met() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    let res = ctx.approve(0); // only 1 of 2 required
-    assert!(res.is_ok());
-    let res = ctx.unlock();
-    assert_error(res, DecExamError::UnlockConditionsNotMet);
+fn unlock_needs_the_signer_threshold() {
+    let mut ctx = new_session(3, 2, 1, 60, 0);
+    ctx.approve(0).unwrap(); // 1 of 2
+    assert_error(ctx.unlock(), DecExamError::UnlockConditionsNotMet);
 }
 
 #[test]
-fn unlock_session_rejects_before_start_time() {
-    let mut ctx = common::new_session(3, 2, 1, 60, /* start_offset */ 1_000);
+fn unlock_waits_for_the_start_time() {
+    let mut ctx = new_session(3, 2, 1, 60, /* start_offset */ 1_000);
     ctx.approve(0).unwrap();
     ctx.approve(1).unwrap();
-    let res = ctx.unlock();
-    assert_error(res, DecExamError::UnlockConditionsNotMet);
+    assert_error(ctx.unlock(), DecExamError::UnlockConditionsNotMet);
 }
 
 #[test]
-fn unlock_session_rejects_double_unlock() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    ctx.unlock_fully();
-    let res = ctx.unlock();
-    assert_error(res, DecExamError::AlreadyUnlocked);
+fn a_session_cannot_be_unlocked_twice() {
+    let (mut ctx, _) = unlocked(1, 60);
+    assert_error(ctx.unlock(), DecExamError::AlreadyUnlocked);
 }
 
 #[test]
-fn submit_answer_rejects_before_unlock() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    let candidate = ctx.new_candidate();
-    let res = ctx.submit_answer(&candidate, 0, vec![1]);
-    assert_error(res, DecExamError::SessionNotUnlocked);
+fn answers_are_refused_before_unlock() {
+    let mut ctx = new_session(3, 2, 1, 60, 0);
+    let c = ctx.new_candidate();
+    ctx.register(&c.pubkey(), 1, "Alice", FUND).unwrap();
+    assert_error(ctx.answer(&c, vec![entry(0, 1)]), DecExamError::SessionNotUnlocked);
 }
 
 #[test]
-fn submit_answer_rejects_out_of_range_question_index() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    ctx.unlock_fully();
-    let candidate = ctx.new_candidate();
-    let res = ctx.submit_answer(&candidate, 1, vec![0]); // only question 0 exists
-    assert_error(res, DecExamError::WrongQuestionIndex);
+fn an_out_of_range_question_index_is_rejected() {
+    let (mut ctx, c) = unlocked(1, 60);
+    assert_error(ctx.answer(&c, vec![entry(1, 0)]), DecExamError::WrongQuestionIndex);
 }
 
 #[test]
-fn submit_answer_rejects_answer_too_long() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    ctx.unlock_fully();
-    let candidate = ctx.new_candidate();
-    let res = ctx.submit_answer(&candidate, 0, vec![0u8; 25]); // MAX_ANSWER_BYTES = 24
-    assert_error(res, DecExamError::AnswerTooLong);
-}
-
-#[test]
-fn submit_answer_rejects_after_window_expires() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    ctx.unlock_fully();
+fn answers_are_refused_after_the_window_closes() {
+    let (mut ctx, c) = unlocked(1, 60);
     ctx.warp_seconds(61);
-    let candidate = ctx.new_candidate();
-    let res = ctx.submit_answer(&candidate, 0, vec![1]);
-    assert_error(res, DecExamError::ExamWindowClosed);
+    assert_error(ctx.answer(&c, vec![entry(0, 1)]), DecExamError::ExamWindowClosed);
 }
 
 #[test]
-fn submit_answer_rejects_after_lock() {
-    let mut ctx = common::new_session(3, 2, 2, 60, 0);
-    ctx.unlock_fully();
-    let candidate = ctx.new_candidate();
-    ctx.submit_answer(&candidate, 0, vec![1]).unwrap();
-    ctx.submit_test(&candidate).unwrap();
-    let res = ctx.submit_answer(&candidate, 1, vec![0]);
-    assert_error(res, DecExamError::SubmissionLocked);
+fn answers_are_refused_after_the_submission_locks() {
+    let (mut ctx, c) = unlocked(2, 60);
+    ctx.answer(&c, vec![entry(0, 1)]).unwrap();
+    ctx.submit_test(&c).unwrap();
+    assert_error(ctx.answer(&c, vec![entry(1, 0)]), DecExamError::SubmissionLocked);
 }
 
 #[test]
-fn submit_test_rejects_double_lock() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    ctx.unlock_fully();
-    let candidate = ctx.new_candidate();
-    ctx.submit_test(&candidate).unwrap();
-    let res = ctx.submit_test(&candidate);
-    assert_error(res, DecExamError::AlreadyLocked);
+fn a_submission_cannot_be_locked_twice() {
+    let (mut ctx, c) = unlocked(1, 60);
+    ctx.submit_test(&c).unwrap();
+    assert_error(ctx.submit_test(&c), DecExamError::AlreadyLocked);
 }
 
 #[test]
-fn end_test_rejects_before_unlock() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    let res = ctx.end_test();
-    assert_error(res, DecExamError::SessionNotUnlocked);
-}
-
-#[test]
-fn end_test_rejects_before_window_elapsed() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    ctx.unlock_fully();
-    let res = ctx.end_test();
-    assert_error(res, DecExamError::ExamWindowStillOpen);
-}
-
-#[test]
-fn reveal_answer_key_rejects_before_test_ended() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    ctx.unlock_fully();
-    let res = ctx.reveal_key();
-    assert_error(res, DecExamError::TestNotEnded);
-}
-
-#[test]
-fn reveal_answer_key_rejects_non_authority() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    ctx.unlock_fully();
-    ctx.end_test_after_window();
-    let impostor = ctx.new_candidate();
-    let table = ctx.answer_key_table.clone();
-    let salt = ctx.salt;
-    let res = ctx.reveal_key_chunk_as(&impostor, 0, table, salt);
-    assert_error(res, DecExamError::UnauthorizedSigner);
-}
-
-#[test]
-fn reveal_answer_key_rejects_wrong_table() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    ctx.unlock_fully();
-    ctx.end_test_after_window();
-
-    let wrong_table = vec![QuestionAnswerKey {
-        accepted: vec![vec![0u8]],
-    }];
-    let res = ctx.reveal_key_chunk(0, wrong_table, ctx.salt);
-    assert_error(res, DecExamError::AnswerKeyMismatch);
-}
-
-#[test]
-fn reveal_answer_key_rejects_wrong_start_index() {
-    let mut ctx = common::new_session(3, 2, 2, 60, 0);
-    ctx.unlock_fully();
-    ctx.end_test_after_window();
-
-    let table = ctx.answer_key_table.clone();
-    let salt = ctx.salt;
-    // First chunk should start at 0, not 1.
-    let res = ctx.reveal_key_chunk(1, table[0..1].to_vec(), salt);
-    assert_error(res, DecExamError::InvalidChunk);
-}
-
-#[test]
-fn reveal_answer_key_rejects_chunk_overflow() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    ctx.unlock_fully();
-    ctx.end_test_after_window();
-
-    let table = ctx.answer_key_table.clone();
-    let salt = ctx.salt;
-    let mut oversized = table.clone();
-    oversized.push(table[0].clone()); // question_count is 1, this chunk has 2 entries
-    let res = ctx.reveal_key_chunk(0, oversized, salt);
-    assert_error(res, DecExamError::TooManyAnswerKeyEntries);
-}
-
-#[test]
-fn score_submission_rejects_before_key_revealed() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    ctx.unlock_fully();
-    let candidate = ctx.new_candidate();
-    ctx.submit_answer(&candidate, 0, vec![1]).unwrap();
-
-    let res = ctx.score(&candidate.pubkey());
-    assert_error(res, DecExamError::KeyNotRevealed);
-}
-
-#[test]
-fn score_submission_rejects_double_scoring() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    ctx.unlock_fully();
-    let candidate = ctx.new_candidate();
-    ctx.submit_answer(&candidate, 0, vec![1]).unwrap();
-    ctx.end_test_after_window();
-    ctx.reveal_key().unwrap();
-
-    let res = ctx.score(&candidate.pubkey());
-    assert!(res.is_ok());
-    let res = ctx.score(&candidate.pubkey());
-    assert_error(res, DecExamError::AlreadyScored);
-}
-
-#[test]
-fn issue_certificate_rejects_before_scored() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    ctx.unlock_fully();
-    let candidate = ctx.new_candidate();
-    ctx.submit_answer(&candidate, 0, vec![1]).unwrap();
-    ctx.end_test_after_window();
-    ctx.reveal_key().unwrap();
-    // Never scored.
-    let res = ctx.issue_certificate(&candidate.pubkey());
-    assert_error(res, DecExamError::NotScored);
-}
-
-#[test]
-fn issue_certificate_rejects_non_authority() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    ctx.unlock_fully();
-    let candidate = ctx.new_candidate();
-    ctx.submit_answer(&candidate, 0, vec![1]).unwrap();
-    ctx.end_test_after_window();
-    ctx.reveal_key().unwrap();
-    ctx.score(&candidate.pubkey()).unwrap();
-
-    let impostor = ctx.new_candidate();
-    let res = ctx.issue_certificate_as(&impostor, &candidate.pubkey());
-    assert_error(res, DecExamError::UnauthorizedSigner);
-}
-
-#[test]
-fn issue_certificate_rejects_double_issuance() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    ctx.unlock_fully();
-    let candidate = ctx.new_candidate();
-    ctx.submit_answer(&candidate, 0, vec![1]).unwrap();
-    ctx.end_test_after_window();
-    ctx.reveal_key().unwrap();
-    ctx.score(&candidate.pubkey()).unwrap();
-
-    let res = ctx.issue_certificate(&candidate.pubkey());
-    assert!(res.is_ok(), "first issuance should succeed: {res:?}");
-    let res = ctx.issue_certificate(&candidate.pubkey());
-    assert!(res.is_err(), "duplicate issuance should be rejected: {res:?}");
-    // Original certificate must be untouched.
-    assert_eq!(ctx.certificate(&candidate.pubkey()).score, 1);
-}
-
-#[test]
-fn reveal_content_key_rejects_before_unlock() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    let res = ctx.reveal_content_key();
-    assert_error(res, DecExamError::ContentKeyNotUnlocked);
-}
-
-#[test]
-fn reveal_content_key_rejects_wrong_key() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    ctx.unlock_fully();
-    let authority = ctx.authority.insecure_clone();
-    let res = ctx.reveal_content_key_as(&authority, [0u8; 32]);
-    assert_error(res, DecExamError::ContentKeyMismatch);
-}
-
-#[test]
-fn reveal_content_key_rejects_double_reveal() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    ctx.unlock_fully();
-    let res = ctx.reveal_content_key();
-    assert!(res.is_ok());
-    let res = ctx.reveal_content_key();
-    assert_error(res, DecExamError::ContentKeyAlreadyRevealed);
-}
-
-#[test]
-fn reveal_content_key_rejects_non_authority() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    ctx.unlock_fully();
-    let impostor = ctx.new_candidate();
-    let content_key = ctx.content_key;
-    let res = ctx.reveal_content_key_as(&impostor, content_key);
-    assert_error(res, DecExamError::UnauthorizedSigner);
-}
-
-#[test]
-fn approve_reveal_rejects_before_test_ended() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    ctx.unlock_fully();
-    let res = ctx.approve_reveal(0);
-    assert_error(res, DecExamError::TestNotEnded);
-}
-
-#[test]
-fn approve_reveal_rejects_unauthorized_signer() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    ctx.unlock_fully();
-    ctx.end_test_after_window();
-    let outsider = ctx.new_candidate();
-    let res = ctx.approve_reveal_as(&outsider);
-    assert_error(res, DecExamError::UnauthorizedSigner);
-}
-
-#[test]
-fn approve_reveal_rejects_double_approval() {
-    let mut ctx = common::new_session(3, 2, 1, 60, 0);
-    ctx.unlock_fully();
-    ctx.end_test_after_window();
-    let res = ctx.approve_reveal(0);
-    assert!(res.is_ok());
-    let res = ctx.approve_reveal(0);
-    assert_error(res, DecExamError::AlreadyApproved);
-}
-
-// reveal_answer_key no longer has a reveal_approvals threshold to reject on
-// (multi-sig only ever gates unlock_session) -- see
-// happy_path.rs::reveal_answer_key_succeeds_without_reveal_approvals for the
-// corresponding success-case coverage.
-
-/// v1 funding was unbounded, so a client bug or a compromised bundle
-/// could drain the authority's wallet one registration at a time -- and
-/// the app batches ten registrations behind a single wallet prompt that
-/// does not itemise per-student lamports, so it would have looked
-/// ordinary. The cap is deliberately looser than v2's 10,000,000: a v1
-/// student pays their own submission rent, so their legitimate worst case
-/// is already above that figure.
-#[test]
-fn register_student_rejects_funding_above_the_v1_cap() {
-    use decexam::instructions::register_student::MAX_STUDENT_FUND_LAMPORTS_V1;
-    use solana_keypair::Keypair;
-    use solana_signer::Signer;
-
-    let mut ctx = common::new_session(1, 1, 1, 3600, 0);
-    let authority = ctx.authority.insecure_clone();
-
-    let res = ctx.register_student_as_with_funding(
-        &authority,
-        1,
-        "Over Cap",
-        Keypair::new().pubkey(),
-        MAX_STUDENT_FUND_LAMPORTS_V1 + 1,
-    );
-    assert_error(res, DecExamError::FundingTooLarge);
-
-    // Exactly at the cap is allowed -- the bound is inclusive, and a test
-    // that only checks the rejection would not catch an off-by-one that
-    // refused every legitimate registration.
-    let res = ctx.register_student_as_with_funding(
-        &authority,
-        2,
-        "At Cap",
-        Keypair::new().pubkey(),
-        MAX_STUDENT_FUND_LAMPORTS_V1,
-    );
-    assert!(res.is_ok(), "funding exactly at the cap should be allowed: {res:?}");
-}
-
-#[test]
-fn initialize_rejects_invalid_threshold() {
-    let res = common::try_new_session_with_invalid_params(
-        /* threshold */ 0,
-        /* question_count */ 1,
-    );
-    assert_error(res, DecExamError::InvalidThreshold);
-}
-
-#[test]
-fn initialize_rejects_zero_questions() {
-    let res = common::try_new_session_with_invalid_params(
-        /* threshold */ 1,
-        /* question_count */ 0,
-    );
-    assert_error(res, DecExamError::InvalidQuestionCount);
+fn the_test_cannot_end_while_the_window_is_open() {
+    let (mut ctx, _) = unlocked(1, 60);
+    assert_error(ctx.end_test(), DecExamError::ExamWindowStillOpen);
 }

@@ -4,43 +4,23 @@ use crate::errors::DecExamError;
 use crate::events::StudentRegistered;
 use crate::state::*;
 
-/// Authority registers a student ahead of the exam, allotting them a
-/// unique roll number. The PDA is seeded on `roll_number`, so `init` alone
-/// enforces uniqueness -- a duplicate roll number simply fails to create,
-/// no extra check needed.
-///
-/// A student is identified by `(test_session, roll_number)` and nothing
-/// else -- the same pair the exam keypair has always been derived from.
-/// An earlier version also took a hash of a government ID and created a
-/// marker PDA to make that ID unique within the session; both are gone.
-///
-/// Also funds the student's derived exam keypair (`candidate` below) with
-/// `fund_lamports`, straight from `authority`, in this same instruction --
-/// folding what used to be a separate System Program transfer instruction
-/// (see fundingConfig.ts/RegisterStudents.tsx) into this one, so
-/// registering and funding a student is one instruction, not two. That
-/// doubles how many students fit in a single batched transaction
-/// (sendInBatches' default batchSize=10) compared to needing a
-/// register-then-transfer pair per student. `fund_lamports = 0` is a valid,
-/// harmless no-op transfer, for a caller that wants to register without
-/// funding.
-/// Ceiling on what one v1 student may be funded with, so a client bug or
-/// a mistyped amount cannot drain the authority's wallet one registration
-/// at a time. v1 had no bound at all: the app batches ten registrations
-/// into a single wallet prompt that does not itemise per-student lamports,
-/// so a compromised bundle could have emptied a creator's balance behind
-/// one approval that looked ordinary.
-///
-/// Deliberately looser than v2's `MAX_STUDENT_FUND_LAMPORTS`
-/// (10,000,000). A v1 student pays their own `CandidateSubmission` rent,
-/// so their legitimate worst case is 12,753,680 lamports -- already over
-/// v2's cap -- and the app currently passes a flat 60,000,000. Reusing
-/// v2's figure here would reject every real v1 registration. 0.1 SOL
-/// bounds the damage to a little above the largest honest amount while
-/// leaving current behaviour untouched; the point is to make the loss
-/// bounded, not tight.
-pub const MAX_STUDENT_FUND_LAMPORTS_V1: u64 = 100_000_000;
+/// Hard ceiling on what one student may be funded with, so a client bug
+/// or a mistyped amount cannot drain a sponsor's treasury one
+/// registration at a time. The real figure comes from
+/// `studentFundingLamports` and is an order of magnitude below this.
+pub const MAX_STUDENT_FUND_LAMPORTS: u64 = 10_000_000;
 
+/// Registers a student and creates their submission account up front.
+///
+/// v1 created the submission lazily, on the student's first answer, with
+/// `init_if_needed, payer = candidate` -- so every student's wallet had
+/// to be funded with its rent before the exam, and an underfunded wallet
+/// failed in the worst way available: the RPC accepts the transaction and
+/// it is then simply never processed, which is indistinguishable from an
+/// expiry, mid-exam, with no way to recover. Creating it here moves that
+/// rent to the payer, leaves the student needing fees alone, and gives
+/// the session an exact `submissions_count` that `publish_results` can
+/// later require the results root to cover.
 pub fn handler(
     ctx: Context<RegisterStudent>,
     roll_number: u32,
@@ -52,12 +32,9 @@ pub fn handler(
         test_session.status == TestStatus::Created || test_session.status == TestStatus::Unlocked,
         DecExamError::RegistrationClosed
     );
+    require!(name.len() <= MAX_STUDENT_NAME_LEN, DecExamError::NameTooLong);
     require!(
-        name.len() <= MAX_STUDENT_NAME_LEN,
-        DecExamError::NameTooLong
-    );
-    require!(
-        fund_lamports <= MAX_STUDENT_FUND_LAMPORTS_V1,
+        fund_lamports <= MAX_STUDENT_FUND_LAMPORTS,
         DecExamError::FundingTooLarge
     );
 
@@ -67,18 +44,40 @@ pub fn handler(
     registration.name = name;
     registration.bump = ctx.bumps.registration;
 
+    let question_count = test_session.question_count;
+    let submission = &mut ctx.accounts.submission;
+    submission.layout_version = 2;
+    submission.candidate = ctx.accounts.candidate.key();
+    submission.test_session = test_session.key();
+    submission.roll_number = roll_number;
+    // Both accounts were paid for by `payer`, which is the session's
+    // recorded `rent_payer`, so one discriminant covers the pair.
+    submission.rent_payer_kind = RentPayerKind::Sponsor;
+    submission.answers = vec![UNANSWERED; question_count as usize];
+    submission.timestamps = vec![0u16; question_count as usize];
+    submission.locked = false;
+    submission.score = 0;
+    submission.scored = false;
+    submission.bump = ctx.bumps.submission;
+
     if fund_lamports > 0 {
         anchor_lang::system_program::transfer(
             CpiContext::new(
                 ctx.accounts.system_program.key(),
                 anchor_lang::system_program::Transfer {
-                    from: ctx.accounts.authority.to_account_info(),
+                    from: ctx.accounts.payer.to_account_info(),
                     to: ctx.accounts.candidate.to_account_info(),
                 },
             ),
             fund_lamports,
         )?;
     }
+
+    let test_session = &mut ctx.accounts.test_session;
+    // Saturating rather than checked: `submissions_count` is a u16 and
+    // MAX_QUESTIONS-sized exams cap out far below it, but a saturating
+    // add can never panic a registration that is otherwise valid.
+    test_session.submissions_count = test_session.submissions_count.saturating_add(1);
 
     emit!(StudentRegistered {
         test_session: test_session.key(),
@@ -93,30 +92,44 @@ pub fn handler(
 #[derive(Accounts)]
 #[instruction(roll_number: u32, name: String)]
 pub struct RegisterStudent<'info> {
-    #[account(mut)]
     pub authority: Signer<'info>,
 
+    /// Must be the address the session recorded at creation, so the rent
+    /// these two accounts hold is refundable to exactly one known party.
+    #[account(mut, address = test_session.rent_payer @ DecExamError::UnauthorizedSigner)]
+    pub payer: Signer<'info>,
+
     #[account(
+        mut,
         has_one = authority @ DecExamError::UnauthorizedSigner,
     )]
     pub test_session: Account<'info, TestSession>,
 
-    // Sized to this student's actual name length, not MAX_STUDENT_NAME_LEN.
+    /// Shares v1's `roster` seeds and layout -- the registration account
+    /// did not need to change, and reusing it keeps roll-number lookups
+    /// identical across both versions.
     #[account(
         init,
-        payer = authority,
+        payer = payer,
         space = StudentRegistration::space_for(name.len()),
         seeds = [b"roster", test_session.key().as_ref(), &roll_number.to_le_bytes()],
         bump
     )]
     pub registration: Account<'info, StudentRegistration>,
 
+    #[account(
+        init,
+        payer = payer,
+        space = CandidateSubmission::space_for(test_session.question_count),
+        seeds = [b"submission", test_session.key().as_ref(), candidate.key().as_ref()],
+        bump
+    )]
+    pub submission: Account<'info, CandidateSubmission>,
+
     /// The student's derived exam keypair (rollNumber.ts's
-    /// deriveStudentKeypair) -- no on-chain state of its own, just a
-    /// System-owned address that receives `fund_lamports`. Not a PDA of
-    /// this program, so it can't be constrained by seeds here; the client
-    /// is trusted to pass the right address the same way it's already
-    /// trusted for `name`.
+    /// `deriveStudentKeypair`). Not a PDA of this program, so it cannot be
+    /// constrained by seeds; the client is trusted to pass the right
+    /// address, exactly as v1 already trusts it for `name`.
     #[account(mut)]
     pub candidate: SystemAccount<'info>,
 

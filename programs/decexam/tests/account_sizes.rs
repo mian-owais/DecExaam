@@ -11,7 +11,7 @@
 
 use anchor_lang::{AnchorSerialize, Discriminator, Space};
 use decexam::state::{
-    CandidateSubmissionV2, RentPayerKind, TestSessionV2, TestStatus, MAX_QUESTIONS,
+    CandidateSubmission, RentPayerKind, TestSession, TestStatus, MAX_QUESTIONS,
     MAX_SESSION_NAME_LEN, MAX_SIGNERS, MAX_URI_LEN,
 };
 use solana_program::pubkey::Pubkey;
@@ -23,8 +23,8 @@ use solana_program::pubkey::Pubkey;
 /// ceiling gets set ten thousand times too high.
 const MAX_PERMITTED_DATA_INCREASE: usize = 10_240;
 
-fn session_with(num_signers: usize, question_count: u8, name_len: usize, uri_len: usize) -> TestSessionV2 {
-    TestSessionV2 {
+fn session_with(num_signers: usize, question_count: u8, name_len: usize, uri_len: usize) -> TestSession {
+    TestSession {
         layout_version: 2,
         authority: Pubkey::new_unique(),
         rent_payer: Pubkey::new_unique(),
@@ -45,7 +45,7 @@ fn session_with(num_signers: usize, question_count: u8, name_len: usize, uri_len
         content_key_revealed: false,
         answer_key_commitment: [0u8; 32],
         // Sized as it will be once fully revealed: that is the state the
-        // account has to hold, and `reveal_answer_key_v2` cannot realloc.
+        // account has to hold, and `reveal_answer_key` cannot realloc.
         revealed_answer_key: vec![0u8; question_count as usize],
         key_revealed: false,
         salt: [0u8; 32],
@@ -59,9 +59,9 @@ fn session_with(num_signers: usize, question_count: u8, name_len: usize, uri_len
     }
 }
 
-fn submission_with(question_count: u8) -> CandidateSubmissionV2 {
+fn submission_with(question_count: u8) -> CandidateSubmission {
     let q = question_count as usize;
-    CandidateSubmissionV2 {
+    CandidateSubmission {
         layout_version: 2,
         candidate: Pubkey::new_unique(),
         test_session: Pubkey::new_unique(),
@@ -84,9 +84,9 @@ fn session_space_matches_what_borsh_writes() {
                 let account = session_with(signers, questions, name, uri);
                 let mut serialized = Vec::new();
                 account.serialize(&mut serialized).expect("serialize");
-                let expected = TestSessionV2::DISCRIMINATOR.len() + serialized.len();
+                let expected = TestSession::DISCRIMINATOR.len() + serialized.len();
                 assert_eq!(
-                    TestSessionV2::space_for(signers, questions, name, uri),
+                    TestSession::space_for(signers, questions, name, uri),
                     expected,
                     "space_for({signers}, {questions}, {name}, {uri}) disagrees with Borsh"
                 );
@@ -101,9 +101,9 @@ fn submission_space_matches_what_borsh_writes() {
         let account = submission_with(questions);
         let mut serialized = Vec::new();
         account.serialize(&mut serialized).expect("serialize");
-        let expected = CandidateSubmissionV2::DISCRIMINATOR.len() + serialized.len();
+        let expected = CandidateSubmission::DISCRIMINATOR.len() + serialized.len();
         assert_eq!(
-            CandidateSubmissionV2::space_for(questions),
+            CandidateSubmission::space_for(questions),
             expected,
             "space_for({questions}) disagrees with Borsh"
         );
@@ -116,52 +116,25 @@ fn submission_space_matches_what_borsh_writes() {
 /// The session figure went 649 -> 651 when `reveal_threshold` and
 /// `reveal_approval_bitmap` were added to gate the answer-key reveal. Two
 /// bytes on one permanent account per exam; the student-facing
-/// `CandidateSubmissionV2` numbers, which are the ones multiplied by the
+/// `CandidateSubmission` numbers, which are the ones multiplied by the
 /// roster size, did not move. `rentEstimate.ts`'s `testSessionV2Size`
 /// mirrors this and had to change with it.
 #[test]
-fn v2_sizes_are_the_ones_the_cost_model_assumes() {
-    assert_eq!(CandidateSubmissionV2::space_for(120), 450);
-    assert_eq!(CandidateSubmissionV2::space_for(30), 180);
-    assert_eq!(TestSessionV2::space_for(3, 120, 40, 72), 651);
-}
-
-/// From one question up, not from zero.
-///
-/// v1's submission is `85 + 9q` and v2's is `90 + 3q`: the six extra
-/// fixed bytes -- `layout_version`, `roll_number` and `rent_payer_kind`
-/// -- make v2 five bytes larger on an exam with no questions, and win
-/// back six bytes on every question after the first. A zero-question
-/// exam is not a thing anyone can create, so the crossover is at the
-/// smallest real exam there is.
-#[test]
-fn v2_beats_v1_at_every_real_question_count() {
-    use decexam::state::{CandidateSubmission, TestSession};
-    assert!(
-        CandidateSubmissionV2::space_for(0) > CandidateSubmission::space_for(0, 1),
-        "if this ever flips, the comment above is wrong and the loop should start at 0"
-    );
-    for questions in 1u8..=120 {
-        assert!(
-            CandidateSubmissionV2::space_for(questions) < CandidateSubmission::space_for(questions, 1),
-            "submission v2 should be smaller at q={questions}"
-        );
-        assert!(
-            TestSessionV2::space_for(3, questions, 40, 72) < TestSession::space_for(3, questions, 1, 40, 72),
-            "session v2 should be smaller at q={questions}"
-        );
-    }
+fn sizes_are_the_ones_the_cost_model_assumes() {
+    assert_eq!(CandidateSubmission::space_for(120), 450);
+    assert_eq!(CandidateSubmission::space_for(30), 180);
+    assert_eq!(TestSession::space_for(3, 120, 40, 72), 651);
 }
 
 #[test]
 fn worst_case_stays_under_the_cpi_limit() {
-    let session = TestSessionV2::space_for(
+    let session = TestSession::space_for(
         MAX_SIGNERS,
         MAX_QUESTIONS as u8,
         MAX_SESSION_NAME_LEN,
         MAX_URI_LEN,
     );
-    let submission = CandidateSubmissionV2::space_for(MAX_QUESTIONS as u8);
+    let submission = CandidateSubmission::space_for(MAX_QUESTIONS as u8);
     assert!(
         session < MAX_PERMITTED_DATA_INCREASE,
         "worst-case session is {session} bytes"
@@ -178,12 +151,12 @@ fn worst_case_stays_under_the_cpi_limit() {
 #[test]
 fn space_for_at_maximum_matches_init_space() {
     assert_eq!(
-        TestSessionV2::space_for(MAX_SIGNERS, MAX_QUESTIONS as u8, MAX_SESSION_NAME_LEN, MAX_URI_LEN),
-        8 + TestSessionV2::INIT_SPACE
+        TestSession::space_for(MAX_SIGNERS, MAX_QUESTIONS as u8, MAX_SESSION_NAME_LEN, MAX_URI_LEN),
+        8 + TestSession::INIT_SPACE
     );
     assert_eq!(
-        CandidateSubmissionV2::space_for(MAX_QUESTIONS as u8),
-        8 + CandidateSubmissionV2::INIT_SPACE
+        CandidateSubmission::space_for(MAX_QUESTIONS as u8),
+        8 + CandidateSubmission::INIT_SPACE
     );
 }
 

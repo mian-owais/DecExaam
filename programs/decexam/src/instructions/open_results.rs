@@ -5,7 +5,7 @@ use crate::state::*;
 
 /// Creates the accumulator the results tree is built in.
 ///
-/// Must land before any `score_submission_v2`, which is why scoring
+/// Must land before any `score_submission`, which is why scoring
 /// takes the accumulator as a required account: every scored submission
 /// is then guaranteed to be in the tree, and `publish_results` can treat
 /// "count equals submissions_count" as proof that nobody was left out.
@@ -36,7 +36,7 @@ pub struct OpenResults<'info> {
     #[account(mut, address = test_session.rent_payer @ DecExamError::UnauthorizedSigner)]
     pub payer: Signer<'info>,
 
-    pub test_session: Account<'info, TestSessionV2>,
+    pub test_session: Account<'info, TestSession>,
 
     #[account(
         init,

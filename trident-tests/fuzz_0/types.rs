@@ -26,7 +26,7 @@ pub mod decexam {
 
     /// Returns the program ID for decexam
     pub fn program_id() -> Pubkey {
-        pubkey!("DExzNgkZctaxHEcCFL1haLD6QLR46pic38Uq3nwpcGJc")
+        pubkey!("6AcZSp7eKWx7hB8QwTpM1MpzCutxq3qwFvkV8JKex6f8")
     }
 
     // ------------------------------------------------------------------------

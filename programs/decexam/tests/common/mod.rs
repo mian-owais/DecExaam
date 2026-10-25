@@ -1,81 +1,73 @@
-#![allow(dead_code)] // shared by multiple test binaries; each uses only a subset
+#![allow(dead_code)] // shared by the v2 test binaries; each uses a subset
 
-/// v2 harness. A submodule rather than a sibling file in `tests/`,
-/// because cargo compiles every top-level `tests/*.rs` as its own test
-/// binary -- a helpers file there would build as an empty one.
-pub mod v2;
+//! Shared test harness: a LiteSVM context with a session, a roster and
+//! helpers for every instruction.
 
-use anchor_lang::{
-    prelude::Pubkey, system_program, AccountDeserialize, AnchorSerialize, InstructionData,
-    ToAccountMetas,
-};
+use anchor_lang::{prelude::Pubkey, system_program, AccountDeserialize, InstructionData, ToAccountMetas};
 use decexam::{
-    errors::DecExamError,
     instructions::submit_answers::AnswerEntry,
-    state::{Certificate, CandidateSubmission, QuestionAnswerKey, StudentRegistration, TestSession},
+    merkle,
+    state::{
+        CandidateSubmission, ResultsAccumulator, StudentRegistration, TestSession,
+        MIN_DISPUTE_WINDOW_SECONDS,
+    },
 };
+use decexam::errors::DecExamError;
+use solana_transaction_error::TransactionError;
+use solana_program::instruction::InstructionError;
 use litesvm::{types::TransactionResult, LiteSVM};
 use solana_clock::Clock;
 use solana_keypair::Keypair;
 use solana_message::{Message, VersionedMessage};
-use solana_program::{
-    hash::hash,
-    instruction::{Instruction, InstructionError},
-};
+use solana_program::{hash::hash, instruction::Instruction};
 use solana_signer::Signer;
 use solana_transaction::versioned::VersionedTransaction;
-use solana_transaction_error::TransactionError;
 
-/// Everything needed to drive a `TestSession` through its lifecycle in
-/// tests, plus the plaintext answer key table / salt so `reveal_key()` can
-/// be called without the caller having to recompute the commitment.
-pub struct TestCtx {
+pub const ANSWER_KEY_V2_DOMAIN: &[u8] = b"DECEXAM_KEY_V2";
+
+pub struct Ctx {
     pub svm: LiteSVM,
     pub program_id: Pubkey,
+    /// Controls the test. Never pays.
     pub authority: Keypair,
+    /// Pays for every account, and must receive every refund.
+    pub payer: Keypair,
     pub signers: Vec<Keypair>,
     pub threshold: u8,
+    pub reveal_threshold: u8,
     pub test_session: Pubkey,
     pub question_count: u8,
     pub duration_seconds: i64,
-    pub answer_key_table: Vec<QuestionAnswerKey>,
+    pub answer_key: Vec<u8>,
     pub salt: [u8; 32],
-    pub answer_key_commitment: [u8; 32],
     pub content_key: [u8; 32],
-    pub content_key_commitment: [u8; 32],
 }
 
 fn fresh_svm() -> LiteSVM {
     let mut svm = LiteSVM::new();
-    let bytes = include_bytes!(concat!(
-        env!("CARGO_TARGET_TMPDIR"),
-        "/../deploy/decexam.so"
-    ));
+    let bytes = include_bytes!(concat!(env!("CARGO_TARGET_TMPDIR"), "/../deploy/decexam.so"));
     svm.add_program(decexam::id(), bytes).unwrap();
     svm
 }
 
-/// Builds, signs (payer + any extra signers, de-duplicated), and sends a
-/// transaction containing `ixs`.
 pub fn send(
     svm: &mut LiteSVM,
     payer: &Keypair,
     ixs: &[Instruction],
     extra_signers: &[&Keypair],
 ) -> TransactionResult {
-    // Force a fresh blockhash on every send. Otherwise two consecutive
-    // transactions with identical instructions/accounts (e.g. deliberately
-    // repeating a call in an error-path test) produce an identical
-    // signature and get rejected as a duplicate ("AlreadyProcessed") before
-    // ever reaching program logic.
+    // Force a fresh blockhash on every send, as the v1 helper does: two
+    // consecutive transactions with identical instructions would
+    // otherwise produce an identical signature and be rejected as a
+    // duplicate before reaching program logic.
     svm.expire_blockhash();
     let blockhash = svm.latest_blockhash();
     let msg = Message::new_with_blockhash(ixs, Some(&payer.pubkey()), &blockhash);
 
     let mut signers: Vec<&Keypair> = vec![payer];
-    for kp in extra_signers {
-        if !signers.iter().any(|s| s.pubkey() == kp.pubkey()) {
-            signers.push(kp);
+    for s in extra_signers {
+        if !signers.iter().any(|k| k.pubkey() == s.pubkey()) {
+            signers.push(s);
         }
     }
 
@@ -83,103 +75,151 @@ pub fn send(
     svm.send_transaction(tx)
 }
 
+/// Lamports the fee payer spent on signatures for this transaction.
+///
+/// Read from the transaction rather than assumed: a refund test needs to
+/// separate rent (which must come back) from fees (which never do), and
+/// `register_student` carries two signatures because `payer` and
+/// `authority` are deliberately different wallets.
 /// Asserts a transaction failed with the given `DecExamError` custom program error.
 pub fn assert_error(res: TransactionResult, expected: DecExamError) {
     let expected_code = expected as u32 + anchor_lang::error::ERROR_CODE_OFFSET;
     let failed = res.err().expect("expected transaction to fail, but it succeeded");
     match failed.err {
         TransactionError::InstructionError(_, InstructionError::Custom(code)) => {
-            assert_eq!(
-                code, expected_code,
-                "wrong error code (expected {expected_code}, got {code})"
-            );
+            assert_eq!(code, expected_code, "wrong error code (expected {expected_code}, got {code})");
         }
         other => panic!("expected custom program error {expected_code}, got {other:?}"),
     }
 }
 
-/// Builds a mixed-type answer key table: one accepted answer per question,
-/// deliberately not sequential/trivial so scoring tests can't pass by
-/// accident. Question 0 gets two accepted variants (like a fill-in-blank
-/// accepting "colour"/"color") to exercise that path by default.
-fn sample_answer_key_table(question_count: u8) -> Vec<QuestionAnswerKey> {
-    (0..question_count)
-        .map(|i| {
-            // Widen to u32 before the multiply -- `i` is u8, and `i * 3`
-            // alone overflows past i=85 (255/3), well within range at
-            // MAX_QUESTIONS-scale (200) test sessions.
-            let primary = vec![(((i as u32) * 3 + 1) % 4) as u8];
-            let accepted = if i == 0 {
-                vec![primary, vec![9u8]]
-            } else {
-                vec![primary]
-            };
-            QuestionAnswerKey { accepted }
-        })
-        .collect()
+pub fn fee_of(res: &TransactionResult) -> u64 {
+    match res {
+        Ok(meta) => meta.fee,
+        Err(failed) => failed.meta.fee,
+    }
 }
 
-pub fn commitment_hash(table: &[QuestionAnswerKey], salt: &[u8; 32]) -> [u8; 32] {
-    let mut preimage: Vec<u8> = Vec::new();
-    table.serialize(&mut preimage).unwrap();
+pub fn clock_now(svm: &LiteSVM) -> i64 {
+    svm.get_sysvar::<Clock>().unix_timestamp
+}
+
+/// The v2 commitment: domain tag, question count, the flat key, the salt.
+/// Mirrors `reveal_answer_key`, and `answerKey.ts` must mirror both.
+pub fn answer_key_commitment(key: &[u8], salt: &[u8; 32]) -> [u8; 32] {
+    let mut preimage = Vec::new();
+    preimage.extend_from_slice(ANSWER_KEY_V2_DOMAIN);
+    preimage.extend_from_slice(&(key.len() as u32).to_le_bytes());
+    preimage.extend_from_slice(key);
     preimage.extend_from_slice(salt);
     hash(&preimage).to_bytes()
 }
 
-/// Mirrors the real client's `computeAnswerByteCap` (answerKey.ts): the
-/// true longest accepted answer across the whole table, clamped to
-/// `MAX_ANSWER_BYTES`. Test tables built here are all short (mcq-style
-/// single bytes, or a handful of bytes for the fill-in-blank case), so this
-/// naturally lands well under the ceiling, same as a real all-mcq session.
-fn compute_answer_byte_cap(table: &[QuestionAnswerKey]) -> u8 {
-    table
-        .iter()
-        .flat_map(|q| q.accepted.iter())
-        .map(|a| a.len())
-        .max()
-        .unwrap_or(1)
-        .max(1)
-        .min(decexam::state::MAX_ANSWER_BYTES) as u8
+/// Answer key with a distinct, never-0xFF byte per question.
+pub fn sample_key(question_count: u8) -> Vec<u8> {
+    (0..question_count).map(|i| i % 4).collect()
 }
 
-/// Sets up a fresh `TestSession` with `num_signers` authorized multi-sig
-/// signers, `threshold` approvals required to unlock, `question_count`
-/// questions, a shared exam window of `duration_seconds` once unlocked, and
-/// a start_time `start_offset` seconds from "now" (can be negative to start
-/// unlockable immediately once threshold is met).
+/// Attempts a v2 init with the given signer set and thresholds, returning
+/// the raw result instead of asserting success.
+///
+/// Mirrors `common::try_new_session_with_invalid_params` for v1, and
+/// exists for the same reason: a rejection test that merely catches a
+/// panic passes on *any* panic. That is not hypothetical here -- a stale
+/// `target/deploy/decexam.so` makes every init fail with
+/// `InstructionDidNotDeserialize`, which would have made threshold
+/// rejection tests pass while proving nothing.
+pub fn try_new_session(
+    signers: Vec<Pubkey>,
+    threshold: u8,
+    reveal_threshold: u8,
+    question_count: u8,
+) -> TransactionResult {
+    let mut svm = fresh_svm();
+    let program_id = decexam::id();
+
+    let authority = Keypair::new();
+    svm.airdrop(&authority.pubkey(), 10_000_000_000).unwrap();
+    let payer = Keypair::new();
+    svm.airdrop(&payer.pubkey(), 10_000_000_000).unwrap();
+
+    let test_id: u64 = 1;
+    let (test_session, _bump) = Pubkey::find_program_address(
+        &[b"session", authority.pubkey().as_ref(), &test_id.to_le_bytes()],
+        &program_id,
+    );
+    let start_time = clock_now(&svm);
+
+    let ix = Instruction::new_with_bytes(
+        program_id,
+        &decexam::instruction::InitializeTestSession {
+            test_id,
+            name: "mock v2 session".to_string(),
+            signers,
+            threshold,
+            reveal_threshold,
+            start_time,
+            question_count,
+            duration_seconds: 3600,
+            dispute_window_seconds: MIN_DISPUTE_WINDOW_SECONDS,
+            questions_content_hash: [1u8; 32],
+            questions_uri: "mock://questions".to_string(),
+            content_key_commitment: [4u8; 32],
+            answer_key_commitment: [2u8; 32],
+        }
+        .data(),
+        decexam::accounts::InitializeTestSession {
+            authority: authority.pubkey(),
+            payer: payer.pubkey(),
+            test_session,
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+    );
+
+    send(&mut svm, &payer, &[ix], &[&authority])
+}
+
 pub fn new_session(
     num_signers: u8,
     threshold: u8,
     question_count: u8,
     duration_seconds: i64,
     start_offset: i64,
-) -> TestCtx {
-    new_session_with_answer_key(
+) -> Ctx {
+    new_session_with(
         num_signers,
+        threshold,
+        // Defaults to the unlock threshold so every existing test keeps
+        // its old shape; `new_session_v2_reveal` sets it independently.
         threshold,
         question_count,
         duration_seconds,
         start_offset,
-        sample_answer_key_table(question_count),
+        MIN_DISPUTE_WINDOW_SECONDS,
+        sample_key(question_count),
     )
 }
 
-/// Same as `new_session`, but with a caller-supplied answer key table
-/// (question_count is inferred from the table's length) instead of the
-/// default sample table -- for tests exercising specific answer content.
-pub fn new_session_with_answer_key(
+pub fn new_session_with(
     num_signers: u8,
     threshold: u8,
+    reveal_threshold: u8,
     question_count: u8,
     duration_seconds: i64,
     start_offset: i64,
-    answer_key_table: Vec<QuestionAnswerKey>,
-) -> TestCtx {
+    dispute_window_seconds: u32,
+    answer_key: Vec<u8>,
+) -> Ctx {
     let mut svm = fresh_svm();
     let program_id = decexam::id();
 
     let authority = Keypair::new();
     svm.airdrop(&authority.pubkey(), 10_000_000_000).unwrap();
+    // Funded separately so a refund landing on the wrong wallet is
+    // visible as a balance change, not hidden inside one shared account.
+    let payer = Keypair::new();
+    svm.airdrop(&payer.pubkey(), 10_000_000_000).unwrap();
 
     let signers: Vec<Keypair> = (0..num_signers)
         .map(|_| {
@@ -190,254 +230,79 @@ pub fn new_session_with_answer_key(
         .collect();
 
     let salt = [7u8; 32];
-    let answer_key_commitment = commitment_hash(&answer_key_table, &salt);
-
     let content_key = [5u8; 32];
-    let content_key_commitment = hash(&content_key).to_bytes();
-
     let test_id: u64 = 1;
     let (test_session, _bump) = Pubkey::find_program_address(
-        &[
-            b"test_session",
-            authority.pubkey().as_ref(),
-            &test_id.to_le_bytes(),
-        ],
+        &[b"session", authority.pubkey().as_ref(), &test_id.to_le_bytes()],
         &program_id,
     );
-
     let start_time = clock_now(&svm) + start_offset;
-    let answer_byte_cap = compute_answer_byte_cap(&answer_key_table);
 
     let ix = Instruction::new_with_bytes(
         program_id,
         &decexam::instruction::InitializeTestSession {
             test_id,
-            name: "mock test session".to_string(),
+            name: "mock v2 session".to_string(),
             signers: signers.iter().map(|s| s.pubkey()).collect(),
             threshold,
+            reveal_threshold,
             start_time,
             question_count,
             duration_seconds,
+            dispute_window_seconds,
             questions_content_hash: [1u8; 32],
             questions_uri: "mock://questions".to_string(),
-            content_key_commitment,
-            answer_key_commitment,
-            answer_byte_cap,
+            content_key_commitment: hash(&content_key).to_bytes(),
+            answer_key_commitment: answer_key_commitment(&answer_key, &salt),
         }
         .data(),
         decexam::accounts::InitializeTestSession {
             authority: authority.pubkey(),
+            payer: payer.pubkey(),
             test_session,
             system_program: system_program::ID,
         }
         .to_account_metas(None),
     );
 
-    let res = send(&mut svm, &authority, &[ix], &[]);
+    let res = send(&mut svm, &payer, &[ix], &[&authority]);
     assert!(res.is_ok(), "initialize_test_session failed: {res:?}");
 
-    TestCtx {
+    Ctx {
         svm,
         program_id,
         authority,
+        payer,
         signers,
         threshold,
+        reveal_threshold,
         test_session,
         question_count,
         duration_seconds,
-        answer_key_table,
+        answer_key,
         salt,
-        answer_key_commitment,
         content_key,
-        content_key_commitment,
     }
 }
 
-pub fn clock_now(svm: &LiteSVM) -> i64 {
-    svm.get_sysvar::<Clock>().unix_timestamp
-}
-
-/// Attempts `initialize_test_session` with deliberately invalid
-/// `threshold`/`question_count` values, returning the raw result instead
-/// of asserting success (unlike `new_session`), so callers can assert on
-/// the expected validation error.
-pub fn try_new_session_with_invalid_params(threshold: u8, question_count: u8) -> TransactionResult {
-    let mut svm = fresh_svm();
-    let program_id = decexam::id();
-
-    let authority = Keypair::new();
-    svm.airdrop(&authority.pubkey(), 10_000_000_000).unwrap();
-
-    let signer = Keypair::new();
-    svm.airdrop(&signer.pubkey(), 10_000_000_000).unwrap();
-
-    let test_id: u64 = 1;
-    let (test_session, _bump) = Pubkey::find_program_address(
-        &[
-            b"test_session",
-            authority.pubkey().as_ref(),
-            &test_id.to_le_bytes(),
-        ],
-        &program_id,
-    );
-
-    let ix = Instruction::new_with_bytes(
-        program_id,
-        &decexam::instruction::InitializeTestSession {
-            test_id,
-            name: "mock test session".to_string(),
-            signers: vec![signer.pubkey()],
-            threshold,
-            start_time: clock_now(&svm),
-            question_count,
-            duration_seconds: 3600,
-            questions_content_hash: [1u8; 32],
-            questions_uri: "mock://questions".to_string(),
-            content_key_commitment: [4u8; 32],
-            answer_key_commitment: [2u8; 32],
-            answer_byte_cap: 1,
-        }
-        .data(),
-        decexam::accounts::InitializeTestSession {
-            authority: authority.pubkey(),
-            test_session,
-            system_program: system_program::ID,
-        }
-        .to_account_metas(None),
-    );
-
-    send(&mut svm, &authority, &[ix], &[])
-}
-
-impl TestCtx {
+impl Ctx {
     pub fn now(&self) -> i64 {
         clock_now(&self.svm)
     }
 
     pub fn warp_seconds(&mut self, seconds: i64) {
-        let mut clock: Clock = self.svm.get_sysvar();
+        let mut clock = self.svm.get_sysvar::<Clock>();
         clock.unix_timestamp += seconds;
-        self.svm.set_sysvar(&clock);
+        self.svm.set_sysvar::<Clock>(&clock);
+    }
+
+    pub fn balance(&self, key: &Pubkey) -> u64 {
+        self.svm.get_balance(key).unwrap_or(0)
     }
 
     pub fn session(&self) -> TestSession {
-        let account = self.svm.get_account(&self.test_session).unwrap();
-        let mut data: &[u8] = &account.data;
-        TestSession::try_deserialize(&mut data).unwrap()
-    }
-
-    pub fn submission_pda(&self, candidate: &Pubkey) -> Pubkey {
-        Pubkey::find_program_address(
-            &[
-                b"submission",
-                self.test_session.as_ref(),
-                candidate.as_ref(),
-            ],
-            &self.program_id,
-        )
-        .0
-    }
-
-    pub fn submission(&self, candidate: &Pubkey) -> CandidateSubmission {
-        let pda = self.submission_pda(candidate);
-        let account = self.svm.get_account(&pda).unwrap();
-        let mut data: &[u8] = &account.data;
-        CandidateSubmission::try_deserialize(&mut data).unwrap()
-    }
-
-    /// Creates and funds a new candidate keypair.
-    pub fn new_candidate(&mut self) -> Keypair {
-        let kp = Keypair::new();
-        self.svm.airdrop(&kp.pubkey(), 10_000_000_000).unwrap();
-        kp
-    }
-
-    pub fn approve(&mut self, signer_idx: usize) -> TransactionResult {
-        let ix = Instruction::new_with_bytes(
-            self.program_id,
-            &decexam::instruction::ApproveUnlock {}.data(),
-            decexam::accounts::ApproveUnlock {
-                signer: self.signers[signer_idx].pubkey(),
-                test_session: self.test_session,
-            }
-            .to_account_metas(None),
-        );
-        send(&mut self.svm, &self.signers[signer_idx], &[ix], &[])
-    }
-
-    /// Same as `approve` but signed by an arbitrary keypair, for testing
-    /// the authorized-signer check.
-    pub fn approve_unlock_as(&mut self, signer: &Keypair) -> TransactionResult {
-        let ix = Instruction::new_with_bytes(
-            self.program_id,
-            &decexam::instruction::ApproveUnlock {}.data(),
-            decexam::accounts::ApproveUnlock {
-                signer: signer.pubkey(),
-                test_session: self.test_session,
-            }
-            .to_account_metas(None),
-        );
-        send(&mut self.svm, signer, &[ix], &[])
-    }
-
-    pub fn approve_reveal(&mut self, signer_idx: usize) -> TransactionResult {
-        let ix = Instruction::new_with_bytes(
-            self.program_id,
-            &decexam::instruction::ApproveReveal {}.data(),
-            decexam::accounts::ApproveReveal {
-                signer: self.signers[signer_idx].pubkey(),
-                test_session: self.test_session,
-            }
-            .to_account_metas(None),
-        );
-        send(&mut self.svm, &self.signers[signer_idx], &[ix], &[])
-    }
-
-    /// Same as `approve_reveal` but signed by an arbitrary keypair, for
-    /// testing the authorized-signer check.
-    pub fn approve_reveal_as(&mut self, signer: &Keypair) -> TransactionResult {
-        let ix = Instruction::new_with_bytes(
-            self.program_id,
-            &decexam::instruction::ApproveReveal {}.data(),
-            decexam::accounts::ApproveReveal {
-                signer: signer.pubkey(),
-                test_session: self.test_session,
-            }
-            .to_account_metas(None),
-        );
-        send(&mut self.svm, signer, &[ix], &[])
-    }
-
-    /// Approves the answer-key reveal with the first `threshold` signers.
-    /// Only meaningful once the session is `Ended` (same precondition
-    /// `approve_reveal` itself enforces); best-effort callers should check
-    /// the result if calling this directly outside of `reveal_key_chunk_as`.
-    pub fn approve_reveal_fully(&mut self) {
-        let threshold = self.threshold as usize;
-        for idx in 0..threshold {
-            let res = self.approve_reveal(idx);
-            assert!(res.is_ok(), "approve_reveal failed: {res:?}");
-        }
-    }
-
-    pub fn reveal_content_key_as(&mut self, signer: &Keypair, content_key: [u8; 32]) -> TransactionResult {
-        let ix = Instruction::new_with_bytes(
-            self.program_id,
-            &decexam::instruction::RevealContentKey { content_key }.data(),
-            decexam::accounts::RevealContentKey {
-                test_session: self.test_session,
-                authority: signer.pubkey(),
-            }
-            .to_account_metas(None),
-        );
-        send(&mut self.svm, signer, &[ix], &[])
-    }
-
-    /// Reveals the content key this session was created with.
-    pub fn reveal_content_key(&mut self) -> TransactionResult {
-        let authority = self.authority.insecure_clone();
-        let content_key = self.content_key;
-        self.reveal_content_key_as(&authority, content_key)
+        let acct = self.svm.get_account(&self.test_session).unwrap();
+        TestSession::try_deserialize(&mut acct.data.as_slice()).unwrap()
     }
 
     pub fn roster_pda(&self, roll_number: u32) -> Pubkey {
@@ -448,63 +313,116 @@ impl TestCtx {
         .0
     }
 
+    pub fn submission_pda(&self, candidate: &Pubkey) -> Pubkey {
+        Pubkey::find_program_address(
+            &[b"submission", self.test_session.as_ref(), candidate.as_ref()],
+            &self.program_id,
+        )
+        .0
+    }
+
     pub fn registration(&self, roll_number: u32) -> StudentRegistration {
-        let pda = self.roster_pda(roll_number);
-        let account = self.svm.get_account(&pda).unwrap();
-        let mut data: &[u8] = &account.data;
-        StudentRegistration::try_deserialize(&mut data).unwrap()
+        let acct = self.svm.get_account(&self.roster_pda(roll_number)).unwrap();
+        StudentRegistration::try_deserialize(&mut acct.data.as_slice()).unwrap()
     }
 
-    pub fn register_student(&mut self, roll_number: u32, name: &str) -> TransactionResult {
-        let authority = self.authority.insecure_clone();
-        self.register_student_as(&authority, roll_number, name)
+    pub fn submission(&self, candidate: &Pubkey) -> CandidateSubmission {
+        let acct = self.svm.get_account(&self.submission_pda(candidate)).unwrap();
+        CandidateSubmission::try_deserialize(&mut acct.data.as_slice()).unwrap()
     }
 
-    /// Same as `register_student` but signed by an arbitrary keypair, for
-    /// testing the authority check. `fund_lamports: 0` here -- a fresh,
-    /// throwaway candidate pubkey per call, since the on-chain instruction
-    /// doesn't constrain or care what address it is, only that it's a
-    /// System-owned account; see `register_student_with_funding` for a
-    /// dedicated test of the CPI transfer itself.
-    pub fn register_student_as(
-        &mut self,
-        signer: &Keypair,
-        roll_number: u32,
-        name: &str,
-    ) -> TransactionResult {
-        self.register_student_as_with_funding(signer, roll_number, name, Keypair::new().pubkey(), 0)
+    pub fn account_exists(&self, key: &Pubkey) -> bool {
+        self.svm.get_account(key).map(|a| !a.data.is_empty()).unwrap_or(false)
     }
 
-    /// Full-control version of `register_student_as`, for testing the
-    /// funding CPI directly: caller picks the `candidate` pubkey and
-    /// `fund_lamports` amount instead of the zero-funding default.
-    pub fn register_student_as_with_funding(
-        &mut self,
-        signer: &Keypair,
-        roll_number: u32,
-        name: &str,
-        candidate: Pubkey,
-        fund_lamports: u64,
-    ) -> TransactionResult {
-        let registration = self.roster_pda(roll_number);
+    pub fn new_candidate(&mut self) -> Keypair {
+        let kp = Keypair::new();
+        self.svm.airdrop(&kp.pubkey(), 1_000_000_000).unwrap();
+        kp
+    }
+
+    pub fn register(&mut self, candidate: &Pubkey, roll_number: u32, name: &str, fund: u64) -> TransactionResult {
         let ix = Instruction::new_with_bytes(
             self.program_id,
             &decexam::instruction::RegisterStudent {
                 roll_number,
                 name: name.to_string(),
-                fund_lamports,
+                fund_lamports: fund,
             }
             .data(),
             decexam::accounts::RegisterStudent {
-                authority: signer.pubkey(),
+                authority: self.authority.pubkey(),
+                payer: self.payer.pubkey(),
                 test_session: self.test_session,
-                registration,
-                candidate,
+                registration: self.roster_pda(roll_number),
+                submission: self.submission_pda(candidate),
+                candidate: *candidate,
                 system_program: system_program::ID,
             }
             .to_account_metas(None),
         );
-        send(&mut self.svm, signer, &[ix], &[])
+        let payer = self.payer.insecure_clone();
+        let authority = self.authority.insecure_clone();
+        send(&mut self.svm, &payer, &[ix], &[&authority])
+    }
+
+    pub fn remove_student(&mut self, candidate: &Pubkey, roll_number: u32) -> TransactionResult {
+        let ix = Instruction::new_with_bytes(
+            self.program_id,
+            &decexam::instruction::RemoveStudent { roll_number }.data(),
+            decexam::accounts::RemoveStudent {
+                authority: self.authority.pubkey(),
+                rent_payer: self.payer.pubkey(),
+                test_session: self.test_session,
+                registration: self.roster_pda(roll_number),
+                submission: self.submission_pda(candidate),
+            }
+            .to_account_metas(None),
+        );
+        let authority = self.authority.insecure_clone();
+        send(&mut self.svm, &authority, &[ix], &[])
+    }
+
+    pub fn approve(&mut self, idx: usize) -> TransactionResult {
+        let signer = self.signers[idx].insecure_clone();
+        let ix = Instruction::new_with_bytes(
+            self.program_id,
+            &decexam::instruction::ApproveUnlock {}.data(),
+            decexam::accounts::ApproveUnlock {
+                test_session: self.test_session,
+                signer: signer.pubkey(),
+            }
+            .to_account_metas(None),
+        );
+        send(&mut self.svm, &signer, &[ix], &[])
+    }
+
+    pub fn approve_reveal(&mut self, idx: usize) -> TransactionResult {
+        let signer = self.signers[idx].insecure_clone();
+        let ix = Instruction::new_with_bytes(
+            self.program_id,
+            &decexam::instruction::ApproveReveal {}.data(),
+            decexam::accounts::ApproveReveal {
+                test_session: self.test_session,
+                signer: signer.pubkey(),
+            }
+            .to_account_metas(None),
+        );
+        send(&mut self.svm, &signer, &[ix], &[])
+    }
+
+    /// Collects exactly `reveal_threshold` reveal approvals, skipping any
+    /// already recorded. Idempotent, so the reveal helpers below can call
+    /// it unconditionally -- which is what keeps every pre-existing v2
+    /// test working unchanged now that the reveal is gated.
+    pub fn ensure_reveal_approved(&mut self) {
+        for idx in 0..self.reveal_threshold as usize {
+            let bit = 1u8 << idx;
+            if self.session().reveal_approval_bitmap & bit == 0 {
+                let res = self.approve_reveal(idx);
+                assert!(res.is_ok(), "approve_reveal({idx}) failed: {res:?}");
+            }
+        }
     }
 
     pub fn unlock(&mut self) -> TransactionResult {
@@ -516,67 +434,55 @@ impl TestCtx {
             }
             .to_account_metas(None),
         );
+        let payer = self.payer.insecure_clone();
+        send(&mut self.svm, &payer, &[ix], &[])
+    }
+
+    pub fn reveal_content_key(&mut self) -> TransactionResult {
+        let ix = Instruction::new_with_bytes(
+            self.program_id,
+            &decexam::instruction::RevealContentKey {
+                content_key: self.content_key,
+            }
+            .data(),
+            decexam::accounts::RevealContentKey {
+                test_session: self.test_session,
+                authority: self.authority.pubkey(),
+            }
+            .to_account_metas(None),
+        );
         let authority = self.authority.insecure_clone();
         send(&mut self.svm, &authority, &[ix], &[])
     }
 
-    /// One answer for `question_index` (0-indexed) as `candidate`, signed
-    /// by that candidate.
-    ///
-    /// A one-entry `submit_answers` call. Kept as its own helper because
-    /// most tests care about a single answer's effect, not about batching,
-    /// and this keeps them reading the way they did when the instruction
-    /// itself was per-question.
-    pub fn submit_answer(
-        &mut self,
-        candidate: &Keypair,
-        question_index: u8,
-        answer: Vec<u8>,
-    ) -> TransactionResult {
-        self.submit_answers(
-            candidate,
-            vec![AnswerEntry {
-                question_index,
-                answer,
-            }],
-        )
-    }
-
-    /// `submit_answers` with an arbitrary batch, as `candidate`.
-    pub fn submit_answers(
-        &mut self,
-        candidate: &Keypair,
-        entries: Vec<AnswerEntry>,
-    ) -> TransactionResult {
-        let submission = self.submission_pda(&candidate.pubkey());
+    pub fn answer(&mut self, candidate: &Keypair, entries: Vec<AnswerEntry>) -> TransactionResult {
         let ix = Instruction::new_with_bytes(
             self.program_id,
             &decexam::instruction::SubmitAnswers { entries }.data(),
             decexam::accounts::SubmitAnswers {
                 candidate: candidate.pubkey(),
                 test_session: self.test_session,
-                submission,
-                system_program: system_program::ID,
+                submission: self.submission_pda(&candidate.pubkey()),
             }
             .to_account_metas(None),
         );
-        send(&mut self.svm, candidate, &[ix], &[])
+        let kp = candidate.insecure_clone();
+        send(&mut self.svm, &kp, &[ix], &[])
     }
 
     pub fn submit_test(&mut self, candidate: &Keypair) -> TransactionResult {
-        let submission = self.submission_pda(&candidate.pubkey());
         let ix = Instruction::new_with_bytes(
             self.program_id,
             &decexam::instruction::SubmitTest {}.data(),
             decexam::accounts::SubmitTest {
                 candidate: candidate.pubkey(),
                 test_session: self.test_session,
-                submission,
-                system_program: system_program::ID,
+                submission: self.submission_pda(&candidate.pubkey()),
             }
             .to_account_metas(None),
         );
-        send(&mut self.svm, candidate, &[ix], &[])
+        let kp = candidate.insecure_clone();
+        send(&mut self.svm, &kp, &[ix], &[])
     }
 
     pub fn end_test(&mut self) -> TransactionResult {
@@ -588,81 +494,38 @@ impl TestCtx {
             }
             .to_account_metas(None),
         );
-        let authority = self.authority.insecure_clone();
-        send(&mut self.svm, &authority, &[ix], &[])
+        let payer = self.payer.insecure_clone();
+        send(&mut self.svm, &payer, &[ix], &[])
     }
 
-    /// Reveals the entire answer key table in a single chunk, using the
-    /// table/salt this session was created with.
     pub fn reveal_key(&mut self) -> TransactionResult {
-        let table = self.answer_key_table.clone();
-        let salt = self.salt;
-        self.reveal_key_chunk(0, table, salt)
+        let key = self.answer_key.clone();
+        self.reveal_key_chunk(0, key)
     }
 
-    pub fn reveal_key_chunk(
-        &mut self,
-        start_index: u8,
-        chunk: Vec<QuestionAnswerKey>,
-        salt: [u8; 32],
-    ) -> TransactionResult {
-        let authority = self.authority.insecure_clone();
-        self.reveal_key_chunk_as(&authority, start_index, chunk, salt)
+    pub fn reveal_key_chunk(&mut self, start_index: u8, chunk: Vec<u8>) -> TransactionResult {
+        self.ensure_reveal_approved();
+        self.reveal_key_chunk_unapproved(start_index, chunk)
     }
 
-    /// Same as `reveal_key_chunk` but signed by an arbitrary keypair, for
-    /// testing the authority check. `reveal_answer_key` itself no longer
-    /// requires any reveal approvals (multi-sig only gates
-    /// `unlock_session`), so the approvals cast here are purely incidental
-    /// coverage of `approve_reveal` alongside whatever this call's own test
-    /// cares about -- not a precondition for the reveal to succeed.
-    pub fn reveal_key_chunk_as(
+    /// Reveals without collecting approvals first -- the only way to
+    /// exercise the threshold gate itself.
+    pub fn reveal_key_chunk_unapproved(
         &mut self,
-        signer: &Keypair,
         start_index: u8,
-        chunk: Vec<QuestionAnswerKey>,
-        salt: [u8; 32],
-    ) -> TransactionResult {
-        for idx in 0..self.threshold as usize {
-            let _ = self.approve_reveal(idx);
-        }
-        self.reveal_key_chunk_no_approve_as(signer, start_index, chunk, salt)
-    }
-
-    /// Same as `reveal_key_chunk_as`, but without incidentally also casting
-    /// reveal approvals first.
-    pub fn reveal_key_chunk_no_approve_as(
-        &mut self,
-        signer: &Keypair,
-        start_index: u8,
-        chunk: Vec<QuestionAnswerKey>,
-        salt: [u8; 32],
+        chunk: Vec<u8>,
     ) -> TransactionResult {
         let ix = Instruction::new_with_bytes(
             self.program_id,
             &decexam::instruction::RevealAnswerKey {
                 start_index,
                 chunk,
-                salt,
+                salt: self.salt,
             }
             .data(),
             decexam::accounts::RevealAnswerKey {
                 test_session: self.test_session,
-                authority: signer.pubkey(),
-            }
-            .to_account_metas(None),
-        );
-        send(&mut self.svm, signer, &[ix], &[])
-    }
-
-    pub fn score(&mut self, candidate: &Pubkey) -> TransactionResult {
-        let submission = self.submission_pda(candidate);
-        let ix = Instruction::new_with_bytes(
-            self.program_id,
-            &decexam::instruction::ScoreSubmission {}.data(),
-            decexam::accounts::ScoreSubmission {
-                test_session: self.test_session,
-                submission,
+                authority: self.authority.pubkey(),
             }
             .to_account_metas(None),
         );
@@ -670,76 +533,168 @@ impl TestCtx {
         send(&mut self.svm, &authority, &[ix], &[])
     }
 
-    pub fn certificate_pda(&self, candidate: &Pubkey) -> Pubkey {
-        Pubkey::find_program_address(
-            &[
-                b"certificate",
-                self.test_session.as_ref(),
-                candidate.as_ref(),
-            ],
-            &self.program_id,
-        )
-        .0
+    pub fn results_pda(&self) -> Pubkey {
+        Pubkey::find_program_address(&[b"results", self.test_session.as_ref()], &self.program_id).0
     }
 
-    pub fn certificate(&self, candidate: &Pubkey) -> Certificate {
-        let pda = self.certificate_pda(candidate);
-        let account = self.svm.get_account(&pda).unwrap();
-        let mut data: &[u8] = &account.data;
-        Certificate::try_deserialize(&mut data).unwrap()
+    pub fn accumulator(&self) -> ResultsAccumulator {
+        let acct = self.svm.get_account(&self.results_pda()).unwrap();
+        ResultsAccumulator::try_deserialize(&mut acct.data.as_slice()).unwrap()
     }
 
-    pub fn issue_certificate(&mut self, candidate: &Pubkey) -> TransactionResult {
-        let authority = self.authority.insecure_clone();
-        self.issue_certificate_as(&authority, candidate)
-    }
-
-    /// Same as `issue_certificate` but signed by an arbitrary keypair, for
-    /// testing the authority check.
-    pub fn issue_certificate_as(
-        &mut self,
-        signer: &Keypair,
-        candidate: &Pubkey,
-    ) -> TransactionResult {
-        let submission = self.submission_pda(candidate);
-        let certificate = self.certificate_pda(candidate);
+    pub fn open_results(&mut self) -> TransactionResult {
         let ix = Instruction::new_with_bytes(
             self.program_id,
-            &decexam::instruction::IssueCertificate {}.data(),
-            decexam::accounts::IssueCertificate {
-                authority: signer.pubkey(),
+            &decexam::instruction::OpenResults {}.data(),
+            decexam::accounts::OpenResults {
+                payer: self.payer.pubkey(),
                 test_session: self.test_session,
-                submission,
-                certificate,
+                accumulator: self.results_pda(),
                 system_program: system_program::ID,
             }
             .to_account_metas(None),
         );
-        send(&mut self.svm, signer, &[ix], &[])
+        let payer = self.payer.insecure_clone();
+        send(&mut self.svm, &payer, &[ix], &[])
     }
 
-    /// Drives the session from `Created` all the way to `Unlocked`,
-    /// approving with the first `threshold` signers and warping past
-    /// `start_time` if necessary.
-    pub fn unlock_fully(&mut self) {
-        let threshold = self.threshold as usize;
-        for idx in 0..threshold {
-            let res = self.approve(idx);
-            assert!(res.is_ok(), "approve_unlock failed: {res:?}");
-        }
-        let start_time = self.session().start_time;
-        if self.now() < start_time {
-            self.warp_seconds(start_time - self.now() + 1);
-        }
-        let res = self.unlock();
-        assert!(res.is_ok(), "unlock_session failed: {res:?}");
+    pub fn score(&mut self, candidate: &Pubkey, roll_number: u32) -> TransactionResult {
+        let ix = Instruction::new_with_bytes(
+            self.program_id,
+            &decexam::instruction::ScoreSubmission {}.data(),
+            decexam::accounts::ScoreSubmission {
+                test_session: self.test_session,
+                submission: self.submission_pda(candidate),
+                registration: self.roster_pda(roll_number),
+                accumulator: self.results_pda(),
+                event_authority: Pubkey::find_program_address(
+                    &[b"__event_authority"],
+                    &self.program_id,
+                )
+                .0,
+                program: self.program_id,
+            }
+            .to_account_metas(None),
+        );
+        let payer = self.payer.insecure_clone();
+        send(&mut self.svm, &payer, &[ix], &[])
     }
 
-    /// Warps the clock past the end of the shared exam window and ends the
-    /// test (asserting success).
-    pub fn end_test_after_window(&mut self) {
-        self.warp_seconds(self.duration_seconds + 1);
-        let res = self.end_test();
-        assert!(res.is_ok(), "end_test failed: {res:?}");
+    pub fn publish_results(&mut self) -> TransactionResult {
+        let ix = Instruction::new_with_bytes(
+            self.program_id,
+            &decexam::instruction::PublishResults {}.data(),
+            decexam::accounts::PublishResults {
+                rent_payer: self.payer.pubkey(),
+                test_session: self.test_session,
+                accumulator: self.results_pda(),
+            }
+            .to_account_metas(None),
+        );
+        let payer = self.payer.insecure_clone();
+        send(&mut self.svm, &payer, &[ix], &[])
+    }
+
+    /// Cranked by a third wallet on purpose: the refund must reach the
+    /// payer regardless of who sends the transaction.
+    pub fn close_candidate(&mut self, cranker: &Keypair, candidate: &Pubkey, roll_number: u32) -> TransactionResult {
+        self.close_candidate_to(cranker, candidate, roll_number, self.payer.pubkey())
+    }
+
+    pub fn close_candidate_to(
+        &mut self,
+        cranker: &Keypair,
+        candidate: &Pubkey,
+        roll_number: u32,
+        rent_payer: Pubkey,
+    ) -> TransactionResult {
+        let ix = Instruction::new_with_bytes(
+            self.program_id,
+            &decexam::instruction::CloseCandidate { roll_number }.data(),
+            decexam::accounts::CloseCandidate {
+                cranker: cranker.pubkey(),
+                rent_payer,
+                test_session: self.test_session,
+                registration: self.roster_pda(roll_number),
+                submission: self.submission_pda(candidate),
+            }
+            .to_account_metas(None),
+        );
+        let kp = cranker.insecure_clone();
+        send(&mut self.svm, &kp, &[ix], &[])
+    }
+
+/// Several closes in one transaction -- the batching the reclaim UI
+    /// depends on, since a hundred students should cost ten transactions
+    /// rather than a hundred.
+    pub fn close_candidates_batch(
+        &mut self,
+        cranker: &Keypair,
+        candidates: &[Keypair],
+        rolls: &[u32],
+    ) -> TransactionResult {
+        let ixs: Vec<Instruction> = candidates
+            .iter()
+            .zip(rolls)
+            .map(|(candidate, roll)| {
+                Instruction::new_with_bytes(
+                    self.program_id,
+                    &decexam::instruction::CloseCandidate { roll_number: *roll }.data(),
+                    decexam::accounts::CloseCandidate {
+                        cranker: cranker.pubkey(),
+                        rent_payer: self.payer.pubkey(),
+                        test_session: self.test_session,
+                        registration: self.roster_pda(*roll),
+                        submission: self.submission_pda(&candidate.pubkey()),
+                    }
+                    .to_account_metas(None),
+                )
+            })
+            .collect();
+        let kp = cranker.insecure_clone();
+        send(&mut self.svm, &kp, &ixs, &[])
+    }
+
+    pub fn extend_dispute_window(&mut self, seconds: u32) -> TransactionResult {
+        let ix = Instruction::new_with_bytes(
+            self.program_id,
+            &decexam::instruction::ExtendDisputeWindow {
+                new_window_seconds: seconds,
+            }
+            .data(),
+            decexam::accounts::ExtendDisputeWindow {
+                authority: self.authority.pubkey(),
+                test_session: self.test_session,
+            }
+            .to_account_metas(None),
+        );
+        let authority = self.authority.insecure_clone();
+        send(&mut self.svm, &authority, &[ix], &[])
+    }
+
+    /// The root the chain should hold, rebuilt from leaves the test
+    /// computed itself -- the reference the on-chain tree is checked
+    /// against.
+    pub fn expected_root(&self, leaves: &[[u8; 32]]) -> [u8; 32] {
+        let mut frontier = [[0u8; 32]; merkle::TREE_DEPTH];
+        for (i, leaf) in leaves.iter().enumerate() {
+            merkle::append(&mut frontier, i as u32, *leaf).unwrap();
+        }
+        merkle::published_root(&merkle::root(&frontier, leaves.len() as u32), leaves.len() as u16)
+    }
+
+    pub fn close_session(&mut self) -> TransactionResult {
+        let ix = Instruction::new_with_bytes(
+            self.program_id,
+            &decexam::instruction::CloseSession {}.data(),
+            decexam::accounts::CloseSession {
+                authority: self.authority.pubkey(),
+                rent_payer: self.payer.pubkey(),
+                test_session: self.test_session,
+            }
+            .to_account_metas(None),
+        );
+        let authority = self.authority.insecure_clone();
+        send(&mut self.svm, &authority, &[ix], &[])
     }
 }
