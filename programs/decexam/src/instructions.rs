@@ -32,6 +32,7 @@ pub use issue_certificate::*;
 // v1 sessions are live on devnet and keep working against the same
 // upgraded binary, so every v1 handler has to stay exactly as it is.
 pub mod initialize_test_session_v2;
+pub mod approve_reveal_v2;
 pub mod approve_unlock_v2;
 pub mod unlock_session_v2;
 pub mod close_session_v2;
@@ -45,6 +46,7 @@ pub mod reveal_answer_key_v2;
 pub mod score_submission_v2;
 
 pub use initialize_test_session_v2::*;
+pub use approve_reveal_v2::*;
 pub use approve_unlock_v2::*;
 pub use unlock_session_v2::*;
 pub use close_session_v2::*;

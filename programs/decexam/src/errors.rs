@@ -87,4 +87,12 @@ pub enum DecExamError {
 
     #[msg("The dispute window has not closed yet")]
     DisputeWindowOpen,
+
+    /// Approvals are recorded as a bitmap indexed by position in
+    /// `signers`, and resolution takes the *first* match, so a repeated
+    /// pubkey can only ever set one bit. A duplicate therefore makes the
+    /// threshold unreachable and permanently bricks the session rather
+    /// than weakening it -- refused at init, where it is still fixable.
+    #[msg("The signer set contains a duplicate pubkey")]
+    DuplicateSigner,
 }

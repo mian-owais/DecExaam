@@ -163,8 +163,6 @@ export async function refreshRentParams({
   }
 }
 
-const MAX_ACCEPTED_PER_QUESTION = 2; // mirrors state.rs
-
 /* --------------------------------------------------------------------- */
 /* Fee-payer floor                                                        */
 /* --------------------------------------------------------------------- */
@@ -190,24 +188,20 @@ export function feePayerFloorLamports(): number {
 }
 
 /* --------------------------------------------------------------------- */
-/* v2 account sizes                                                       */
+/* Account sizes                                                          */
 /* --------------------------------------------------------------------- */
 
 /**
  * `CandidateSubmissionV2::space_for(q)` -- 90 + 3q, verified against
  * Borsh in programs/decexam/tests/v2_account_sizes.rs.
  *
- * Against v1's 85 + q*(8 + cap): answers lose their 4-byte-per-entry
- * length prefix (a flat `Vec<u8>`, one byte per question, 0xFF meaning
- * unanswered), timestamps go from u32 to u16, and three fixed bytes are
- * added -- `layout_version`, `roll_number`, and `rent_payer_kind` so the
- * close refunds whoever actually paid.
- *
- * Those fixed bytes mean v2 is five bytes *larger* than v1 on a
- * zero-question exam and smaller on every real one; the crossover is at
- * the first question.
+ * Answers are a flat `Vec<u8>` (one byte per question, 0xFF meaning
+ * unanswered) and timestamps are `u16` seconds since the start. Alongside
+ * them sit `roll_number`, so a submission can be found without deriving
+ * anything, and `rent_payer_kind`, so the close refunds whoever actually
+ * paid.
  */
-export function candidateSubmissionV2Size(questionCount: number): number {
+export function candidateSubmissionSize(questionCount: number): number {
   const q = Math.max(0, questionCount);
   return (
     8 + // discriminator
@@ -226,17 +220,16 @@ export function candidateSubmissionV2Size(questionCount: number): number {
 }
 
 /**
- * `TestSessionV2::space_for(...)`. Permanent -- a v2 session is never
+ * `TestSessionV2::space_for(...)`. Permanent -- a session is never
  * closable after unlock, because it is the proof the certificates verify
  * against. It is also the only account in the design that stays, which is
- * why the fields it gained (a results root, a count, a published-at) are
+ * why the fields it carries (a results root, a count, a published-at) are
  * worth far more than the bytes they cost.
  *
- * Against v1: the answer key flattens to `Vec<u8>`, `approvals` becomes a
- * bitmap (MAX_SIGNERS is 5), and the dead `reveal_approvals` and
- * `answer_byte_cap` are gone.
+ * Approvals are bitmaps (MAX_SIGNERS is 5) rather than vectors of pubkeys,
+ * and the answer key is a flat `Vec<u8>`.
  */
-export function testSessionV2Size({
+export function testSessionSize({
   numSigners,
   questionCount,
   nameLen,
@@ -258,6 +251,8 @@ export function testSessionV2Size({
     (4 + s * 32) + // signers
     1 + // threshold
     1 + // approval_bitmap (was a 4 + 32*signers Vec)
+    1 + // reveal_threshold -- gates reveal_answer_key_v2
+    1 + // reveal_approval_bitmap
     8 + // start_time
     1 + // is_unlocked
     1 + // question_count
@@ -315,12 +310,8 @@ export const STUDENT_CU_LIMIT = 200_000;
 export const PRIORITY_CEILING_STUDENT = 50_000;
 
 export type StudentFundingInput = {
-  /** 1 while v1 sessions exist: the student still pays submission rent. */
-  layoutVersion: 1 | 2;
   questionCount: number;
   durationSeconds: number;
-  /** v1 only; v2 answers are always one byte. */
-  answerByteCap?: number;
   /**
    * Multiplier over the computed fee budget.
    *
@@ -328,9 +319,9 @@ export type StudentFundingInput = {
    * 50-question devnet exam audited on 2026-10-04 the busiest student sent
    * 56 transactions where the flush model below predicts 38 -- the model
    * undercounts by about 1.5x, because the autosave interval keeps firing
-   * on a paper someone is still thinking about. At 2x the v1 proposal came
+   * on a paper someone is still thinking about. At 2x the proposal came
    * out at 1.17x the worst observed requirement and `evaluateFundingGate`
-   * refused it. At 3x both layouts clear the 1.25x bar.
+   * refused it. At 3x it clears the 1.25x bar.
    *
    * The multiplier is covering model error, not buying luck: re-run
    * scripts/auditStudentSpend.ts after any change to the autosave cadence.
@@ -340,7 +331,6 @@ export type StudentFundingInput = {
 
 export type StudentFundingEstimate = {
   floorLamports: number;
-  rentLamports: number;
   feeLamports: number;
   totalLamports: number;
   totalSol: number;
@@ -349,15 +339,14 @@ export type StudentFundingEstimate = {
 };
 
 /**
- * What one student's derived wallet actually needs, instead of the flat
- * 0.06 SOL `fundingConfig.ts` hands out today.
+ * What one student's derived wallet actually needs.
  *
- * Three parts, and the first is the one that was missing: the wallet has
- * to still hold `feePayerFloorLamports()` when it is done, or its last
- * transaction is accepted and silently never processed. Then the rent it
- * must pay (v1 only -- in v2 the sponsor pre-creates the submission at
- * registration, so the student pays fees and nothing else). Then the fees
- * themselves, priced at the student ceiling rather than the global one.
+ * Two parts. The first is the one that is easy to miss: the wallet has to
+ * still hold `feePayerFloorLamports()` when it is done, or its last
+ * transaction is accepted and silently never processed. The second is the
+ * fees themselves, priced at the student ceiling rather than the global
+ * one. There is no rent term: the sponsor pre-creates the student's
+ * submission at registration, so the student pays fees and nothing else.
  *
  * Deliberately returns the parts, not just a total: the audit in
  * `fundingAudit.ts` compares each against what real exams actually spent,
@@ -365,10 +354,8 @@ export type StudentFundingEstimate = {
  * to lower.
  */
 export function studentFundingLamports({
-  layoutVersion,
   questionCount,
   durationSeconds,
-  answerByteCap = 1,
   safetyMultiplier = 3,
 }: StudentFundingInput): StudentFundingEstimate {
   const q = Math.max(0, questionCount);
@@ -386,17 +373,11 @@ export function studentFundingLamports({
     Math.ceil((STUDENT_CU_LIMIT * PRIORITY_CEILING_STUDENT) / 1_000_000);
   const feeLamports = Math.ceil(safetyMultiplier * transactions * perTransaction);
 
-  const rent =
-    layoutVersion === 1
-      ? rentLamports(candidateSubmissionSize(q, Math.max(1, answerByteCap)))
-      : 0;
-
   const floor = feePayerFloorLamports();
-  const totalLamports = floor + rent + feeLamports;
+  const totalLamports = floor + feeLamports;
 
   return {
     floorLamports: floor,
-    rentLamports: rent,
     feeLamports,
     totalLamports,
     totalSol: totalLamports / LAMPORTS_PER_SOL,
@@ -431,14 +412,26 @@ export function estimateRegistrationCost(
   nameLengths: number[],
   fundLamportsPerStudent: number,
   transactionCount: number,
-  priorityLamportsPerTransaction = 0
+  priorityLamportsPerTransaction = 0,
+  /**
+   * v2 only: bytes of the `CandidateSubmissionV2` that `register_student_v2`
+   * creates alongside each registration. Zero (the default) is v1, where
+   * the student's wallet pays for its own submission later and the
+   * registering wallet pays nothing for it.
+   *
+   * Without this a v2 batch is under-quoted by the whole submission rent --
+   * about 0.34 SOL on a 150-student, 120-question exam -- and the
+   * affordability check passes a batch the wallet cannot finish.
+   */
+  submissionBytesPerStudent = 0
 ): RegistrationCostEstimate {
   const fundingLamports = fundLamportsPerStudent * nameLengths.length;
   const rent = nameLengths.reduce(
     (sum, nameLen) =>
       sum +
       // StudentRegistration::space_for(name_len)
-      rentLamports(8 + 32 + 4 + (4 + nameLen) + 1),
+      rentLamports(8 + 32 + 4 + (4 + nameLen) + 1) +
+      (submissionBytesPerStudent > 0 ? rentLamports(submissionBytesPerStudent) : 0),
     0
   );
   const feeLamports = transactionCount * (5000 + priorityLamportsPerTransaction);
@@ -452,117 +445,74 @@ export function estimateRegistrationCost(
   };
 }
 
-function testSessionSize(numSigners: number, questionCount: number, answerByteCap: number, nameLen: number, uriLen: number): number {
-  const answerKeyEntrySize = 4 + MAX_ACCEPTED_PER_QUESTION * (4 + answerByteCap);
-  return (
-    8 + // discriminator
-    32 + // authority
-    (4 + nameLen) +
-    (4 + numSigners * 32) + // signers
-    1 + // threshold
-    (4 + numSigners * 32) + // approvals
-    8 + // start_time
-    1 + // is_unlocked
-    1 + // question_count
-    8 + // duration_seconds
-    32 + // questions_content_hash
-    (4 + uriLen) + // questions_uri
-    32 + // content_key_commitment
-    32 + // questions_decryption_key
-    1 + // content_key_revealed
-    32 + // answer_key_commitment
-    (4 + questionCount * answerKeyEntrySize) + // revealed_answer_key
-    1 + // key_revealed
-    (4 + numSigners * 32) + // reveal_approvals
-    32 + // salt
-    1 + // status
-    1 + // answer_byte_cap
-    1 // bump
-  );
-}
+/** `ResultsAccumulator::space()`: 8 + 1 + 32 + 2 + 16*32 + 1. Transient -- created by `open_results`, refunded by `publish_results`. */
+export const RESULTS_ACCUMULATOR_BYTES = 8 + 1 + 32 + 2 + 16 * 32 + 1;
 
-/**
- * v1's `CandidateSubmission::space_for`. Exported as `candidateSubmissionSizeV1`
- * below so the funding audit can price the rent a v1 student paid out of
- * their own wallet and a v2 student never will.
- */
-function candidateSubmissionSize(questionCount: number, answerByteCap: number): number {
-  return (
-    8 + // discriminator
-    32 + // candidate
-    32 + // test_session
-    (4 + questionCount * (4 + answerByteCap)) + // answers
-    (4 + questionCount * 4) + // timestamps (u32)
-    1 + // locked
-    2 + // score
-    1 + // scored
-    1 // bump
-  );
+/** `StudentRegistration::space_for(name_len)`. */
+export function registrationSize(nameLen: number): number {
+  return 8 + 32 + 4 + (4 + nameLen) + 1;
 }
 
 export type SessionCostEstimate = {
-  /** Everything the creator pays: refundable + permanent. */
+  /** Everything the creator puts up: refundable + permanent. */
   creatorSol: number;
   /**
-   * The part the creator can get back. TestSession has `close_session`
-   * and StudentRegistration has `remove_student`, both `close =
-   * authority`.
+   * The part that comes back. Each student's registration and submission
+   * are returned to whoever paid, by `close_candidate`, once results are
+   * published and the dispute window has passed -- and anyone may crank
+   * it, so a creator who never returns does not strand the money. The
+   * results accumulator is refunded sooner, by `publish_results`.
    */
   creatorRefundableSol: number;
   /**
-   * The part that is gone for good -- certificate rent. No instruction
-   * closes a Certificate: `close_session` says in as many words that it
-   * orphans them rather than cascading. Split out because a caller that
-   * shows a "refundable" total was quietly counting this in it.
+   * The part that stays: the session account. It is never closable after
+   * unlock because it is what every certificate is proven against, so it
+   * is the one permanent cost -- and it does not grow with the number of
+   * students.
    */
   creatorPermanentSol: number;
-  perStudentSol: number;
 };
 
 /**
- * On-chain rent for a session at a given registered-student count,
- * split by whether the creator can ever get it back.
+ * On-chain rent for a session at a given registered-student count, split
+ * by whether the creator ever gets it back.
  *
  * Excludes transaction fees (base 5,000 lamports/signature -- negligible
- * next to rent). Registration rent assumes a ~20-byte average name; the
- * exact figure for a known roster is `estimateRegistrationCost`.
+ * next to rent) and student wallet funding, which `studentFundLamportsFor`
+ * prices separately because it is fees rather than rent. Registration rent
+ * assumes a ~20-byte average name; the exact figure for a known roster is
+ * `estimateRegistrationCost`.
  */
 export function estimateSessionCost({
   numSigners,
   questionCount,
-  answerByteCap,
   nameLen,
   uriLen = 72,
   registeredStudents = 0,
 }: {
   numSigners: number;
   questionCount: number;
-  answerByteCap: number;
   nameLen: number;
   uriLen?: number;
   registeredStudents?: number;
 }): SessionCostEstimate {
   const safeSigners = Math.max(0, numSigners);
   const safeQuestions = Math.max(0, questionCount);
-  const safeCap = Math.max(1, answerByteCap);
 
-  const sessionLamports = rentLamports(testSessionSize(safeSigners, safeQuestions, safeCap, nameLen, uriLen));
-  // StudentRegistration, one per registered student, creator-paid. The
-  // paired CnicMarker this used to price alongside it no longer exists.
-  const registrationLamports = rentLamports(8 + 32 + 4 + (4 + 20) + 1); // ~20-byte average name
-  const certificateLamports = rentLamports(8 + 32 + 32 + 2 + 1 + 8 + 1);
-  const submissionLamports = rentLamports(candidateSubmissionSize(safeQuestions, safeCap));
+  const sessionLamports = rentLamports(
+    testSessionSize({ numSigners: safeSigners, questionCount: safeQuestions, nameLen, uriLen })
+  );
+  const perStudentLamports =
+    rentLamports(registrationSize(20)) + // ~20-byte average name
+    rentLamports(candidateSubmissionSize(safeQuestions));
+  const accumulatorLamports = registeredStudents > 0 ? rentLamports(RESULTS_ACCUMULATOR_BYTES) : 0;
 
-  const refundableLamports = sessionLamports + registeredStudents * registrationLamports;
-  const permanentLamports = registeredStudents * certificateLamports;
+  const refundableLamports = registeredStudents * perStudentLamports + accumulatorLamports;
+  const permanentLamports = sessionLamports;
 
   return {
     creatorSol: (refundableLamports + permanentLamports) / LAMPORTS_PER_SOL,
     creatorRefundableSol: refundableLamports / LAMPORTS_PER_SOL,
     creatorPermanentSol: permanentLamports / LAMPORTS_PER_SOL,
-    perStudentSol: submissionLamports / LAMPORTS_PER_SOL,
   };
 }
-
-/** v1 submission size, for tools that must price what a v1 student paid. */
-export const candidateSubmissionSizeV1 = candidateSubmissionSize;

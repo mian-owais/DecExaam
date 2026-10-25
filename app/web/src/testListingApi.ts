@@ -131,6 +131,40 @@ export type PreparedRegistration = { requestId: string; studentId: string; fullN
 export const prepareRegister = (testPda: string, requestIds: string[]) =>
   send<{ items: PreparedRegistration[] }>("/api/requests/prepare-register", "POST", { testPda, requestIds });
 
+export type IssuedExamCode = { rollNumber: number; code: string };
+
+/**
+ * Stores the exam codes a registration batch generated.
+ *
+ * Called **before** the on-chain registration, not after: the derived
+ * candidate pubkey is an input to `register_student_v2`, so the code must
+ * exist first, and persisting it first means a crash mid-batch leaves a
+ * recoverable code rather than a registered student whose credential is
+ * gone. A code alone grants nothing until its registration lands.
+ *
+ * Idempotent server-side (`onConflictDoNothing` on the seat), so retrying
+ * a partly-failed batch re-sends the same codes safely instead of
+ * minting second ones that would derive different wallets.
+ */
+export const storeExamCodes = (testPda: string, codes: IssuedExamCode[]) =>
+  send<{ stored: number; total: number }>("/api/requests/exam-codes", "POST", { testPda, codes });
+
+/**
+ * Deletes the codes for removed seats.
+ *
+ * Must follow every student removal on a v2 test. Roll numbers are reused
+ * after a roster is emptied, and a seat's stored code is never overwritten
+ * (that would strand an existing registration), so a code left behind is
+ * handed to whoever next takes that roll -- while the previous holder's
+ * slip still derives their wallet.
+ */
+export const deleteExamCodes = (testPda: string, rollNumbers: number[]) =>
+  send<{ removed: number }>("/api/requests/exam-codes", "DELETE", { testPda, rollNumbers });
+
+/** Every code for one of the caller's own tests, for printing or reprinting a lost slip. */
+export const fetchExamCodes = (testPda: string) =>
+  get<{ items: IssuedExamCode[] }>(`/api/requests/exam-codes?testPda=${encodeURIComponent(testPda)}`);
+
 export type TeacherRequestsQuery = { q?: string; status?: string; country?: string; sort?: string; page?: number };
 export function fetchTeacherRequests(pda: string, query: TeacherRequestsQuery): Promise<TeacherRequestsPage> {
   const params = new URLSearchParams();

@@ -1,8 +1,17 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { eq } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { db } from "../_db.js";
-import { auditLog, joinRequests, notifications, testListings } from "../../src/db/schema.js";
+import { auditLog, examCodes, joinRequests, notifications, testListings } from "../../src/db/schema.js";
 import { requireStudent, requireTeacherWallet } from "../_auth.js";
+import { decryptExamCode, encryptExamCode } from "../_crypto.js";
+import { isValidExamCode, normalizeExamCode } from "../../src/examCode.js";
+
+/**
+ * Matches prepare-register.ts's MAX_BATCH. Kept in sync by hand for the
+ * same reason that file documents: these are separate Functions with no
+ * shared config module.
+ */
+const MAX_EXAM_CODES_PER_CALL = 100;
 
 /**
  * The two ways a pending join request stops being pending without being
@@ -34,12 +43,20 @@ function actionFromReq(req: VercelRequest): string | null {
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  const action = actionFromReq(req);
+
+  // Folded in here rather than given its own file: the Hobby plan caps
+  // this project at 12 Functions and all 12 are in use, so a new route
+  // under api/ would not deploy. Same reason api/auth/[action].ts owns
+  // role management. This one needs GET as well as POST, so the
+  // method gate moved inside the dispatch.
+  if (action === "exam-codes") return examCodesHandler(req, res);
+
   if (req.method !== "POST") {
     res.status(405).json({ error: "method not allowed" });
     return;
   }
 
-  const action = actionFromReq(req);
   if (action !== "cancel" && action !== "reject") {
     res.status(404).json({ error: "unknown action" });
     return;
@@ -100,4 +117,123 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   });
 
   res.status(200).json({ ok: true });
+}
+
+
+/**
+ * Issue and re-read the per-student exam codes for one test.
+ *
+ * `POST { testPda, codes: [{ rollNumber, code }] }` stores them;
+ * `GET ?testPda=` returns them decrypted for printing or reprinting.
+ *
+ * Both are gated on the teacher wallet session **and** ownership of the
+ * listing, the same pair `prepare-register.ts` uses -- a wallet session
+ * alone would let any signed-in creator read any test's codes, and a code
+ * is enough to sit the exam as that student.
+ *
+ * Codes are written by the teacher's browser rather than minted here. The
+ * derived candidate pubkey is an input to `register_student_v2`, so the
+ * client must know the code before it can build the registration
+ * instruction; generating it server-side would mean a round trip in the
+ * middle of batch construction with nothing gained. The server's job is
+ * durable storage and access control.
+ */
+async function examCodesHandler(req: VercelRequest, res: VercelResponse) {
+  const wallet = requireTeacherWallet(req);
+  if (!wallet) return void res.status(401).json({ error: "not signed in as a teacher" });
+
+  const testPda =
+    req.method === "GET"
+      ? (Array.isArray(req.query.testPda) ? req.query.testPda[0] : req.query.testPda)
+      : ((req.body ?? {}) as { testPda?: string }).testPda;
+  // DELETE carries its target in the body like POST; both are validated
+  // below before anything is touched.
+  if (!testPda) return void res.status(400).json({ error: "testPda is required" });
+
+  const database = db();
+  const [listing] = await database
+    .select()
+    .from(testListings)
+    .where(eq(testListings.testPda, testPda))
+    .limit(1);
+  if (!listing || listing.createdByWallet !== wallet) {
+    return void res.status(403).json({ error: "you are not the creator of this test" });
+  }
+
+  if (req.method === "GET") {
+    const rows = await database
+      .select()
+      .from(examCodes)
+      .where(eq(examCodes.testPda, testPda))
+      .orderBy(asc(examCodes.rollNumber));
+    return void res.status(200).json({
+      items: rows.map((r) => ({ rollNumber: r.rollNumber, code: decryptExamCode(r.codeEncrypted) })),
+    });
+  }
+
+  if (req.method === "DELETE") {
+    // Removing a student must remove their code, or the seat keeps a live
+    // credential for a person who is no longer on the roster.
+    //
+    // It matters because roll numbers are reused: the batch assigns from
+    // the current roster maximum, so emptying a roster sends the next
+    // student back to roll 1. The code is stored per seat and the POST
+    // above deliberately never overwrites it (replacing a seat's code
+    // would strand its existing registration), so without this the new
+    // occupant of roll 1 is handed the OLD code -- and the person who held
+    // that slip before can derive the new student's wallet.
+    const { rollNumbers } = (req.body ?? {}) as { rollNumbers?: unknown };
+    if (!Array.isArray(rollNumbers) || rollNumbers.length === 0 || rollNumbers.length > MAX_EXAM_CODES_PER_CALL) {
+      return void res.status(400).json({ error: "rollNumbers must be a non-empty array" });
+    }
+    if (!rollNumbers.every((n) => Number.isInteger(n) && (n as number) >= 1)) {
+      return void res.status(400).json({ error: "every roll number must be a positive integer" });
+    }
+    const removed = await database
+      .delete(examCodes)
+      .where(and(eq(examCodes.testPda, testPda), inArray(examCodes.rollNumber, rollNumbers as number[])))
+      .returning({ rollNumber: examCodes.rollNumber });
+    return void res.status(200).json({ removed: removed.length });
+  }
+
+  if (req.method !== "POST") return void res.status(405).json({ error: "method not allowed" });
+
+  const { codes } = (req.body ?? {}) as { codes?: { rollNumber?: unknown; code?: unknown }[] };
+  if (!Array.isArray(codes) || codes.length === 0) {
+    return void res.status(400).json({ error: "codes must be a non-empty array" });
+  }
+  if (codes.length > MAX_EXAM_CODES_PER_CALL) {
+    return void res.status(400).json({ error: `at most ${MAX_EXAM_CODES_PER_CALL} codes per call` });
+  }
+
+  const rows: { testPda: string; rollNumber: number; codeEncrypted: string }[] = [];
+  for (const entry of codes) {
+    if (!Number.isInteger(entry.rollNumber) || (entry.rollNumber as number) < 1) {
+      return void res.status(400).json({ error: `invalid roll number: ${String(entry.rollNumber)}` });
+    }
+    if (typeof entry.code !== "string" || !isValidExamCode(entry.code)) {
+      // The code itself is never echoed back, even in an error -- these
+      // responses end up in logs.
+      return void res.status(400).json({ error: `invalid code for roll ${String(entry.rollNumber)}` });
+    }
+    rows.push({
+      testPda,
+      rollNumber: entry.rollNumber as number,
+      codeEncrypted: encryptExamCode(normalizeExamCode(entry.code)),
+    });
+  }
+
+  // Do nothing on conflict rather than overwrite. A seat that already has
+  // a code has already been registered against the wallet that code
+  // derives, so replacing it would strand that registration -- and this
+  // endpoint is called again on every retry of a partly-failed batch.
+  await database.insert(examCodes).values(rows).onConflictDoNothing({
+    target: [examCodes.testPda, examCodes.rollNumber],
+  });
+
+  const stored = await database
+    .select({ rollNumber: examCodes.rollNumber })
+    .from(examCodes)
+    .where(eq(examCodes.testPda, testPda));
+  res.status(200).json({ stored: rows.length, total: stored.length });
 }

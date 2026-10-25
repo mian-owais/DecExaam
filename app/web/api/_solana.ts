@@ -56,36 +56,59 @@ function readOnlyProgram(): anchor.Program<Decexam> {
  * only figure that covers both registration paths -- `join_requests` has no
  * row for a student a creator registered directly through
  * RegisterStudents.tsx, and `roll_labels` has none for a self-service one.
- * `certified` counts Certificate PDAs, which have no database
- * representation at all.
+ * `certified` is how many students' results are in the test's published
+ * results tree -- zero until the creator publishes. There are no per-student
+ * certificate accounts to count: a certificate is a proof against the
+ * published root, so "certified" and "published" are the same event.
  */
 export type CreatorTestStats = { registered: number; certified: number };
 
 /**
- * Every test PDA (base58) this creator is the on-chain authority of.
+ * Every test this creator is the on-chain authority of, with how many
+ * results each has published.
  *
- * `authority` is the first field after the discriminator, so offset 8 is
- * fixed -- and it is the *only* fixed offset on TestSession, because `name`
- * is a variable-length String and everything after it moves. Filtering
- * server-side is the point: listTestSessions (src/solana.ts) fetches every
- * session on the program and filters in JS, which an admin page has no
- * reason to repeat.
+ * `authority` is the first field after `layout_version`, so offset 9 is
+ * fixed -- and it is the *only* fixed offset worth filtering on, because
+ * `name` is a variable-length String and everything after it moves.
+ * Filtering server-side is the point: listTestSessions (src/solana.ts)
+ * fetches every session on the program and filters in JS, which an admin
+ * page has no reason to repeat.
  *
- * `dataSlice: {length: 0}` because the caller wants the keys, not the
- * accounts -- nothing is decoded, so the MIN_TEST_SESSION_SIZE guard
- * listTestSessions needs (against a garbage Vec length in a mis-sized
- * account) has nothing to protect here.
+ * Whole accounts are fetched, not sliced, because `results_count` sits
+ * after several variable-length fields and so has no fixed offset. That is
+ * a few hundred bytes per test the creator owns -- small next to the
+ * program-wide registration scan this runs alongside.
  */
-async function listCreatorTestPdas(program: anchor.Program<Decexam>, creatorWallet: string): Promise<string[]> {
-  const filter = program.coder.accounts.memcmp("testSession");
+async function listCreatorSessions(
+  program: anchor.Program<Decexam>,
+  creatorWallet: string
+): Promise<{ pda: string; resultsCount: number }[]> {
+  const filter = program.coder.accounts.memcmp("testSessionV2");
   const resp = await program.provider.connection.getProgramAccounts(program.programId, {
     filters: [
-      ...(filter?.offset !== undefined && filter?.bytes !== undefined ? [{ memcmp: filter }] : []),
-      { memcmp: { offset: 8, bytes: creatorWallet } },
+      { memcmp: { offset: filter.offset, bytes: filter.bytes as string } },
+      // 9, not 8: TestSessionV2 puts a one-byte `layout_version` ahead of
+      // `authority`. The old offset would match no authority at all, so a
+      // creator's tests would silently list as empty.
+      { memcmp: { offset: 9, bytes: creatorWallet } },
     ],
-    dataSlice: { offset: 0, length: 0 },
   });
-  return resp.map(({ pubkey }) => pubkey.toBase58());
+
+  const out: { pda: string; resultsCount: number }[] = [];
+  for (const { pubkey, account } of resp) {
+    try {
+      // The discriminator filter above already guarantees the layout, so a
+      // decode failure here means a corrupt account, not a different type:
+      // skip it rather than fail the whole admin page.
+      const decoded = program.coder.accounts.decode("testSessionV2", account.data) as unknown as {
+        resultsCount: number;
+      };
+      out.push({ pda: pubkey.toBase58(), resultsCount: decoded.resultsCount });
+    } catch {
+      /* skip */
+    }
+  }
+  return out;
 }
 
 /**
@@ -108,7 +131,7 @@ async function listCreatorTestPdas(program: anchor.Program<Decexam>, creatorWall
  */
 async function tallyBySession(
   program: anchor.Program<Decexam>,
-  accountName: "studentRegistration" | "certificate",
+  accountName: "studentRegistration",
   sliceLength: number
 ): Promise<Map<string, number>> {
   const filter = program.coder.accounts.memcmp(accountName);
@@ -132,7 +155,7 @@ async function tallyBySession(
 /**
  * Tests owned by `creatorWallet`, each with its registered/certified counts.
  *
- * Three getProgramAccounts regardless of how many tests the creator has --
+ * Two getProgramAccounts regardless of how many tests the creator has --
  * the property worth protecting here. A per-session loop would be 3N+1
  * (see fetchSessionRosterStats's doc comment in src/rollNumber.ts, and the
  * migration away from it recorded in CreatorDashboard.tsx).
@@ -152,7 +175,7 @@ export async function fetchCreatorTestStats(creatorWallet: string): Promise<Map<
  * a polling path: this is an admin opening a page, and a roster count that
  * is two minutes stale tells the same story as a live one. The in-flight
  * map is what stops two admins (or a double-mount) both paying for the same
- * three getProgramAccounts.
+ * two getProgramAccounts.
  */
 const STATS_TTL_MS = 120_000;
 const STATS_MAX_ENTRIES = 100;
@@ -192,17 +215,16 @@ async function cachedStats(
 
 async function scanCreatorTestStats(creatorWallet: string): Promise<Map<string, CreatorTestStats>> {
   const program = readOnlyProgram();
-  const [testPdas, registrations, certificates] = await Promise.all([
-    listCreatorTestPdas(program, creatorWallet),
+  const [sessions, registrations] = await Promise.all([
+    listCreatorSessions(program, creatorWallet),
     tallyBySession(program, "studentRegistration", 36),
-    tallyBySession(program, "certificate", 32),
   ]);
 
   const stats = new Map<string, CreatorTestStats>();
-  for (const pda of testPdas) {
-    stats.set(pda, {
-      registered: registrations.get(pda) ?? 0,
-      certified: certificates.get(pda) ?? 0,
+  for (const s of sessions) {
+    stats.set(s.pda, {
+      registered: registrations.get(s.pda) ?? 0,
+      certified: s.resultsCount,
     });
   }
   return stats;
@@ -242,7 +264,7 @@ export async function findMissingSessions(testPdas: string[]): Promise<string[]>
 export async function fetchTestSessionAuthority(testPda: string): Promise<string | null> {
   try {
     const program = readOnlyProgram();
-    const acc = await program.account.testSession.fetch(new PublicKey(testPda));
+    const acc = await program.account.testSessionV2.fetch(new PublicKey(testPda));
     return (acc as unknown as { authority: PublicKey }).authority.toBase58();
   } catch {
     return null;
@@ -260,7 +282,7 @@ export async function fetchTestSessionAuthority(testPda: string): Promise<string
 export async function fetchTestSessionStartTime(testPda: string): Promise<number | null> {
   try {
     const program = readOnlyProgram();
-    const acc = await program.account.testSession.fetch(new PublicKey(testPda));
+    const acc = await program.account.testSessionV2.fetch(new PublicKey(testPda));
     return (acc as unknown as { startTime: anchor.BN }).startTime.toNumber();
   } catch {
     return null;

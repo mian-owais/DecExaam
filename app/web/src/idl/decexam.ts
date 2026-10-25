@@ -16,10 +16,19 @@ export type Decexam = {
     {
       "name": "approveReveal",
       "docs": [
-        "One of the authorized multi-sig signers approves revealing the",
-        "answer key, once the exam has ended. Independent from",
-        "`approve_unlock`'s approvals -- this is the single most sensitive",
-        "action in the program, so it gets its own threshold gate."
+        "Records a signer's approval to reveal the v1 answer key.",
+        "",
+        "**Historical, and it gates nothing.** This used to be documented",
+        "here as \"its own threshold gate\", which was never true: nothing",
+        "reads `reveal_approvals`, and `reveal_answer_key` below checks only",
+        "`has_one = authority`. The claim mattered because these doc",
+        "comments are compiled into the IDL the browser loads, so the one",
+        "place an integrator would look asserted a control that did not",
+        "exist. Kept callable rather than removed, since deleting it is a",
+        "breaking IDL change for no behavioural gain, and v1 layouts cannot",
+        "change while v1 sessions are live.",
+        "",
+        "v2 has the real gate: see `approve_reveal_v2`."
       ],
       "discriminator": [
         189,
@@ -39,6 +48,37 @@ export type Decexam = {
         {
           "name": "testSession",
           "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "approveRevealV2",
+      "docs": [
+        "A listed signer approves revealing the answer key, once the exam",
+        "has ended. Independent of `approve_unlock_v2`: this is the most",
+        "sensitive action in the program, so it has its own threshold and",
+        "its own bitmap, and `reveal_answer_key_v2` enforces it on every",
+        "chunk."
+      ],
+      "discriminator": [
+        174,
+        126,
+        158,
+        175,
+        59,
+        89,
+        30,
+        119
+      ],
+      "accounts": [
+        {
+          "name": "testSession",
+          "writable": true
+        },
+        {
+          "name": "signer",
+          "signer": true
         }
       ],
       "args": []
@@ -491,7 +531,14 @@ export type Decexam = {
       "name": "initializeTestSessionV2",
       "docs": [
         "Creates a v2 session: `payer` is separate from `authority` and is",
-        "recorded, so every later close refunds whoever actually paid."
+        "recorded, so every later close refunds whoever actually paid.",
+        "",
+        "Takes two independent thresholds. `threshold` gates the unlock;",
+        "`reveal_threshold` gates publishing the answer key, which is the",
+        "more sensitive of the two. Both are bounded to the signer count,",
+        "and the signer set must contain no duplicates -- a repeated pubkey",
+        "can only ever set one approval bit, which would make a threshold",
+        "unreachable rather than merely weaker."
       ],
       "discriminator": [
         201,
@@ -577,6 +624,10 @@ export type Decexam = {
         },
         {
           "name": "threshold",
+          "type": "u8"
+        },
+        {
+          "name": "revealThreshold",
           "type": "u8"
         },
         {
@@ -1213,9 +1264,14 @@ export type Decexam = {
     {
       "name": "revealAnswerKey",
       "docs": [
-        "Authority reveals the accepted-answer table (one or more chunks);",
-        "requires threshold `approve_reveal` approvals first, then is",
-        "verified on-chain against the commitment made at test creation."
+        "Authority reveals the accepted-answer table (one or more chunks),",
+        "verified on-chain against the commitment made at test creation.",
+        "",
+        "Single-authority: multi-sig gates only `unlock_session` in v1. The",
+        "commitment check proves the key was fixed before the exam opened",
+        "and not altered afterwards, but says nothing about *when* it was",
+        "published or by how many parties. `reveal_answer_key_v2` is the",
+        "version with a threshold."
       ],
       "discriminator": [
         77,
@@ -1270,7 +1326,11 @@ export type Decexam = {
       "name": "revealAnswerKeyV2",
       "docs": [
         "Authority reveals the flat answer key in chunks, verified against",
-        "the commitment once complete."
+        "the commitment once complete.",
+        "",
+        "Requires `reveal_threshold` approvals via `approve_reveal_v2`,",
+        "re-checked on every chunk. Unlike v1's docstring, this one is",
+        "enforced."
       ],
       "discriminator": [
         35,
@@ -2277,6 +2337,11 @@ export type Decexam = {
       "code": 6037,
       "name": "disputeWindowOpen",
       "msg": "The dispute window has not closed yet"
+    },
+    {
+      "code": 6038,
+      "name": "duplicateSigner",
+      "msg": "The signer set contains a duplicate pubkey"
     }
   ],
   "types": [
@@ -3341,6 +3406,32 @@ export type Decexam = {
             "docs": [
               "One bit per entry in `signers`. v1 spent `4 + 32 * MAX_SIGNERS`",
               "bytes on a `Vec<Pubkey>` to record at most five booleans."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "revealThreshold",
+            "docs": [
+              "How many listed signers must `approve_reveal_v2` before the answer",
+              "key can be revealed. Independent of `threshold`, which gates only",
+              "the unlock.",
+              "",
+              "Revealing the key is the most sensitive action in the program --",
+              "after it lands, every answer is public and scoring is mechanical --",
+              "so it gets its own gate rather than riding on the unlock's. v1",
+              "documented such a gate but never enforced one (`approve_reveal`",
+              "recorded approvals that nothing ever read), and the first cut of v2",
+              "dropped the instruction entirely. Set it to 1 for a solo teacher",
+              "and nothing changes for them; an institution can require several."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "revealApprovalBitmap",
+            "docs": [
+              "One bit per entry in `signers`, as `approval_bitmap` is for the",
+              "unlock. Separate so approving an unlock is never mistaken for",
+              "consenting to a reveal."
             ],
             "type": "u8"
           },

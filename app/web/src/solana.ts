@@ -20,6 +20,7 @@ import type { Decexam } from "./idl/decexam";
 import { createFailoverFetch } from "./rpcFailover";
 import idl from "./idl/decexam.json";
 import type { TestSessionAccount } from "./hooks";
+import { decodeSession, sessionMemcmp } from "./accountDecode";
 import {
   CLUSTER,
   IS_LOCALNET,
@@ -287,26 +288,42 @@ export async function airdrop(pubkey: PublicKey, sol = 5): Promise<void> {
   await airdropConnection.confirmTransaction({ signature: sig, ...latest });
 }
 
+/* ------------------------------------------------------------------ */
+/* PDAs                                                                */
+/* ------------------------------------------------------------------ */
+
 export function testSessionPda(authority: PublicKey, testId: anchor.BN): PublicKey {
   return PublicKey.findProgramAddressSync(
-    [Buffer.from("test_session"), authority.toBuffer(), testId.toArrayLike(Buffer, "le", 8)],
+    [Buffer.from("session2"), authority.toBuffer(), testId.toArrayLike(Buffer, "le", 8)],
     PROGRAM_ID
   )[0];
 }
 
 export function submissionPda(testSession: PublicKey, candidate: PublicKey): PublicKey {
   return PublicKey.findProgramAddressSync(
-    [Buffer.from("submission"), testSession.toBuffer(), candidate.toBuffer()],
+    [Buffer.from("submission2"), testSession.toBuffer(), candidate.toBuffer()],
     PROGRAM_ID
   )[0];
 }
 
-export function certificatePda(testSession: PublicKey, candidate: PublicKey): PublicKey {
+/**
+ * The results accumulator. One per session, created by `open_results` and
+ * closed by `publish_results`, so it exists only between those two.
+ */
+export function resultsPda(testSession: PublicKey): PublicKey {
   return PublicKey.findProgramAddressSync(
-    [Buffer.from("certificate"), testSession.toBuffer(), candidate.toBuffer()],
+    [Buffer.from("results"), testSession.toBuffer()],
     PROGRAM_ID
   )[0];
 }
+
+/**
+ * There is deliberately no certificate PDA. A certificate is a Merkle
+ * inclusion proof against `TestSessionV2.results_root` (see
+ * merkleResults.ts), which is what removes the per-student rent that could
+ * never be reclaimed. If you find yourself wanting one, you want
+ * `resultsPda` and a proof.
+ */
 
 /**
  * Runs async tasks with at most `limit` in flight at once, instead of
@@ -365,27 +382,35 @@ export function runWithConcurrency<T>(items: T[], limit: number, task: (item: T)
  * client-side, before decode is ever attempted, without needing every
  * account to match one exact size.
  */
-// TestSession::space_for(1, 1, 0, 0) in programs/decexam/src/state.rs -- the
-// smallest byte size any valid current-layout TestSession could have.
-const MIN_TEST_SESSION_SIZE = 403;
+// Re-exported from accountDecode.ts, which derives it from the shared
+// size formula rather than hardcoding it.
+//
+// This was a literal `403`, attributed to `TestSession::space_for(1, 1, 0,
+// 0)` -- a four-argument call to a five-argument function. The true
+// minimum is 358, so the guard was 45 bytes too high and silently dropped
+// every small session from this list: three real devnet sessions (393-400
+// bytes, all 1-question) never appeared in the student-facing "pick a
+// session to join" list at all. A floor that is too high fails silently,
+// which is why it is now computed instead of written down.
 
 export async function listTestSessions(): Promise<{ pubkey: PublicKey; account: TestSessionAccount }[]> {
-  const coder = readOnlyProgram.coder.accounts;
-  const filter = coder.memcmp("testSession");
+  // One discriminator-filtered scan. An unfiltered scan is not the
+  // alternative: it would pull every registration and submission the
+  // program has ever held. Callers cache the result for 60s.
+  //
+  // `decodeSession` is the whole guard: it checks the discriminator,
+  // applies the size floor that keeps Borsh from reading a garbage length,
+  // and decodes with the camelCase coder. It returns null rather than
+  // throwing, so one unreadable account cannot take out the list -- and an
+  // account from the superseded layout simply isn't listed.
+  const filter = sessionMemcmp();
   const resp = await connection.getProgramAccounts(PROGRAM_ID, {
-    filters: [...(filter?.offset !== undefined && filter?.bytes !== undefined ? [{ memcmp: filter }] : [])],
+    filters: [{ memcmp: { offset: filter.offset, bytes: filter.bytes as string } }],
   });
-
   const sessions: { pubkey: PublicKey; account: TestSessionAccount }[] = [];
   for (const { pubkey, account } of resp) {
-    if (account.data.length < MIN_TEST_SESSION_SIZE) continue;
-    try {
-      sessions.push({ pubkey, account: coder.decode("testSession", account.data) as unknown as TestSessionAccount });
-    } catch {
-      // Belt-and-suspenders: the size floor above should already guarantee
-      // a decodable layout, but skip rather than fail the whole list if
-      // that assumption is ever wrong.
-    }
+    const decoded = decodeSession(account.data);
+    if (decoded) sessions.push({ pubkey, account: decoded as unknown as TestSessionAccount });
   }
   return sessions.sort((a, b) => b.account.startTime.toNumber() - a.account.startTime.toNumber());
 }

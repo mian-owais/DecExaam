@@ -30,6 +30,14 @@ pub fn handler(
         test_session.status == TestStatus::Ended,
         DecExamError::TestNotEnded
     );
+    // The reveal threshold, checked on every chunk rather than only the
+    // first. Checking just the first would let a partially revealed key
+    // sit there after an approval was withdrawn, and re-checking costs a
+    // popcount on a byte already in memory.
+    require!(
+        test_session.reveal_approval_bitmap.count_ones() as u8 >= test_session.reveal_threshold,
+        DecExamError::RevealApprovalsNotMet
+    );
     require!(
         start_index as usize == test_session.revealed_answer_key.len(),
         DecExamError::InvalidChunk

@@ -16,11 +16,18 @@
  * characters, in any script -- `\p{L}` keeps non-Latin names intact rather
  * than deleting them the way an `[A-Z0-9]` filter would.
  *
- * Safe to be this permissive because the name is never the key. In
- * `resolveStudentLogin` it is a second factor behind an exact CNIC-hash
- * match, and in `findStudentSessions` the hash must match exactly too --
- * so the worst this can do is match a name that differs only in spacing
- * or punctuation from someone who already proved the same ID.
+ * This used to be justified by the name being "a second factor behind an
+ * exact CNIC-hash match". That hash no longer exists on-chain -- the roll
+ * number replaced it -- so there is no first factor behind which this is
+ * second, and permissive normalization here means two students whose names
+ * differ only in spacing or punctuation are indistinguishable to
+ * `resolveStudentLogin` and `findStudentSessions`.
+ *
+ * That is tolerable only because the name is a usability check rather than
+ * a credential: it catches a mistyped roll number, it does not
+ * authenticate anyone. The actual credential is being added separately
+ * (see examCode.ts); until it lands, the roll number alone is sufficient
+ * to act as a student.
  */
 export function normalizeStudentName(name: string): string {
   return name.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");

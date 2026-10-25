@@ -503,6 +503,24 @@ pub struct TestSessionV2 {
     /// bytes on a `Vec<Pubkey>` to record at most five booleans.
     pub approval_bitmap: u8,
 
+    /// How many listed signers must `approve_reveal_v2` before the answer
+    /// key can be revealed. Independent of `threshold`, which gates only
+    /// the unlock.
+    ///
+    /// Revealing the key is the most sensitive action in the program --
+    /// after it lands, every answer is public and scoring is mechanical --
+    /// so it gets its own gate rather than riding on the unlock's. v1
+    /// documented such a gate but never enforced one (`approve_reveal`
+    /// recorded approvals that nothing ever read), and the first cut of v2
+    /// dropped the instruction entirely. Set it to 1 for a solo teacher
+    /// and nothing changes for them; an institution can require several.
+    pub reveal_threshold: u8,
+
+    /// One bit per entry in `signers`, as `approval_bitmap` is for the
+    /// unlock. Separate so approving an unlock is never mistaken for
+    /// consenting to a reveal.
+    pub reveal_approval_bitmap: u8,
+
     pub start_time: i64,
     pub is_unlocked: bool,
     pub question_count: u8,
@@ -578,6 +596,8 @@ impl TestSessionV2 {
             + (4 + num_signers * 32) // signers
             + 1 // threshold
             + 1 // approval_bitmap
+            + 1 // reveal_threshold
+            + 1 // reveal_approval_bitmap
             + 8 // start_time
             + 1 // is_unlocked
             + 1 // question_count

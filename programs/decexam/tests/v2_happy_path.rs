@@ -223,6 +223,7 @@ fn an_unsponsored_session_refunds_its_creator() {
     let mut ctx: CtxV2 = new_session_v2_with(
         1,
         1,
+        1, // reveal_threshold
         4,
         3600,
         0,

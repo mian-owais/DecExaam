@@ -230,6 +230,7 @@ fn the_dispute_window_can_be_lengthened_but_never_shortened() {
     let mut ctx = new_session_v2_with(
         1,
         1,
+        1, // reveal_threshold
         2,
         3600,
         0,

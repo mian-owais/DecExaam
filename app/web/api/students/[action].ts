@@ -1,8 +1,9 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "../_db.js";
-import { joinRequests, notifications, testListings } from "../../src/db/schema.js";
+import { examCodes, joinRequests, notifications, testListings } from "../../src/db/schema.js";
 import { requireStudent } from "../_auth.js";
+import { decryptExamCode } from "../_crypto.js";
 
 /**
  * /api/students/requests and /api/students/notifications collapsed into one
@@ -64,7 +65,72 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const action = Array.isArray(raw) ? raw[0] : raw;
 
   if (action === "requests" && req.method === "GET") return myRequests(req, res);
+  if (action === "exam-code" && req.method === "GET") return myExamCode(req, res);
   if (action === "notifications") return notificationsHandler(req, res);
 
   res.status(404).json({ error: "not found" });
+}
+
+
+/**
+ * The signed-in student's own exam code for one test.
+ *
+ * Authorisation is the whole point of this endpoint, so it is worth being
+ * explicit about what establishes it. The session cookie gives a
+ * `studentId`; `join_requests` holds the only trustworthy
+ * `(testPda, studentId, rollNumber)` link, written by the teacher at
+ * approval time; and the code is looked up by the roll number found
+ * *there*, never by one supplied in the request. A caller cannot ask for
+ * another seat's code, because the roll number is not an input.
+ *
+ * Only an `approved` request yields a code. A pending or rejected one has
+ * no roll number, and a cancelled one should not keep handing out a
+ * credential.
+ *
+ * Note this covers only the self-service population. Teacher-typed and
+ * CSV-imported students have no account and no join_requests row, so they
+ * receive their code on the printed slip instead -- which is why the
+ * slip exists rather than being a convenience.
+ */
+async function myExamCode(req: VercelRequest, res: VercelResponse) {
+  const studentId = requireStudent(req);
+  if (!studentId) return void res.status(401).json({ error: "not signed in" });
+
+  const raw = req.query.testPda;
+  const testPda = Array.isArray(raw) ? raw[0] : raw;
+  if (!testPda) return void res.status(400).json({ error: "testPda is required" });
+
+  const database = db();
+  const [request] = await database
+    .select({ rollNumber: joinRequests.rollNumber, status: joinRequests.status })
+    .from(joinRequests)
+    .where(and(eq(joinRequests.testPda, testPda), eq(joinRequests.studentId, studentId)))
+    .limit(1);
+
+  // Not-registered and no-such-test are the same answer, so this cannot
+  // be used to probe which tests exist.
+  if (!request || request.status !== "approved" || request.rollNumber === null) {
+    return void res.status(404).json({ error: "no exam code for this test" });
+  }
+
+  const [row] = await database
+    .select({ codeEncrypted: examCodes.codeEncrypted })
+    .from(examCodes)
+    .where(and(eq(examCodes.testPda, testPda), eq(examCodes.rollNumber, request.rollNumber)))
+    .limit(1);
+
+  if (!row) {
+    // Registered on-chain but no code stored: a pre-exam-code session, or
+    // a batch whose code upload failed. Distinguished from "not yours"
+    // because the student can act on it -- their teacher can reissue.
+    return void res.status(409).json({
+      error: "no exam code has been issued for your seat yet -- ask whoever set up the test",
+      rollNumber: request.rollNumber,
+    });
+  }
+
+  res.status(200).json({
+    rollNumber: request.rollNumber,
+    code: decryptExamCode(row.codeEncrypted),
+  });
 }

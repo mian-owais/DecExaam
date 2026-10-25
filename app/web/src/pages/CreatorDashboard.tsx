@@ -330,28 +330,23 @@ export default function CreatorDashboard() {
     return { registered, certificatesIssued, loaded };
   }, [sessions, stats]);
 
-  // Same closeSession call already used by RegisterStudents.tsx's "Danger
+  // Same closeSessionV2 call already used by RegisterStudents.tsx's "Danger
   // zone" -- surfaced here too so deleting a session doesn't require
-  // opening it first. Only ever refunds the TestSession account itself
-  // (`close = authority` in close_session.rs); any registered students,
-  // submissions, or certificates are left orphaned, not deleted -- the
-  // confirm prompt below says so explicitly whenever those counts are
-  // already known for this row.
-  const handleDelete = async (pubkey: PublicKey, name: string, stat: StatSlot) => {
+  // opening it first. `close_session_v2` refuses once the test has opened
+  // or any student is registered, so it can never leave orphaned accounts.
+  const handleDelete = async (pubkey: PublicKey, name: string, _stat: StatSlot) => {
     if (!anchorWallet) {
       log("error: connect a wallet first");
       return;
     }
     const label = name || "this test";
-    const knownDetail =
-      stat && stat !== "error"
-        ? ` It has ${stat.registered} registered student${stat.registered === 1 ? "" : "s"} and ` +
-          `${stat.certificatesIssued} issued certificate${stat.certificatesIssued === 1 ? "" : "s"} -- closing it ` +
-          "won't delete those, but you won't be able to find or manage them from here again."
-        : "";
+    // The row carries the account, which names who paid the rent.
+    const target = sessions?.find((s) => s.pubkey.equals(pubkey))?.account;
+    if (!target) return;
     const confirmed = window.confirm(
       `Close "${label}" permanently? This can't be undone. The test account is deleted and its rent refunded ` +
-        `to your wallet.${knownDetail}`
+        `to your wallet. It can only be closed while it is still a draft with no registered students; ` +
+        `otherwise the program will refuse.`
     );
     if (!confirmed) return;
 
@@ -359,7 +354,14 @@ export default function CreatorDashboard() {
     setDeletingKey(key);
     try {
       const program = programFor(anchorWallet);
-      await program.methods.closeSession().accounts({ testSession: pubkey }).rpc();
+      // Refunds the recorded rent_payer, which on an unsponsored test is
+      // this wallet. `authority` is passed explicitly: it carries a
+      // relation to `testSession`, so Anchor would otherwise fetch the
+      // session account just to resolve it.
+      await program.methods
+        .closeSessionV2()
+        .accountsPartial({ authority: anchorWallet.publicKey, rentPayer: target.rentPayer, testSession: pubkey })
+        .rpc();
       // Otherwise the closed test reappears the moment anything (this page's
       // own refresh, or a Home visit within the TTL) re-reads the cached list.
       invalidate("sessions");

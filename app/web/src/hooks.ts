@@ -2,64 +2,73 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import * as anchor from "@coral-xyz/anchor";
 import type { PublicKey } from "@solana/web3.js";
 import { useConnection } from "@solana/wallet-adapter-react";
-import { chainTime, connection as rpcConnection, readOnlyProgram, rpcFailoverStats, submissionPda } from "./solana";
+import {
+  chainTime,
+  connection as rpcConnection,
+  readOnlyProgram,
+  rpcFailoverStats,
+  submissionPda,
+} from "./solana";
+import { decodeSession, decodeSubmission, isLegacySession } from "./accountDecode";
 
 export type QuestionAnswerKeyAccount = {
   accepted: Buffer[];
 };
 
+/**
+ * A `TestSessionV2` account, as decoded by accountDecode.ts.
+ *
+ *  - `approvalBitmap` is a popcount for "how many have approved" and a
+ *    bitmask over `signers` for "who".
+ *  - `revealedAnswerKey` is a flat `number[]`, one byte per question.
+ *  - Answers are always one byte, so there is no per-session byte cap.
+ *  - `revealThreshold`/`revealApprovalBitmap` gate the answer-key reveal
+ *    independently of the unlock.
+ */
 export type TestSessionAccount = {
   authority: PublicKey;
+  /** Who paid, and who every close refunds. Equals `authority` on an unsponsored test. */
+  rentPayer: PublicKey;
   name: string;
   signers: PublicKey[];
   threshold: number;
-  approvals: PublicKey[];
+  approvalBitmap: number;
+  revealThreshold: number;
+  revealApprovalBitmap: number;
   startTime: anchor.BN;
   isUnlocked: boolean;
   questionCount: number;
-  /**
-   * Longest answer this session accepts, in bytes (`answer_byte_cap`
-   * on-chain). Present on the account all along; this mirror just never
-   * listed it, because nothing read it until the answer flush needed to
-   * know how many answers fit in one `submit_answers` call.
-   */
-  answerByteCap: number;
   durationSeconds: anchor.BN;
   questionsContentHash: number[];
   questionsUri: string;
   contentKeyCommitment: number[];
-  /** Persisted once revealed -- zeroed/meaningless before `contentKeyRevealed`. */
   questionsDecryptionKey: number[];
   contentKeyRevealed: boolean;
   answerKeyCommitment: number[];
-  revealedAnswerKey: QuestionAnswerKeyAccount[];
+  /** Flat, one byte per question. */
+  revealedAnswerKey: number[];
   keyRevealed: boolean;
-  /** Signers who have approved revealing the answer key -- independent from `approvals`. */
-  revealApprovals: PublicKey[];
-  /** Persisted once revealed -- zeroed/meaningless before `keyRevealed`. */
   salt: number[];
   status: Record<string, unknown>;
+  disputeWindowSeconds: number;
+  /** Registered candidates. `publish_results` requires the tree to cover exactly this many. */
+  submissionsCount: number;
+  resultsCount: number;
+  resultsRoot: number[];
+  /** Zero until `publish_results`, and the clock the dispute window counts from. */
+  resultsPublishedAt: anchor.BN;
   bump: number;
 };
 
 export type CandidateSubmissionAccount = {
   candidate: PublicKey;
   testSession: PublicKey;
-  answers: Buffer[];
-  // On-chain type is `Vec<u32>` (state.rs) -- Anchor decodes u32 to a
-  // plain JS number, same as `score` (u16) and `bump` (u8) below, never a
-  // BN (that's reserved for u64/i64/u128/i128, where a JS number would
-  // lose precision). This was wrongly declared as `anchor.BN[]` before,
-  // which TypeScript never caught because the account comes through an
-  // unchecked `as unknown as CandidateSubmissionAccount` cast -- see this
-  // type's construction site below. TakeTest.tsx's own
-  // `submission.timestamps[i].toNumber()` crashed with "not a function"
-  // for exactly this reason on every reload of an in-progress or
-  // completed exam with at least one on-chain-saved answer, which is the
-  // whole scenario this field exists to support (recovering answers
-  // after an outage/reload -- see the effect that reads it).
-  // ResultsPage.tsx's timeTakenFrom already worked around the wrong type
-  // defensively (its own comment says as much); this is the actual fix.
+  /** What makes a roll -> pubkey map possible at all. */
+  rollNumber: number;
+  rentPayerKind: Record<string, unknown>;
+  /** One byte per question; 0xFF means unanswered. */
+  answers: number[];
+  /** Seconds since `startTime`, per question. */
   timestamps: number[];
   locked: boolean;
   score: number;
@@ -67,13 +76,15 @@ export type CandidateSubmissionAccount = {
   bump: number;
 };
 
-export type CertificateAccount = {
-  testSession: PublicKey;
-  candidate: PublicKey;
+/**
+ * One student's published result: the proven Merkle leaf, in the shape the
+ * pages show. There is no per-student certificate account -- a result is a
+ * proof against `TestSessionAccount.resultsRoot`.
+ */
+export type CertificateData = {
   score: number;
   questionCount: number;
-  issuedAt: anchor.BN;
-  bump: number;
+  issuedAt: number;
 };
 
 /**
@@ -257,6 +268,9 @@ export function useLocalClock(now: number | null): number | null {
 export function useTestSessionState(sessionPda: PublicKey | null, candidate: PublicKey | null) {
   const [session, setSession] = useState<TestSessionAccount | null>(null);
   const [submission, setSubmission] = useState<CandidateSubmissionAccount | null>(null);
+  // True when the address holds a session from the superseded layout, which
+  // this app does not read. Lets a page say so instead of spinning forever.
+  const [legacy, setLegacy] = useState(false);
   const [now, setNow] = useState<number | null>(null);
   // Distinguishes "haven't polled yet for this candidate" from "polled and
   // genuinely found nothing" -- without this, switching to a new candidate
@@ -277,6 +291,7 @@ export function useTestSessionState(sessionPda: PublicKey | null, candidate: Pub
   useEffect(() => {
     setSession(null);
     setSubmission(null);
+    setLegacy(false);
     setLoaded(false);
     if (!sessionPda) return;
 
@@ -316,25 +331,20 @@ export function useTestSessionState(sessionPda: PublicKey | null, candidate: Pub
         if (cancelled) return;
 
         if (infos[0]) {
-          try {
-            setSession(
-              readOnlyProgram.coder.accounts.decode("testSession", infos[0].data) as unknown as TestSessionAccount
-            );
-          } catch {
-            // present but undecodable -- leave the last good value alone
-          }
+          const decoded = decodeSession(infos[0].data);
+          // Null means unrecognised, too short, or undecodable. Leave the
+          // last good value alone rather than blanking a page mid-exam.
+          if (decoded) setSession(decoded as unknown as TestSessionAccount);
+          else if (isLegacySession(infos[0].data)) setLegacy(true);
         }
         if (wantSubmission) {
           lastSubmissionRead = Date.now();
           let next: CandidateSubmissionAccount | null = null;
           if (infos[1]) {
             try {
-              next = readOnlyProgram.coder.accounts.decode(
-                "candidateSubmission",
-                infos[1].data
-              ) as unknown as CandidateSubmissionAccount;
+              next = decodeSubmission(infos[1].data) as unknown as CandidateSubmissionAccount | null;
             } catch {
-              next = null;
+              // Undecodable: treat as absent rather than blanking the page.
             }
           }
           setSubmission(next);
@@ -419,5 +429,5 @@ export function useTestSessionState(sessionPda: PublicKey | null, candidate: Pub
 
   const refresh = useCallback(() => pollRef.current(), []);
 
-  return { session, submission, now, refresh, loaded };
+  return { session, submission, now, refresh, loaded, legacy };
 }

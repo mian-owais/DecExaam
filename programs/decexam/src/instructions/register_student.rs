@@ -24,6 +24,23 @@ use crate::state::*;
 /// register-then-transfer pair per student. `fund_lamports = 0` is a valid,
 /// harmless no-op transfer, for a caller that wants to register without
 /// funding.
+/// Ceiling on what one v1 student may be funded with, so a client bug or
+/// a mistyped amount cannot drain the authority's wallet one registration
+/// at a time. v1 had no bound at all: the app batches ten registrations
+/// into a single wallet prompt that does not itemise per-student lamports,
+/// so a compromised bundle could have emptied a creator's balance behind
+/// one approval that looked ordinary.
+///
+/// Deliberately looser than v2's `MAX_STUDENT_FUND_LAMPORTS`
+/// (10,000,000). A v1 student pays their own `CandidateSubmission` rent,
+/// so their legitimate worst case is 12,753,680 lamports -- already over
+/// v2's cap -- and the app currently passes a flat 60,000,000. Reusing
+/// v2's figure here would reject every real v1 registration. 0.1 SOL
+/// bounds the damage to a little above the largest honest amount while
+/// leaving current behaviour untouched; the point is to make the loss
+/// bounded, not tight.
+pub const MAX_STUDENT_FUND_LAMPORTS_V1: u64 = 100_000_000;
+
 pub fn handler(
     ctx: Context<RegisterStudent>,
     roll_number: u32,
@@ -38,6 +55,10 @@ pub fn handler(
     require!(
         name.len() <= MAX_STUDENT_NAME_LEN,
         DecExamError::NameTooLong
+    );
+    require!(
+        fund_lamports <= MAX_STUDENT_FUND_LAMPORTS_V1,
+        DecExamError::FundingTooLarge
     );
 
     let registration = &mut ctx.accounts.registration;

@@ -6,13 +6,15 @@ import type { PublicKey } from "@solana/web3.js";
  * registered previously lived only in React state and was simply lost --
  * leaving the creator to re-upload the CSV with no idea how far it got.
  *
- * This persists the still-unregistered remainder (in the same
- * browser-local, plaintext-CNIC spirit as cnicStore.ts, which already holds
- * the same IDs for the same session) so the page can offer to finish the
- * job. Resuming is safe by construction: `handleRegister` reconciles
- * against the chain via `lookupRegistrationsByCnic` before building any
- * instruction, so anyone who did land is skipped rather than
- * double-registered.
+ * This persists the still-unregistered remainder, browser-local, so the
+ * page can offer to finish the job. Resuming is safe by construction:
+ * `handleRegister` reconciles against the chain via
+ * `lookupRegistrationsByRoll` before building any instruction, so anyone
+ * who did land is skipped rather than double-registered.
+ *
+ * (Earlier text here referenced a `cnicStore.ts` holding plaintext IDs
+ * and a `lookupRegistrationsByCnic`; neither exists -- registration is
+ * keyed on the roll number now.)
  */
 const STORAGE_KEY = "decexam:pending-registrations";
 

@@ -11,11 +11,17 @@ import fc from "fast-check";
 import { buildCsv } from "./csv.ts";
 import { questionsFromCsv, buildQuestionCsvTemplate, MAX_CSV_OPTIONS } from "./questionCsv.ts";
 
-// Same restricted character set csv.property.test.ts's own round-trip
-// tests use (no CR/LF, no leading/trailing space) -- those are
-// pre-existing, documented limitations of the shared parseCsv this module
-// builds on (see csv.property.test.ts's two KNOWN BUG tests), not
-// something questionCsv.ts should be blamed for or needs to work around.
+// No CR/LF and no boundary whitespace here, but for a reason specific to
+// this module rather than a parser limitation. The shared parseCsv now
+// handles both (see csv.property.test.ts, which exercises them directly),
+// so the restriction is no longer about what csv.ts can carry.
+//
+// What it is about: questionCsv.ts matches a correct answer against option
+// *text*, and `resolveCorrectOption` compares trimmed values -- so two
+// options differing only in boundary whitespace are the same answer as far
+// as this module is concerned, and a round-trip property over them would
+// fail against correct, documented behaviour. A non-empty trimmed cell is
+// the shape a real question bank has.
 const arbCell = fc
   .string({ unit: fc.constantFrom(..."abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 中") })
   .filter((s) => s.trim() === s && s.length > 0);

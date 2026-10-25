@@ -11,19 +11,31 @@ import Tabs from "../components/Tabs";
 import ClassResultSheet from "../components/ClassResultSheet";
 import ShareResultsModal from "../components/ShareResultsModal";
 import { useLog } from "../log";
-import { answerKeyCommitment, bytesEqual, decodeAnswer } from "../answerKey";
+import { answerKeyCommitmentV2, bytesEqual, decodeAnswer } from "../answerKey";
 import { decryptPaper } from "../paperCrypto";
-import { describeError, programFor, readOnlyProgram, sha256, statusLabel, submissionPda } from "../solana";
+import {
+  connection as rpcConnection,
+  describeError,
+  PROGRAM_ID,
+  programFor,
+  readOnlyProgram,
+  sha256,
+  statusLabel,
+} from "../solana";
 import { storage } from "../storage";
 import { downloadBlob } from "../certificateImage";
 import {
-  deriveStudentKeypair,
   fetchRegistration,
   listRegistrations,
+  listSubmissionOwners,
   rosterPda,
   type StudentRegistrationAccount,
 } from "../rollNumber";
-import { reclaimNoShowFunds } from "../studentIdentity";
+import { decodeSession } from "../accountDecode";
+import type { CandidateSubmissionAccount } from "../hooks";
+import type { ResultTree } from "../resultLeaves";
+import { candidateForRoll, loadPublishedTree, rowsFromAccounts, rowsFromTree } from "../v2Results";
+import { acceptedAnswersFor, submittedAnswerFor } from "../sessionShape";
 import {
   DEFAULT_PASS_PERCENT,
   formatDuration,
@@ -107,6 +119,32 @@ function timeTakenFrom(timestamps: unknown): number | null {
   return max > 0 ? max : null;
 }
 
+/**
+ * The verified results tree for a session, or null when unpublished (or not a current session).
+ *
+ * Reads the session itself rather than taking it as an argument, so it can
+ * be called from the identity-resolution effect -- which runs before the
+ * page has a `session` at all. Memoised briefly: the page asks several
+ * times (identity, the marked paper, the class sheet) and the answer is a
+ * single immutable root.
+ */
+function loadTreeFor(sessionPda: PublicKey): Promise<ResultTree | null> {
+  return cached(`v2tree:${sessionPda.toBase58()}`, 60_000, async () => {
+    const info = await rpcConnection.getAccountInfo(sessionPda);
+    const decoded = info ? decodeSession(info.data) : null;
+    if (!decoded) return null;
+    const publishedAt = (decoded.resultsPublishedAt as { toNumber(): number }).toNumber();
+    if (publishedAt === 0) return null;
+    return loadPublishedTree(
+      rpcConnection,
+      PROGRAM_ID,
+      sessionPda,
+      new Uint8Array(decoded.resultsRoot as number[]),
+      decoded.resultsCount as number
+    );
+  });
+}
+
 export default function ResultsPage() {
   const { pda } = useParams<{ pda: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -126,7 +164,9 @@ export default function ResultsPage() {
   const candidateInput = searchParams.get("candidate") ?? "";
   const [searchMode, setSearchMode] = useState<"roll" | "pubkey">(() => (candidateInput ? "pubkey" : "roll"));
   const [resolving, setResolving] = useState(false);
-  const [registration, setRegistration] = useState<StudentRegistrationAccount | null>(null);
+  // "live" because after `close_candidate` the registration is gone; the name
+  // is then recovered from the verified results tree (see `registration` below).
+  const [liveRegistration, setRegistration] = useState<StudentRegistrationAccount | null>(null);
   const [derivedPubkey, setDerivedPubkey] = useState<PublicKey | null>(null);
   const [rollLabelMap, setRollLabelMap] = useState<RollLabelMap>({});
 
@@ -143,9 +183,19 @@ export default function ResultsPage() {
     const roll = resolveRollInput(rollInput, rollLabelMap);
     if (!sessionPda || roll === null) return;
     setResolving(true);
-    Promise.all([deriveStudentKeypair(sessionPda, roll), fetchRegistration(sessionPda, roll)])
-      .then(([kp, reg]) => {
-        setDerivedPubkey(kp.publicKey);
+    // The wallet derives from a secret code this page does not hold, so it
+    // is read off the chain instead -- from the submission accounts while
+    // they exist, from the verified results tree once they have been
+    // closed.
+    Promise.all([
+      candidateForRoll(sessionPda, roll, {
+        owners: (s) => cached(`owners:${s.toBase58()}`, 30_000, () => listSubmissionOwners(s)),
+        tree: loadTreeFor,
+      }),
+      fetchRegistration(sessionPda, roll),
+    ])
+      .then(([pk, reg]) => {
+        setDerivedPubkey(pk);
         setRegistration(reg);
       })
       .catch((err) => log(`error: ${describeError(err)}`))
@@ -161,7 +211,25 @@ export default function ResultsPage() {
     }
   }, [derivedPubkey, candidateInput]);
 
-  const { session, submission, loaded: sessionStateLoaded } = useTestSessionState(sessionPda, candidatePda);
+  const { session, submission: liveSubmission, loaded: sessionStateLoaded } = useTestSessionState(
+    sessionPda,
+    candidatePda
+  );
+
+  // Once results are published, the verified tree is the source. See
+  // v2Results.ts for why it is used for the whole post-publication life and
+  // not only after the submissions have been closed.
+  const publishedAt = session ? session.resultsPublishedAt.toNumber() : 0;
+  const [v2Tree, setV2Tree] = useState<ResultTree | null>(null);
+  const [v2TreeError, setV2TreeError] = useState<string | null>(null);
+  useEffect(() => {
+    setV2Tree(null);
+    setV2TreeError(null);
+    if (!sessionPda || publishedAt === 0) return;
+    loadTreeFor(sessionPda)
+      .then(setV2Tree)
+      .catch((err) => setV2TreeError(describeError(err)));
+  }, [sessionPda, publishedAt]);
   const status = session ? statusLabel(session.status) : null;
   const [questions, setQuestions] = useState<Question[] | null>(null);
   const [paperVerified, setPaperVerified] = useState<boolean | null>(null);
@@ -264,9 +332,9 @@ export default function ResultsPage() {
     setVerified(null);
     setComputedHex(null);
     if (!session?.keyRevealed) return;
-    const table = session.revealedAnswerKey.map((q) => q.accepted.map((a) => new Uint8Array(a)));
     const salt = new Uint8Array(session.salt);
-    answerKeyCommitment(table, salt).then((computed) => {
+    // The commitment is DOMAIN || u32le(len) || key || salt.
+    answerKeyCommitmentV2(new Uint8Array(session.revealedAnswerKey), salt).then((computed) => {
       setComputedHex(toHex(computed));
       setVerified(bytesEqual(computed, new Uint8Array(session.answerKeyCommitment)));
     });
@@ -277,53 +345,29 @@ export default function ResultsPage() {
   const [classResults, setClassResults] = useState<ClassResultRow[] | null>(null);
   const [classResultsLoading, setClassResultsLoading] = useState(false);
 
-  // Extracted from the effect below (not just called from it) so
-  // `handleReclaim` can re-run it after successfully removing a student --
-  // otherwise a removed no-show would keep showing in the table until an
-  // unrelated re-render happened to fire this effect again.
   const refreshClassResults = useCallback(() => {
     if (!sessionPda || !session || status !== "completed") return;
     setClassResultsLoading(true);
-    return listRegistrations(sessionPda)
-      .then(async (roster) => {
-        const candidates = await Promise.all(
-          roster.map(async (entry) => {
-            const kp = await deriveStudentKeypair(sessionPda, entry.rollNumber);
-            return {
-              rollNumber: entry.rollNumber,
-              name: entry.name,
-              submission: submissionPda(sessionPda, kp.publicKey),
-            };
-          })
-        );
-        const submissions = await readOnlyProgram.account.candidateSubmission.fetchMultiple(
-          candidates.map((c) => c.submission)
-        );
-        const rows: ClassResultRow[] = candidates
-          .map((c, i) => {
-            const sub = submissions[i] as { score: number; scored: boolean; timestamps?: unknown } | null;
-            return {
-              rollNumber: c.rollNumber,
-              displayRoll: displayRoll(c.rollNumber, rollLabelMap),
-              name: c.name,
-              score: sub?.scored ? sub.score : null,
-              questionCount: session.questionCount,
-              scored: !!sub?.scored,
-              hasSubmission: sub !== null,
-              // Already in hand -- the submission accounts are fetched
-              // whole, so the per-question timestamps cost no extra RPC.
-              timeTakenSeconds: sub ? timeTakenFrom(sub.timestamps) : null,
-            };
-          })
-          .sort((a, b) => a.rollNumber - b.rollNumber);
-        setClassResults(rows);
-      })
+
+    // Published: the verified tree, complete and identical before and after
+    // the submissions are closed. Unpublished: the live submissions, which
+    // is also the only source that reflects scoring still in progress.
+    const rows =
+      publishedAt > 0
+        ? loadTreeFor(sessionPda).then((tree) => (tree ? rowsFromTree(tree) : []))
+        : listRegistrations(sessionPda).then((roster) =>
+            rowsFromAccounts(rpcConnection, PROGRAM_ID, sessionPda, roster, session.questionCount)
+          );
+    return rows
+      .then((list) =>
+        setClassResults(list.map((r) => ({ ...r, displayRoll: displayRoll(r.rollNumber, rollLabelMap) })))
+      )
       .catch((err) => log(`error: ${describeError(err)}`))
       .finally(() => setClassResultsLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed off the derived
     // `status` string (changes rarely, stable once "completed"), not `session` -- see
     // the identical note above.
-  }, [sessionPda, status, rollLabelMap, log]);
+  }, [sessionPda, status, rollLabelMap, log, publishedAt]);
 
   useEffect(() => {
     setClassResults(null);
@@ -331,72 +375,6 @@ export default function ResultsPage() {
   }, [refreshClassResults]);
 
   const isAuthority = !!session && !!publicKey && session.authority.equals(publicKey);
-  const [reclaimingRoll, setReclaimingRoll] = useState<number | null>(null);
-
-  /**
-   * Removes a no-show's registration and recovers the SOL spent on them:
-   * the funding transferred into their exam wallet at registration time
-   * (the bulk of it, `STUDENT_FUND_LAMPORTS`), plus the tiny rent locked in
-   * their `StudentRegistration`/`CnicMarker` accounts, which `removeStudent`
-   * already reclaims on its own.
-   *
-   * Two independent operations, run in an order that fails safe: the fund
-   * recovery first, since it needs nothing this row will lose access to; if
-   * it fails, nothing else has changed and it's safe to just try again.
-   * `removeStudent` runs second and needs the creator's actual signature
-   * (on-chain `has_one = authority`) -- if *that* half fails after funds
-   * were already recovered, the roll number stays on the roster (still
-   * correctly showing "not scored yet") rather than silently vanishing
-   * along with money that didn't actually come back.
-   */
-  const handleReclaim = async (row: ClassResultRow) => {
-    if (!sessionPda || !anchorWallet || !publicKey) {
-      log("error: connect the test's authority wallet first");
-      return;
-    }
-    if (
-      !window.confirm(
-        `Remove roll number ${row.rollNumber} (${row.name}) and recover their unused exam funds?\n\n` +
-          `This is for no-shows only -- students who registered but never took the exam. It unregisters them ` +
-          `permanently (their roll number becomes free to register again) and cannot be undone.`
-      )
-    ) {
-      return;
-    }
-    setReclaimingRoll(row.rollNumber);
-    try {
-      const recoveredLamports = await reclaimNoShowFunds(sessionPda, row.rollNumber, publicKey);
-      try {
-        const program = programFor(anchorWallet);
-        await program.methods
-          .removeStudent(row.rollNumber)
-          .accountsPartial({
-            testSession: sessionPda,
-            registration: rosterPda(sessionPda, row.rollNumber),
-          })
-          .rpc();
-        const recoveredSol = (recoveredLamports / 1_000_000_000).toFixed(4);
-        log(
-          recoveredLamports > 0
-            ? `removed roll number ${row.rollNumber} (${row.name}) and recovered ${recoveredSol} SOL`
-            : `removed roll number ${row.rollNumber} (${row.name}) -- no unused funds were left to recover`
-        );
-      } catch (err) {
-        // Funds already moved even though this half failed -- say so
-        // explicitly rather than leaving the creator to wonder whether the
-        // SOL actually came back.
-        log(
-          `error: recovered ${(recoveredLamports / 1_000_000_000).toFixed(4)} SOL from roll number ${row.rollNumber}, ` +
-            `but could not remove the registration itself: ${describeError(err)}. Their roll number is still on the roster.`
-        );
-      }
-      refreshClassResults();
-    } catch (err) {
-      log(`error: could not recover roll number ${row.rollNumber}'s unused funds: ${describeError(err)}`);
-    } finally {
-      setReclaimingRoll(null);
-    }
-  };
 
   /* -------------------------------------------------------------------- */
   /* The result sheet: derived figures, exports and sharing               */
@@ -500,6 +478,32 @@ export default function ResultsPage() {
 
   const rollNumber = resolveRollInput(rollInput, rollLabelMap);
 
+  // The live account when there is one, else what the verified tree says.
+  // Defined once here so every existing render reference to `registration`
+  // and `submission` is unchanged: after `close_candidate` both accounts are
+  // gone, and the tree (verified against the published root) is all that
+  // remains of the student's name, answers and score.
+  const leaf = v2Tree && rollNumber !== null ? v2Tree.leaves.find((l) => l.rollNumber === rollNumber) : undefined;
+  const registration: StudentRegistrationAccount | null =
+    liveRegistration ??
+    (leaf && sessionPda ? { testSession: sessionPda, rollNumber: leaf.rollNumber, name: leaf.name } : null);
+  const submission: CandidateSubmissionAccount | null =
+    liveSubmission ??
+    (leaf && sessionPda
+      ? {
+          candidate: new PublicKey(leaf.candidate),
+          testSession: sessionPda,
+          rollNumber: leaf.rollNumber,
+          rentPayerKind: {},
+          answers: Array.from(leaf.answers),
+          timestamps: leaf.timestamps,
+          locked: leaf.attempted,
+          score: leaf.score,
+          scored: true,
+          bump: 0,
+        }
+      : null);
+
   /**
    * A visitor who arrived with a roll number (from their dashboard, from
    * "View results" at the end of an exam, from a shared deep link) asked
@@ -550,6 +554,12 @@ export default function ResultsPage() {
           )}
         </div>
 
+        {v2TreeError && (
+          <p className="hint error">
+            This exam's published results could not be recovered from the chain ({v2TreeError}). Results
+            older than the RPC node's transaction history may need a node with a longer retention.
+          </p>
+        )}
         {resolving && <p className="hint">looking up...</p>}
         {!resolving && rollInput.trim() !== "" && rollNumber === null && (
           <p className="hint error">"{rollInput}" isn't registered for this test.</p>
@@ -606,9 +616,9 @@ export default function ResultsPage() {
                   </thead>
                   <tbody>
                     {questions.map((q, i) => {
-                      const answerBytes = new Uint8Array(submission.answers[i] ?? []);
+                      const answerBytes = submittedAnswerFor(submission, i) ?? new Uint8Array();
                       const raw = decodeAnswer(q, answerBytes);
-                      const accepted = session?.revealedAnswerKey[i]?.accepted ?? [];
+                      const accepted = session ? acceptedAnswersFor(session, i) ?? [] : [];
                       const correct = accepted.some(
                         (a) => a.length === answerBytes.length && a.every((b, bi) => b === answerBytes[bi])
                       );
@@ -667,9 +677,6 @@ export default function ResultsPage() {
         onShare={() => setShareOpen(true)}
         onPrint={() => printResultSheet()}
         onDownloadCsv={handleDownloadClassResults}
-        isAuthority={isAuthority}
-        reclaimingRoll={reclaimingRoll}
-        onReclaim={(row: RankedRow) => handleReclaim(row)}
         onOpenDetails={() => {
           // Same route, just a new `roll` query param. The block it
           // reveals (the candidate's marked paper) moves above the sheet
@@ -787,7 +794,7 @@ export default function ResultsPage() {
                             {q.prompt}
                           </td>
                           <td className="mono" data-label="Accepted answer(s)">
-                            {session.revealedAnswerKey[i]?.accepted.map((a) => toHex(a)).join(" or ")}
+                            {(acceptedAnswersFor(session, i) ?? []).map((a) => toHex(a)).join(" or ")}
                           </td>
                         </tr>
                       ))}

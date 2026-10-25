@@ -7,7 +7,7 @@ import { describeError, listTestSessions, sessionRoleFor } from "../solana";
 import type { TestSessionAccount } from "../hooks";
 import { listRegistrations, toHex, type StudentRegistrationAccount } from "../rollNumber";
 import { runRegistrationBatch, type RegisterProgress } from "../registrationBatch";
-import { STUDENT_FUND_LAMPORTS } from "../fundingConfig";
+import { useEnsureTeacherSession } from "../teacherAuth";
 import { cached } from "../chainCache";
 import BatchProgressPanel from "./BatchProgressPanel";
 import EmptyState from "./EmptyState";
@@ -29,22 +29,23 @@ const COPY_RESUME_HINT =
 
 /**
  * Registers students into `sessionPda` by copying them off one of the
- * creator's OWN other tests, instead of retyping names/CNICs.
+ * creator's OWN other tests, instead of retyping their names.
  *
- * This works with no plaintext CNIC at all, and that's deliberate, not a
- * limitation: on-chain, `StudentRegistration.cnic_hash` is
- * `sha256(normalized_cnic)` ALONE (programs/decexam/src/instructions/
- * register_student.rs) -- the session is never mixed into the hash's
- * preimage. Session-scoping lives only in the separate `CnicMarker`
- * uniqueness PDA's *seed*, and state.rs's own doc comment on it says as
- * much: "The same ID can register again in a different session (a
- * student sitting multiple exams), since the seed includes
- * test_session." So a source test's on-chain roster already carries
- * everything a fresh registerStudent call needs (name + cnicHash) --
- * runRegistrationBatch (registrationBatch.ts) is the exact same
- * reconcile/allocate/build/send/reconcile pipeline RegisterStudents.tsx's
- * own manual-entry Register button uses, just fed candidates that arrive
- * pre-hashed instead of freshly hashed from a form field.
+ * A source test's on-chain roster carries everything a fresh
+ * `registerStudent` call needs, because a `StudentRegistration` is just
+ * `(test_session, roll_number, name)`. Roll numbers are reallocated for
+ * the destination session rather than copied -- `runRegistrationBatch`
+ * (registrationBatch.ts) assigns them, and never reuses one, since a roll
+ * number is what a candidate's exam keypair is derived from.
+ *
+ * This comment used to explain at length how the copy worked without a
+ * plaintext ID, citing `StudentRegistration.cnic_hash` as
+ * `sha256(normalized_cnic)` and a separate `CnicMarker` uniqueness PDA
+ * whose seed supplied the session scoping. None of that exists any more:
+ * the roll number replaced the ID hash and both accounts are gone. It is
+ * noted here only because the old text was specific enough to be
+ * convincing, and anyone reading it would have built an entirely wrong
+ * model of how identity works in this program.
  */
 export default function CopyFromPreviousTestPanel({
   sessionPda,
@@ -57,6 +58,7 @@ export default function CopyFromPreviousTestPanel({
   const { publicKey } = useWallet();
   const anchorWallet = useAnchorWallet();
   const { log } = useLog();
+  const ensureTeacherSession = useEnsureTeacherSession();
 
   const [sourceSessions, setSourceSessions] = useState<{ pubkey: PublicKey; account: TestSessionAccount }[] | null>(null);
   const [sourcePda, setSourcePda] = useState<string>("");
@@ -165,7 +167,14 @@ export default function CopyFromPreviousTestPanel({
     setProgress(null);
     try {
       const candidates = rows.map((r) => ({ name: r.name, rollNumber: r.rollNumber }));
-      const outcome = await runRegistrationBatch(anchorWallet, sessionPda, candidates, (p) => setProgress(p));
+      const outcome = await runRegistrationBatch(
+        anchorWallet,
+        sessionPda,
+        candidates,
+        (p) => setProgress(p),
+        undefined,
+        ensureTeacherSession
+      );
 
       if (outcome.sendResult === null) {
         log(`all ${rows.length} selected student(s) are already registered in this test -- nothing to do`);
@@ -183,7 +192,7 @@ export default function CopyFromPreviousTestPanel({
       const skippedNote = outcome.alreadyRegistered.length > 0 ? ` (${outcome.alreadyRegistered.length} already registered, skipped)` : "";
       const result = outcome.sendResult;
       if (outcome.missed.length === 0) {
-        const fundingSol = (STUDENT_FUND_LAMPORTS * outcome.landed.length) / 1_000_000_000;
+        const fundingSol = (outcome.fundedLamportsPerStudent * outcome.landed.length) / 1_000_000_000;
         log(
           `registered ${outcome.landed.length} student(s) from "${sourceName}"${skippedNote} and funded their exam ` +
             `wallets with ${fundingSol.toFixed(4)} SOL total, in ${result.chunkCount} transaction${

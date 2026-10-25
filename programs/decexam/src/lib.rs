@@ -129,17 +129,31 @@ pub mod decexam {
         instructions::reveal_content_key::handler(ctx, content_key)
     }
 
-    /// One of the authorized multi-sig signers approves revealing the
-    /// answer key, once the exam has ended. Independent from
-    /// `approve_unlock`'s approvals -- this is the single most sensitive
-    /// action in the program, so it gets its own threshold gate.
+    /// Records a signer's approval to reveal the v1 answer key.
+    ///
+    /// **Historical, and it gates nothing.** This used to be documented
+    /// here as "its own threshold gate", which was never true: nothing
+    /// reads `reveal_approvals`, and `reveal_answer_key` below checks only
+    /// `has_one = authority`. The claim mattered because these doc
+    /// comments are compiled into the IDL the browser loads, so the one
+    /// place an integrator would look asserted a control that did not
+    /// exist. Kept callable rather than removed, since deleting it is a
+    /// breaking IDL change for no behavioural gain, and v1 layouts cannot
+    /// change while v1 sessions are live.
+    ///
+    /// v2 has the real gate: see `approve_reveal_v2`.
     pub fn approve_reveal(ctx: Context<ApproveReveal>) -> Result<()> {
         instructions::approve_reveal::handler(ctx)
     }
 
-    /// Authority reveals the accepted-answer table (one or more chunks);
-    /// requires threshold `approve_reveal` approvals first, then is
+    /// Authority reveals the accepted-answer table (one or more chunks),
     /// verified on-chain against the commitment made at test creation.
+    ///
+    /// Single-authority: multi-sig gates only `unlock_session` in v1. The
+    /// commitment check proves the key was fixed before the exam opened
+    /// and not altered afterwards, but says nothing about *when* it was
+    /// published or by how many parties. `reveal_answer_key_v2` is the
+    /// version with a threshold.
     pub fn reveal_answer_key(
         ctx: Context<RevealAnswerKey>,
         start_index: u8,
@@ -173,6 +187,13 @@ pub mod decexam {
 
     /// Creates a v2 session: `payer` is separate from `authority` and is
     /// recorded, so every later close refunds whoever actually paid.
+    ///
+    /// Takes two independent thresholds. `threshold` gates the unlock;
+    /// `reveal_threshold` gates publishing the answer key, which is the
+    /// more sensitive of the two. Both are bounded to the signer count,
+    /// and the signer set must contain no duplicates -- a repeated pubkey
+    /// can only ever set one approval bit, which would make a threshold
+    /// unreachable rather than merely weaker.
     #[allow(clippy::too_many_arguments)]
     pub fn initialize_test_session_v2(
         ctx: Context<InitializeTestSessionV2>,
@@ -180,6 +201,7 @@ pub mod decexam {
         name: String,
         signers: Vec<Pubkey>,
         threshold: u8,
+        reveal_threshold: u8,
         start_time: i64,
         question_count: u8,
         duration_seconds: i64,
@@ -195,6 +217,7 @@ pub mod decexam {
             name,
             signers,
             threshold,
+            reveal_threshold,
             start_time,
             question_count,
             duration_seconds,
@@ -210,6 +233,15 @@ pub mod decexam {
     /// a pubkey pushed onto a vector.
     pub fn approve_unlock_v2(ctx: Context<ApproveUnlockV2>) -> Result<()> {
         instructions::approve_unlock_v2::handler(ctx)
+    }
+
+    /// A listed signer approves revealing the answer key, once the exam
+    /// has ended. Independent of `approve_unlock_v2`: this is the most
+    /// sensitive action in the program, so it has its own threshold and
+    /// its own bitmap, and `reveal_answer_key_v2` enforces it on every
+    /// chunk.
+    pub fn approve_reveal_v2(ctx: Context<ApproveRevealV2>) -> Result<()> {
+        instructions::approve_reveal_v2::handler(ctx)
     }
 
     /// Permissionless: opens the exam window once the threshold is met
@@ -271,6 +303,10 @@ pub mod decexam {
 
     /// Authority reveals the flat answer key in chunks, verified against
     /// the commitment once complete.
+    ///
+    /// Requires `reveal_threshold` approvals via `approve_reveal_v2`,
+    /// re-checked on every chunk. Unlike v1's docstring, this one is
+    /// enforced.
     pub fn reveal_answer_key_v2(
         ctx: Context<RevealAnswerKeyV2>,
         start_index: u8,

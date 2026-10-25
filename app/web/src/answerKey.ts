@@ -10,23 +10,81 @@ import { AnswerKeyEntry, MAX_ANSWER_BYTES, Question, RawAnswer } from "./questio
  * construction, so there's no variable-length encoding left to normalize.
  */
 
-/** Canonicalizes a candidate's raw answer into the bytes `submit_answer` sends on-chain. */
+/**
+ * Canonicalizes a candidate's raw answer into the bytes `submit_answers`
+ * sends on-chain.
+ *
+ * `selectedOptionIndex` is deliberately NOT range-checked here, unlike in
+ * `canonicalizeAnswerKeyEntry` below. `-1` is this app's own "nothing
+ * selected" value (see `decodeAnswer`), so it is a normal state for a
+ * student's in-progress paper rather than an error, and it canonicalizes
+ * to the same `0xFF` the program reads as unanswered. Throwing would turn
+ * an untouched question into a crash.
+ *
+ * The unreachable default does throw: an unknown `type` means the question
+ * types and this function have drifted apart, and silently returning
+ * `undefined` from a function the chain's bytes come from is the worst
+ * available outcome. `TakeTest.tsx`'s `canonicalizeAnswerSafe` already
+ * wraps this for the display path.
+ */
 export function canonicalizeAnswer(raw: RawAnswer): Uint8Array {
   switch (raw.type) {
     case "mcq":
       return new Uint8Array([raw.selectedOptionIndex]);
     case "trueFalse":
       return new Uint8Array([raw.value ? 1 : 0]);
+    default: {
+      const exhaustive: never = raw;
+      throw new Error(`unknown answer type: ${JSON.stringify(exhaustive)}`);
+    }
   }
 }
 
-/** Canonicalizes a teacher's answer-key entry into its accepted variant(s). */
+/**
+ * Canonicalizes a teacher's answer-key entry into its accepted variant(s).
+ *
+ * Validates the index rather than truncating it. `new Uint8Array([n])`
+ * applies JS's ToUint8 semantics, which never throw and silently wrap
+ * modulo 256, and `correctOptionIndex` has no declared range -- so before
+ * this check two distinguishable indices 256 apart (1 and 257) collided
+ * into the same committed byte, and `-1` produced `0xFF`.
+ *
+ * Both mattered. The collision silently marks the wrong option correct.
+ * The `0xFF` case is worse: it is the program's reserved "unanswered"
+ * sentinel, `reveal_answer_key_v2` refuses it outright, and `-1` is
+ * reachable from the UI's own "nothing selected" state -- so an
+ * unselected MCQ made the exam **permanently unscorable at reveal, after
+ * everyone had sat it**. Creation is the only point where that is still
+ * fixable, and every caller of this runs at creation
+ * (`computeAnswerByteCap` from CreateSession.tsx, `answerKeyBytes` for
+ * v2), so this is the right place to refuse.
+ *
+ * Throwing rather than clamping is deliberate: a clamp produces a
+ * plausible-looking key that scores the wrong answer.
+ */
 export function canonicalizeAnswerKeyEntry(entry: AnswerKeyEntry): Uint8Array[] {
   switch (entry.type) {
-    case "mcq":
-      return [new Uint8Array([entry.correctOptionIndex])];
+    case "mcq": {
+      const idx = entry.correctOptionIndex;
+      if (!Number.isInteger(idx)) {
+        throw new Error(`correctOptionIndex must be an integer, got ${idx}`);
+      }
+      if (idx < 0) {
+        throw new Error(`no correct option is selected (correctOptionIndex ${idx})`);
+      }
+      if (idx > 0xfe) {
+        throw new Error(
+          `correctOptionIndex ${idx} cannot be stored in one byte (0xFF is reserved for "unanswered")`
+        );
+      }
+      return [new Uint8Array([idx])];
+    }
     case "trueFalse":
       return [new Uint8Array([entry.correct ? 1 : 0])];
+    default: {
+      const exhaustive: never = entry;
+      throw new Error(`unknown answer key entry type: ${JSON.stringify(exhaustive)}`);
+    }
   }
 }
 
@@ -77,89 +135,115 @@ function concatBytes(parts: Uint8Array[]): Uint8Array {
   return out;
 }
 
+/* ------------------------------------------------------------------ */
+/* v2                                                                  */
+/* ------------------------------------------------------------------ */
+
 /**
- * Byte-for-byte matches Borsh's encoding of the program's
- * `Vec<QuestionAnswerKey>` (where `QuestionAnswerKey { accepted: Vec<Vec<u8>> }`)
- * -- a single-field struct serializes identically to its field alone, so
- * this is exactly `Vec<Vec<Vec<u8>>>`: a u32 length prefix at every level,
- * then raw bytes at the leaves. Hand-rolled rather than pulling in a borsh
- * library, since the shape is small and fixed and this way there's nothing
- * to get out of sync with the Rust side's derive output.
+ * Domain tag mixed into the v2 commitment. Must match
+ * `ANSWER_KEY_V2_DOMAIN` in reveal_answer_key_v2.rs exactly.
+ *
+ * v1 hashed `borsh(Vec<QuestionAnswerKey>) || salt`, so the storage format
+ * *was* the commitment format. Flattening the key to `Vec<u8>` changes
+ * those bytes, and a v1 client committing against a v2 session (or the
+ * reverse) would produce a commitment that can never be matched -- leaving
+ * the exam permanently unscorable, with the mismatch surfacing only at
+ * reveal, after everyone has sat the paper. The tag makes the two formats
+ * impossible to confuse rather than merely different.
  */
-export function serializeAnswerKeyTable(table: Uint8Array[][]): Uint8Array {
-  const parts: Uint8Array[] = [u32le(table.length)];
-  for (const accepted of table) {
-    parts.push(u32le(accepted.length));
-    for (const variant of accepted) {
-      parts.push(u32le(variant.length), variant);
+export const ANSWER_KEY_V2_DOMAIN = new TextEncoder().encode("DECEXAM_KEY_V2");
+
+/**
+ * The reserved "no answer recorded" byte. Mirrors `UNANSWERED` in state.rs.
+ *
+ * A key byte of 0xFF would score every blank as correct, so
+ * `reveal_answer_key_v2` refuses it outright (`ReservedAnswerByte`).
+ */
+export const UNANSWERED_BYTE = 0xff;
+
+/**
+ * Flattens a teacher's answer key to the one-byte-per-question form v2
+ * stores, refusing anything that cannot be represented.
+ *
+ * ## Why this validates instead of just converting
+ *
+ * `canonicalizeAnswerKeyEntry` builds its byte with
+ * `new Uint8Array([entry.correctOptionIndex])`, which **truncates mod
+ * 256**. Two consequences, both live today and both caught by a currently
+ * failing test in `answerKey.property.test.ts`:
+ *
+ *   - `-1` becomes `255`, and `-1` is this app's own "nothing selected"
+ *     sentinel (see `decodeAnswer`). So an answer key built from an
+ *     unselected MCQ silently produces the reserved `UNANSWERED` byte.
+ *   - Indices 256 apart collide: `1` and `257` both become `1`.
+ *
+ * Under v1 the first case was a scoring bug (a blank submission could
+ * match a blank key). Under v2 it is worse and louder: the reveal is
+ * refused on-chain, so the exam becomes **permanently unscorable after
+ * everyone has already sat it**. The only place that is still fixable is
+ * at creation, which is why this throws rather than clamps -- a clamp
+ * would produce a plausible-looking key that scores the wrong answer.
+ *
+ * `optionCounts` is optional but worth passing: it is what turns "is this
+ * a byte" into "is this a real option on that question".
+ */
+export function answerKeyBytes(entries: AnswerKeyEntry[], optionCounts?: number[]): Uint8Array {
+  const out = new Uint8Array(entries.length);
+
+  entries.forEach((entry, i) => {
+    // Every message is prefixed with the question number. The underlying
+    // validation lives in `canonicalizeAnswerKeyEntry`, which has no idea
+    // which question it is looking at -- and "no correct option is
+    // selected" is not actionable on a 120-question paper without it.
+    const fail = (message: string): never => {
+      throw new Error(`question ${i + 1}: ${message}`);
+    };
+
+    let variants: Uint8Array[];
+    try {
+      variants = canonicalizeAnswerKeyEntry(entry);
+    } catch (err) {
+      return fail(err instanceof Error ? err.message : String(err));
     }
-  }
-  return concatBytes(parts);
-}
 
-/**
- * How many answers may travel in one `submit_answers` instruction.
- *
- * The instruction takes a batch, so a whole paper is usually one call --
- * but "usually" is not "always", and the one that doesn't fit must be
- * split here rather than discovered as a failed transaction mid-exam. The
- * transaction packer in solana.ts cannot help: it packs whole instructions
- * into transactions and has no way to split an oversized one.
- *
- * Borsh cost of the argument is `4 + n * (1 + 4 + answerByteCap)` — a
- * vector length, then per entry a `u8` index, a vector length and the
- * bytes. `BUDGET` is what a transaction has left for instruction data once
- * the signature, message header, four account keys, blockhash, the
- * discriminator and the ComputeBudget instructions sendBatch prepends have
- * all been paid for; it is deliberately conservative, because being wrong
- * low costs one extra transaction and being wrong high costs a rejected
- * submission.
- *
- * At the cap this app actually produces (1, since mcq/trueFalse are one
- * byte each) this returns more than MAX_QUESTIONS, so a full paper is a
- * single instruction and the chunking never engages.
- */
-export function answersPerInstruction(answerByteCap: number): number {
-  const BUDGET = 800;
-  const perEntry = 1 + 4 + Math.max(1, answerByteCap);
-  return Math.max(1, Math.floor((BUDGET - 4) / perEntry));
-}
-
-/** Splits `entries` into groups that each fit one `submit_answers` call. */
-export function chunkAnswerEntries<T>(entries: T[], answerByteCap: number): T[][] {
-  const per = answersPerInstruction(answerByteCap);
-  const chunks: T[][] = [];
-  for (let i = 0; i < entries.length; i += per) {
-    chunks.push(entries.slice(i, i + per));
-  }
-  return chunks;
-}
-
-/**
- * The true longest accepted answer across a session's whole key, clamped to
- * `MAX_ANSWER_BYTES` -- becomes `TestSession.answer_byte_cap` on-chain,
- * replacing a flat `MAX_ANSWER_BYTES` reservation on every question
- * regardless of type. mcq/trueFalse are always exactly 1 byte (see
- * `canonicalizeAnswerKeyEntry` above), so an all-mcq/trueFalse session gets
- * `answer_byte_cap = 1`; one with any `blank`/`matching` question gets
- * whatever that session's longest actual accepted answer needs, never a
- * one-size-fits-all ceiling. Mirrored by `compute_answer_byte_cap` in the
- * Rust test suite (programs/decexam/tests/common/mod.rs) -- keep both in
- * sync if this logic changes.
- */
-export function computeAnswerByteCap(entries: AnswerKeyEntry[]): number {
-  let max = 1;
-  for (const entry of entries) {
-    for (const variant of canonicalizeAnswerKeyEntry(entry)) {
-      max = Math.max(max, variant.length);
+    if (variants.length !== 1 || variants[0].length !== 1) {
+      return fail(
+        `v2 stores exactly one byte per question, got ${variants.length} ` +
+          `variant(s) of ${variants[0]?.length ?? 0} byte(s)`
+      );
     }
-  }
-  return Math.min(max, MAX_ANSWER_BYTES);
+
+    // The one check `canonicalizeAnswerKeyEntry` cannot make: it validates
+    // that an index is *storable*, not that it names a real option on this
+    // particular question.
+    if (entry.type === "mcq") {
+      const limit = optionCounts?.[i];
+      if (limit !== undefined && entry.correctOptionIndex >= limit) {
+        return fail(`correct option ${entry.correctOptionIndex} is outside its ${limit} option(s)`);
+      }
+    }
+
+    // Belt and braces -- the source now refuses 0xFF, so reaching this
+    // would mean the two have drifted apart.
+    if (variants[0][0] === UNANSWERED_BYTE) {
+      return fail('0xFF is reserved to mean "unanswered" and cannot be an answer key byte');
+    }
+
+    out[i] = variants[0][0];
+  });
+
+  return out;
 }
 
-/** sha256(borsh(table) || salt) -- must match `initialize_test_session`'s `answer_key_commitment`. */
-export async function answerKeyCommitment(table: Uint8Array[][], salt: Uint8Array): Promise<Uint8Array> {
-  const preimage = concatBytes([serializeAnswerKeyTable(table), salt]);
+/**
+ * sha256(DOMAIN || u32le(question_count) || key || salt).
+ *
+ * Must match `reveal_answer_key_v2`'s preimage byte for byte. The length
+ * is committed too, so a key cannot be reinterpreted as a shorter one
+ * padded with salt bytes.
+ */
+export async function answerKeyCommitmentV2(key: Uint8Array, salt: Uint8Array): Promise<Uint8Array> {
+  const preimage = concatBytes([ANSWER_KEY_V2_DOMAIN, u32le(key.length), key, salt]);
   const digest = await crypto.subtle.digest("SHA-256", preimage as BufferSource);
   return new Uint8Array(digest);
 }

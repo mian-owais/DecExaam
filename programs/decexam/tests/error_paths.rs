@@ -352,6 +352,44 @@ fn approve_reveal_rejects_double_approval() {
 // happy_path.rs::reveal_answer_key_succeeds_without_reveal_approvals for the
 // corresponding success-case coverage.
 
+/// v1 funding was unbounded, so a client bug or a compromised bundle
+/// could drain the authority's wallet one registration at a time -- and
+/// the app batches ten registrations behind a single wallet prompt that
+/// does not itemise per-student lamports, so it would have looked
+/// ordinary. The cap is deliberately looser than v2's 10,000,000: a v1
+/// student pays their own submission rent, so their legitimate worst case
+/// is already above that figure.
+#[test]
+fn register_student_rejects_funding_above_the_v1_cap() {
+    use decexam::instructions::register_student::MAX_STUDENT_FUND_LAMPORTS_V1;
+    use solana_keypair::Keypair;
+    use solana_signer::Signer;
+
+    let mut ctx = common::new_session(1, 1, 1, 3600, 0);
+    let authority = ctx.authority.insecure_clone();
+
+    let res = ctx.register_student_as_with_funding(
+        &authority,
+        1,
+        "Over Cap",
+        Keypair::new().pubkey(),
+        MAX_STUDENT_FUND_LAMPORTS_V1 + 1,
+    );
+    assert_error(res, DecExamError::FundingTooLarge);
+
+    // Exactly at the cap is allowed -- the bound is inclusive, and a test
+    // that only checks the rejection would not catch an off-by-one that
+    // refused every legitimate registration.
+    let res = ctx.register_student_as_with_funding(
+        &authority,
+        2,
+        "At Cap",
+        Keypair::new().pubkey(),
+        MAX_STUDENT_FUND_LAMPORTS_V1,
+    );
+    assert!(res.is_ok(), "funding exactly at the cap should be allowed: {res:?}");
+}
+
 #[test]
 fn initialize_rejects_invalid_threshold() {
     let res = common::try_new_session_with_invalid_params(

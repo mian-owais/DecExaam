@@ -123,9 +123,6 @@ export default function ClassResultSheet({
   onShare,
   onPrint,
   onDownloadCsv,
-  isAuthority,
-  reclaimingRoll,
-  onReclaim,
   onOpenDetails,
 }: {
   sessionPda: PublicKey;
@@ -140,9 +137,6 @@ export default function ClassResultSheet({
   onShare: () => void;
   onPrint: () => void;
   onDownloadCsv: () => void;
-  isAuthority: boolean;
-  reclaimingRoll: number | null;
-  onReclaim: (row: RankedRow) => void;
   onOpenDetails: (rollNumber: number) => void;
 }) {
   const [query, setQuery] = useState("");
@@ -508,15 +502,6 @@ export default function ClassResultSheet({
                                 details
                                 <Icon name="arrowRight" size={14} />
                               </Link>
-                              {isAuthority && !row.hasSubmission && (
-                                <button
-                                  type="button"
-                                  disabled={reclaimingRoll !== null}
-                                  onClick={() => onReclaim(row)}
-                                >
-                                  {reclaimingRoll === row.rollNumber ? "Removing..." : "Remove & recover"}
-                                </button>
-                              )}
                             </div>
                           </td>
                         </tr>

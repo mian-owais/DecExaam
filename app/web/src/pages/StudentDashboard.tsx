@@ -15,6 +15,7 @@ import StatCard from "../components/StatCard";
 import PageHeader from "../components/PageHeader";
 import TestCard from "../components/TestCard";
 import { listTestSessions, statusLabel } from "../solana";
+import MyExamCode, { TakeLinkWithCode } from "../components/MyExamCode";
 import { cached } from "../chainCache";
 import {
   cancelJoinRequest,
@@ -191,7 +192,7 @@ export default function StudentDashboard() {
           // static rather than offering a button that goes nowhere.
           const live = upcoming.test.onChainStatus === "unlocked";
           const roll = upcoming.request.rollNumber;
-          const href = roll === null ? null : `/session/${upcoming.request.testPda}/take?roll=${roll}`;
+
 
           const body = (
             <>
@@ -205,7 +206,7 @@ export default function StudentDashboard() {
                 </div>
                 <StatusBadge status={upcoming.request.status} />
               </div>
-              {href && (
+              {roll !== null && (
                 <span className={`next-test-cta${live ? " next-test-cta-live" : ""}`}>
                   {live ? "Take test now" : "Open test"}
                   <Icon name="arrowRight" size={16} />
@@ -221,10 +222,10 @@ export default function StudentDashboard() {
                   be reachable by keyboard, openable in a new tab, and
                   announced as a link. The whole card is the target so it
                   is hard to miss on a phone. */}
-              {href ? (
-                <Link to={href} className="next-test-link">
+              {roll !== null ? (
+                <TakeLinkWithCode testPda={upcoming.request.testPda} rollNumber={roll} className="next-test-link">
                   {body}
-                </Link>
+                </TakeLinkWithCode>
               ) : (
                 <div className="next-test-link next-test-link-static">{body}</div>
               )}
@@ -325,7 +326,7 @@ export default function StudentDashboard() {
                       <span className="row" style={{ gap: 10 }}>
                         {r.status === "approved" && r.rollNumber !== null && (
                           <>
-                            <Link to={`/session/${r.testPda}/take?roll=${r.rollNumber}`}>take test</Link>
+                            <MyExamCode testPda={r.testPda} rollNumber={r.rollNumber} />
                             <Link to={`/session/${r.testPda}/results?roll=${r.rollNumber}`}>results</Link>
                           </>
                         )}

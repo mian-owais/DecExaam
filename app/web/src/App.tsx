@@ -42,6 +42,7 @@ const TakerLogin = lazy(() => import("./pages/TakerLogin"));
 const CreateSession = lazy(() => import("./pages/CreateSession"));
 const SessionDashboard = lazy(() => import("./pages/SessionDashboard"));
 const RegisterStudents = lazy(() => import("./pages/RegisterStudents"));
+const ExamCodeSlipsPage = lazy(() => import("./pages/ExamCodeSlipsPage"));
 const JoinSession = lazy(() => import("./pages/JoinSession"));
 const TakeTest = lazy(() => import("./pages/TakeTest"));
 const ResultsPage = lazy(() => import("./pages/ResultsPage"));
@@ -347,6 +348,14 @@ export default function App() {
           element={
             <RequireCreator>
               <RegisterStudents />
+            </RequireCreator>
+          }
+        />
+        <Route
+          path="/session/:pda/slips"
+          element={
+            <RequireCreator>
+              <ExamCodeSlipsPage />
             </RequireCreator>
           }
         />

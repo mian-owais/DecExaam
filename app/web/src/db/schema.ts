@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, timestamp, uuid, integer, jsonb, index, uniqueIndex } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, uuid, integer, bigint, jsonb, index, uniqueIndex } from "drizzle-orm/pg-core";
 import type { IdType } from "../idFormat.js";
 import type { Tier } from "../pricingRules.js";
 
@@ -329,4 +329,73 @@ export const blogPosts = pgTable("blog_posts", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [
   uniqueIndex("blog_posts_slug_idx").on(t.slug),
+]);
+
+/**
+ * Sign-In-with-Solana challenges that have already been spent.
+ *
+ * `verifyWalletSignature` (api/_walletAuth.ts) accepts any signature whose
+ * embedded timestamp is within five minutes, which made a captured
+ * signature replayable for the rest of that window -- and a teacher
+ * session is what authorises the endpoint that decrypts student ID
+ * numbers (api/tests/[pda]/requests.ts). Verifying the signature proves
+ * possession of the key; it does not prove the holder is the one
+ * presenting it now.
+ *
+ * One row per accepted `(wallet, timestamp_ms)`. The unique index is the
+ * whole mechanism: a replay is an insert conflict, so "has this been used"
+ * is answered by the database rather than by a check-then-act that two
+ * concurrent requests could both pass. Rows are disposable -- anything
+ * older than the challenge TTL can no longer be replayed on timestamp
+ * grounds alone, so `pruneExpiredWalletChallenges` deletes them.
+ */
+export const usedWalletChallenges = pgTable("used_wallet_challenges", {
+  wallet: text("wallet").notNull(),
+  // Milliseconds, as signed by the client. `bigint` rather than
+  // `timestamp` because this must compare byte-identically to the value
+  // inside the signed message, not to a value Postgres has re-interpreted
+  // through a timezone.
+  timestampMs: bigint("timestamp_ms", { mode: "number" }).notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex("used_wallet_challenges_idx").on(t.wallet, t.timestampMs),
+  // Serves the prune sweep, which filters on age alone.
+  index("used_wallet_challenges_used_at_idx").on(t.usedAt),
+]);
+
+/**
+ * One student's exam code for one test: the credential that makes a
+ * roll number insufficient to act as them.
+ *
+ * Keyed on `(test_pda, roll_number)` like `roll_labels` above, and
+ * deliberately NOT on `students.id`. Teacher-typed and CSV-imported
+ * students have no Postgres account at all -- they exist only as an
+ * on-chain `StudentRegistration` -- and they need codes exactly as much
+ * as the self-service population does. Keying on the account would have
+ * left the larger group unable to sit an exam.
+ *
+ * `code_encrypted` is AES-256-GCM (api/_crypto.ts's `encryptExamCode`)
+ * under `EXAM_CODE_ENCRYPTION_KEY`. Encrypted and not hashed because the
+ * code is **recoverable by necessity**: it determines the candidate pubkey
+ * recorded at registration, so it cannot be rotated afterwards without
+ * orphaning the student's submission account. A teacher must therefore be
+ * able to reprint a lost slip, and a student to re-read their own code --
+ * neither is possible from a hash. The tradeoff is stated in
+ * `encryptExamCode`'s own comment.
+ *
+ * Rows outlive the exam on purpose: a certificate can be verified long
+ * afterwards, and a student re-deriving their wallet to check a published
+ * result needs the same code they sat with.
+ */
+export const examCodes = pgTable("exam_codes", {
+  testPda: text("test_pda").notNull(),
+  rollNumber: integer("roll_number").notNull(),
+  codeEncrypted: text("code_encrypted").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [
+  // One code per seat. Also what makes issuing idempotent: a re-run of a
+  // partly-failed registration batch conflicts rather than minting a
+  // second code for a student who already has one -- which would derive a
+  // different wallet and strand the first.
+  uniqueIndex("exam_codes_test_roll_idx").on(t.testPda, t.rollNumber),
 ]);

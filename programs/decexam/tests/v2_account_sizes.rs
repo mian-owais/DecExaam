@@ -31,6 +31,8 @@ fn session_with(num_signers: usize, question_count: u8, name_len: usize, uri_len
         name: "n".repeat(name_len),
         signers: (0..num_signers).map(|_| Pubkey::new_unique()).collect(),
         threshold: 1,
+        reveal_threshold: 1,
+        reveal_approval_bitmap: 0,
         approval_bitmap: 0,
         start_time: 0,
         is_unlocked: false,
@@ -110,11 +112,18 @@ fn submission_space_matches_what_borsh_writes() {
 
 /// The formulas the cost model is quoted from. If either of these moves,
 /// every SOL figure in the plan and in `rentEstimate.ts` is stale.
+///
+/// The session figure went 649 -> 651 when `reveal_threshold` and
+/// `reveal_approval_bitmap` were added to gate the answer-key reveal. Two
+/// bytes on one permanent account per exam; the student-facing
+/// `CandidateSubmissionV2` numbers, which are the ones multiplied by the
+/// roster size, did not move. `rentEstimate.ts`'s `testSessionV2Size`
+/// mirrors this and had to change with it.
 #[test]
 fn v2_sizes_are_the_ones_the_cost_model_assumes() {
     assert_eq!(CandidateSubmissionV2::space_for(120), 450);
     assert_eq!(CandidateSubmissionV2::space_for(30), 180);
-    assert_eq!(TestSessionV2::space_for(3, 120, 40, 72), 649);
+    assert_eq!(TestSessionV2::space_for(3, 120, 40, 72), 651);
 }
 
 /// From one question up, not from zero.

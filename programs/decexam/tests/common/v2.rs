@@ -35,6 +35,7 @@ pub struct CtxV2 {
     pub payer: Keypair,
     pub signers: Vec<Keypair>,
     pub threshold: u8,
+    pub reveal_threshold: u8,
     pub test_session: Pubkey,
     pub question_count: u8,
     pub duration_seconds: i64,
@@ -108,6 +109,66 @@ pub fn sample_key(question_count: u8) -> Vec<u8> {
     (0..question_count).map(|i| i % 4).collect()
 }
 
+/// Attempts a v2 init with the given signer set and thresholds, returning
+/// the raw result instead of asserting success.
+///
+/// Mirrors `common::try_new_session_with_invalid_params` for v1, and
+/// exists for the same reason: a rejection test that merely catches a
+/// panic passes on *any* panic. That is not hypothetical here -- a stale
+/// `target/deploy/decexam.so` makes every init fail with
+/// `InstructionDidNotDeserialize`, which would have made threshold
+/// rejection tests pass while proving nothing.
+pub fn try_new_session_v2(
+    signers: Vec<Pubkey>,
+    threshold: u8,
+    reveal_threshold: u8,
+    question_count: u8,
+) -> TransactionResult {
+    let mut svm = fresh_svm();
+    let program_id = decexam::id();
+
+    let authority = Keypair::new();
+    svm.airdrop(&authority.pubkey(), 10_000_000_000).unwrap();
+    let payer = Keypair::new();
+    svm.airdrop(&payer.pubkey(), 10_000_000_000).unwrap();
+
+    let test_id: u64 = 1;
+    let (test_session, _bump) = Pubkey::find_program_address(
+        &[b"session2", authority.pubkey().as_ref(), &test_id.to_le_bytes()],
+        &program_id,
+    );
+    let start_time = clock_now(&svm);
+
+    let ix = Instruction::new_with_bytes(
+        program_id,
+        &decexam::instruction::InitializeTestSessionV2 {
+            test_id,
+            name: "mock v2 session".to_string(),
+            signers,
+            threshold,
+            reveal_threshold,
+            start_time,
+            question_count,
+            duration_seconds: 3600,
+            dispute_window_seconds: MIN_DISPUTE_WINDOW_SECONDS,
+            questions_content_hash: [1u8; 32],
+            questions_uri: "mock://questions".to_string(),
+            content_key_commitment: [4u8; 32],
+            answer_key_commitment: [2u8; 32],
+        }
+        .data(),
+        decexam::accounts::InitializeTestSessionV2 {
+            authority: authority.pubkey(),
+            payer: payer.pubkey(),
+            test_session,
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+    );
+
+    send(&mut svm, &payer, &[ix], &[&authority])
+}
+
 pub fn new_session_v2(
     num_signers: u8,
     threshold: u8,
@@ -117,6 +178,9 @@ pub fn new_session_v2(
 ) -> CtxV2 {
     new_session_v2_with(
         num_signers,
+        threshold,
+        // Defaults to the unlock threshold so every existing test keeps
+        // its old shape; `new_session_v2_reveal` sets it independently.
         threshold,
         question_count,
         duration_seconds,
@@ -129,6 +193,7 @@ pub fn new_session_v2(
 pub fn new_session_v2_with(
     num_signers: u8,
     threshold: u8,
+    reveal_threshold: u8,
     question_count: u8,
     duration_seconds: i64,
     start_offset: i64,
@@ -169,6 +234,7 @@ pub fn new_session_v2_with(
             name: "mock v2 session".to_string(),
             signers: signers.iter().map(|s| s.pubkey()).collect(),
             threshold,
+            reveal_threshold,
             start_time,
             question_count,
             duration_seconds,
@@ -198,6 +264,7 @@ pub fn new_session_v2_with(
         payer,
         signers,
         threshold,
+        reveal_threshold,
         test_session,
         question_count,
         duration_seconds,
@@ -319,6 +386,34 @@ impl CtxV2 {
         send(&mut self.svm, &signer, &[ix], &[])
     }
 
+    pub fn approve_reveal(&mut self, idx: usize) -> TransactionResult {
+        let signer = self.signers[idx].insecure_clone();
+        let ix = Instruction::new_with_bytes(
+            self.program_id,
+            &decexam::instruction::ApproveRevealV2 {}.data(),
+            decexam::accounts::ApproveRevealV2 {
+                test_session: self.test_session,
+                signer: signer.pubkey(),
+            }
+            .to_account_metas(None),
+        );
+        send(&mut self.svm, &signer, &[ix], &[])
+    }
+
+    /// Collects exactly `reveal_threshold` reveal approvals, skipping any
+    /// already recorded. Idempotent, so the reveal helpers below can call
+    /// it unconditionally -- which is what keeps every pre-existing v2
+    /// test working unchanged now that the reveal is gated.
+    pub fn ensure_reveal_approved(&mut self) {
+        for idx in 0..self.reveal_threshold as usize {
+            let bit = 1u8 << idx;
+            if self.session().reveal_approval_bitmap & bit == 0 {
+                let res = self.approve_reveal(idx);
+                assert!(res.is_ok(), "approve_reveal_v2({idx}) failed: {res:?}");
+            }
+        }
+    }
+
     pub fn unlock(&mut self) -> TransactionResult {
         let ix = Instruction::new_with_bytes(
             self.program_id,
@@ -398,6 +493,17 @@ impl CtxV2 {
     }
 
     pub fn reveal_key_chunk(&mut self, start_index: u8, chunk: Vec<u8>) -> TransactionResult {
+        self.ensure_reveal_approved();
+        self.reveal_key_chunk_unapproved(start_index, chunk)
+    }
+
+    /// Reveals without collecting approvals first -- the only way to
+    /// exercise the threshold gate itself.
+    pub fn reveal_key_chunk_unapproved(
+        &mut self,
+        start_index: u8,
+        chunk: Vec<u8>,
+    ) -> TransactionResult {
         let ix = Instruction::new_with_bytes(
             self.program_id,
             &decexam::instruction::RevealAnswerKeyV2 {

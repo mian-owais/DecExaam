@@ -25,6 +25,7 @@ pub fn handler(
     name: String,
     signers: Vec<Pubkey>,
     threshold: u8,
+    reveal_threshold: u8,
     start_time: i64,
     question_count: u8,
     duration_seconds: i64,
@@ -39,8 +40,25 @@ pub fn handler(
         DecExamError::SessionNameTooLong
     );
     require!(signers.len() <= MAX_SIGNERS, DecExamError::TooManyItems);
+    // Both bitmaps index `signers` by position and both resolve a signer
+    // with `.position()`, which takes the first match. A repeated pubkey
+    // can therefore only ever set one bit, so `[A, A, A]` with a
+    // threshold of 3 is not weaker -- it is unreachable, and the session
+    // can never unlock or reveal. Refused here, the one place it is still
+    // fixable. O(n^2) over at most MAX_SIGNERS = 5.
+    require!(
+        !(0..signers.len()).any(|i| signers[i + 1..].contains(&signers[i])),
+        DecExamError::DuplicateSigner
+    );
     require!(
         threshold >= 1 && (threshold as usize) <= signers.len(),
+        DecExamError::InvalidThreshold
+    );
+    // Same bounds as `threshold`, and bounded for the same reason: a
+    // reveal threshold above the signer count could never be met, leaving
+    // the paper unscorable after everyone had sat it.
+    require!(
+        reveal_threshold >= 1 && (reveal_threshold as usize) <= signers.len(),
         DecExamError::InvalidThreshold
     );
     require!(question_count > 0, DecExamError::InvalidQuestionCount);
@@ -73,6 +91,8 @@ pub fn handler(
     test_session.signers = signers;
     test_session.threshold = threshold;
     test_session.approval_bitmap = 0;
+    test_session.reveal_threshold = reveal_threshold;
+    test_session.reveal_approval_bitmap = 0;
     test_session.start_time = start_time;
     test_session.is_unlocked = false;
     test_session.question_count = question_count;
@@ -118,6 +138,7 @@ pub fn handler(
     name: String,
     signers: Vec<Pubkey>,
     threshold: u8,
+    reveal_threshold: u8,
     start_time: i64,
     question_count: u8,
     duration_seconds: i64,
