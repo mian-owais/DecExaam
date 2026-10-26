@@ -57,7 +57,7 @@ pub struct CloseCandidate<'info> {
     )]
     pub rent_payer: SystemAccount<'info>,
 
-    pub test_session: Account<'info, TestSessionV2>,
+    pub test_session: Account<'info, TestSession>,
 
     #[account(
         mut,
@@ -72,8 +72,8 @@ pub struct CloseCandidate<'info> {
         close = rent_payer,
         has_one = test_session,
         constraint = submission.roll_number == roll_number @ DecExamError::WrongQuestionIndex,
-        seeds = [b"submission2", test_session.key().as_ref(), submission.candidate.as_ref()],
+        seeds = [b"submission", test_session.key().as_ref(), submission.candidate.as_ref()],
         bump = submission.bump,
     )]
-    pub submission: Account<'info, CandidateSubmissionV2>,
+    pub submission: Account<'info, CandidateSubmission>,
 }

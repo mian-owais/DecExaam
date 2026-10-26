@@ -5,7 +5,7 @@
  * IDL can be found at `target/idl/decexam.json`.
  */
 export type Decexam = {
-  "address": "DExzNgkZctaxHEcCFL1haLD6QLR46pic38Uq3nwpcGJc",
+  "address": "6AcZSp7eKWx7hB8QwTpM1MpzCutxq3qwFvkV8JKex6f8",
   "metadata": {
     "name": "decexam",
     "version": "0.1.0",
@@ -16,10 +16,11 @@ export type Decexam = {
     {
       "name": "approveReveal",
       "docs": [
-        "One of the authorized multi-sig signers approves revealing the",
-        "answer key, once the exam has ended. Independent from",
-        "`approve_unlock`'s approvals -- this is the single most sensitive",
-        "action in the program, so it gets its own threshold gate."
+        "A listed signer approves revealing the answer key, once the exam",
+        "has ended. Independent of `approve_unlock`: this is the most",
+        "sensitive action in the program, so it has its own threshold and",
+        "its own bitmap, and `reveal_answer_key` enforces it on every",
+        "chunk."
       ],
       "discriminator": [
         189,
@@ -33,12 +34,12 @@ export type Decexam = {
       ],
       "accounts": [
         {
-          "name": "signer",
-          "signer": true
-        },
-        {
           "name": "testSession",
           "writable": true
+        },
+        {
+          "name": "signer",
+          "signer": true
         }
       ],
       "args": []
@@ -46,7 +47,8 @@ export type Decexam = {
     {
       "name": "approveUnlock",
       "docs": [
-        "One of the authorized multi-sig signers approves the unlock."
+        "A listed signer approves unlocking, recorded as a bit rather than",
+        "a pubkey pushed onto a vector."
       ],
       "discriminator": [
         218,
@@ -57,34 +59,6 @@ export type Decexam = {
         237,
         227,
         127
-      ],
-      "accounts": [
-        {
-          "name": "signer",
-          "signer": true
-        },
-        {
-          "name": "testSession",
-          "writable": true
-        }
-      ],
-      "args": []
-    },
-    {
-      "name": "approveUnlockV2",
-      "docs": [
-        "A listed signer approves unlocking, recorded as a bit rather than",
-        "a pubkey pushed onto a vector."
-      ],
-      "discriminator": [
-        229,
-        210,
-        111,
-        34,
-        185,
-        27,
-        192,
-        173
       ],
       "accounts": [
         {
@@ -181,8 +155,7 @@ export type Decexam = {
                   115,
                   105,
                   111,
-                  110,
-                  50
+                  110
                 ]
               },
               {
@@ -192,7 +165,7 @@ export type Decexam = {
               {
                 "kind": "account",
                 "path": "submission.candidate",
-                "account": "candidateSubmissionV2"
+                "account": "candidateSubmission"
               }
             ]
           }
@@ -208,10 +181,8 @@ export type Decexam = {
     {
       "name": "closeSession",
       "docs": [
-        "Authority closes a TestSession it no longer wants (a mistaken or",
-        "test creation, an abandoned draft), refunding its rent. Cleanup",
-        "only -- doesn't cascade to any registrations/submissions/certificates",
-        "that reference it."
+        "Discards an unused session, refunding `rent_payer`. Refused once",
+        "the exam has begun -- the session is the permanent record."
       ],
       "discriminator": [
         68,
@@ -222,38 +193,6 @@ export type Decexam = {
         38,
         248,
         211
-      ],
-      "accounts": [
-        {
-          "name": "authority",
-          "writable": true,
-          "signer": true,
-          "relations": [
-            "testSession"
-          ]
-        },
-        {
-          "name": "testSession",
-          "writable": true
-        }
-      ],
-      "args": []
-    },
-    {
-      "name": "closeSessionV2",
-      "docs": [
-        "Discards an unused session, refunding `rent_payer`. Refused once",
-        "the exam has begun -- the session is the permanent record."
-      ],
-      "discriminator": [
-        202,
-        119,
-        21,
-        164,
-        226,
-        140,
-        29,
-        78
       ],
       "accounts": [
         {
@@ -277,9 +216,7 @@ export type Decexam = {
     {
       "name": "endTest",
       "docs": [
-        "Permissionless: flips the session to `Ended` once the shared exam",
-        "window has closed. Every question has been available since unlock,",
-        "so there is nothing left to release -- this is purely a time gate."
+        "Permissionless: closes the exam window once its time is up."
       ],
       "discriminator": [
         208,
@@ -290,29 +227,6 @@ export type Decexam = {
         175,
         31,
         209
-      ],
-      "accounts": [
-        {
-          "name": "testSession",
-          "writable": true
-        }
-      ],
-      "args": []
-    },
-    {
-      "name": "endTestV2",
-      "docs": [
-        "Permissionless: closes the exam window once its time is up."
-      ],
-      "discriminator": [
-        246,
-        177,
-        227,
-        138,
-        191,
-        206,
-        24,
-        166
       ],
       "accounts": [
         {
@@ -360,10 +274,15 @@ export type Decexam = {
     {
       "name": "initializeTestSession",
       "docs": [
-        "Create a new TestSession. Commits the question-paper content hash",
-        "and the answer-key commitment on-chain before any candidate can",
-        "access anything, and configures the multi-sig signer set, approval",
-        "threshold, scheduled start time, and the shared exam duration."
+        "Creates a session: `payer` is separate from `authority` and is",
+        "recorded, so every later close refunds whoever actually paid.",
+        "",
+        "Takes two independent thresholds. `threshold` gates the unlock;",
+        "`reveal_threshold` gates publishing the answer key, which is the",
+        "more sensitive of the two. Both are bounded to the signer count,",
+        "and the signer set must contain no duplicates -- a repeated pubkey",
+        "can only ever set one approval bit, which would make a threshold",
+        "unreachable rather than merely weaker."
       ],
       "discriminator": [
         171,
@@ -378,22 +297,34 @@ export type Decexam = {
       "accounts": [
         {
           "name": "authority",
+          "docs": [
+            "Controls the test. Signs, but never pays."
+          ],
+          "signer": true
+        },
+        {
+          "name": "payer",
+          "docs": [
+            "Pays for every account this session creates, and is refunded by",
+            "every close. The same wallet as `authority` on an unsponsored",
+            "test; DecExam's relayer on a sponsored one."
+          ],
           "writable": true,
           "signer": true
         },
         {
           "name": "testSession",
+          "docs": [
+            "Seeded on `authority`, not `payer`: the creator's address is what",
+            "identifies their tests, and who paid must not change where a",
+            "session lives."
+          ],
           "writable": true,
           "pda": {
             "seeds": [
               {
                 "kind": "const",
                 "value": [
-                  116,
-                  101,
-                  115,
-                  116,
-                  95,
                   115,
                   101,
                   115,
@@ -439,144 +370,7 @@ export type Decexam = {
           "type": "u8"
         },
         {
-          "name": "startTime",
-          "type": "i64"
-        },
-        {
-          "name": "questionCount",
-          "type": "u8"
-        },
-        {
-          "name": "durationSeconds",
-          "type": "i64"
-        },
-        {
-          "name": "questionsContentHash",
-          "type": {
-            "array": [
-              "u8",
-              32
-            ]
-          }
-        },
-        {
-          "name": "questionsUri",
-          "type": "string"
-        },
-        {
-          "name": "contentKeyCommitment",
-          "type": {
-            "array": [
-              "u8",
-              32
-            ]
-          }
-        },
-        {
-          "name": "answerKeyCommitment",
-          "type": {
-            "array": [
-              "u8",
-              32
-            ]
-          }
-        },
-        {
-          "name": "answerByteCap",
-          "type": "u8"
-        }
-      ]
-    },
-    {
-      "name": "initializeTestSessionV2",
-      "docs": [
-        "Creates a v2 session: `payer` is separate from `authority` and is",
-        "recorded, so every later close refunds whoever actually paid."
-      ],
-      "discriminator": [
-        201,
-        87,
-        158,
-        70,
-        46,
-        14,
-        105,
-        140
-      ],
-      "accounts": [
-        {
-          "name": "authority",
-          "docs": [
-            "Controls the test. Signs, but never pays."
-          ],
-          "signer": true
-        },
-        {
-          "name": "payer",
-          "docs": [
-            "Pays for every account this session creates, and is refunded by",
-            "every close. The same wallet as `authority` on an unsponsored",
-            "test; DecExam's relayer on a sponsored one."
-          ],
-          "writable": true,
-          "signer": true
-        },
-        {
-          "name": "testSession",
-          "docs": [
-            "Seeded on `authority`, not `payer`: the creator's address is what",
-            "identifies their tests, and who paid must not change where a",
-            "session lives."
-          ],
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  115,
-                  101,
-                  115,
-                  115,
-                  105,
-                  111,
-                  110,
-                  50
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "authority"
-              },
-              {
-                "kind": "arg",
-                "path": "testId"
-              }
-            ]
-          }
-        },
-        {
-          "name": "systemProgram",
-          "address": "11111111111111111111111111111111"
-        }
-      ],
-      "args": [
-        {
-          "name": "testId",
-          "type": "u64"
-        },
-        {
-          "name": "name",
-          "type": "string"
-        },
-        {
-          "name": "signers",
-          "type": {
-            "vec": "pubkey"
-          }
-        },
-        {
-          "name": "threshold",
+          "name": "revealThreshold",
           "type": "u8"
         },
         {
@@ -627,81 +421,6 @@ export type Decexam = {
           }
         }
       ]
-    },
-    {
-      "name": "issueCertificate",
-      "docs": [
-        "Authority issues a completion certificate for a scored candidate.",
-        "A lightweight on-chain record (score, question count, timestamp) --",
-        "not an SPL token/NFT -- seeded so double-issuance is impossible."
-      ],
-      "discriminator": [
-        61,
-        197,
-        55,
-        28,
-        159,
-        18,
-        132,
-        128
-      ],
-      "accounts": [
-        {
-          "name": "authority",
-          "writable": true,
-          "signer": true,
-          "relations": [
-            "testSession"
-          ]
-        },
-        {
-          "name": "testSession",
-          "relations": [
-            "submission"
-          ]
-        },
-        {
-          "name": "submission"
-        },
-        {
-          "name": "certificate",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  99,
-                  101,
-                  114,
-                  116,
-                  105,
-                  102,
-                  105,
-                  99,
-                  97,
-                  116,
-                  101
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "testSession"
-              },
-              {
-                "kind": "account",
-                "path": "submission.candidate",
-                "account": "candidateSubmission"
-              }
-            ]
-          }
-        },
-        {
-          "name": "systemProgram",
-          "address": "11111111111111111111111111111111"
-        }
-      ],
-      "args": []
     },
     {
       "name": "openResults",
@@ -822,10 +541,8 @@ export type Decexam = {
     {
       "name": "registerStudent",
       "docs": [
-        "Authority allots a unique roll number to a student ahead of the",
-        "exam. The roll number's PDA seeding means a duplicate simply fails",
-        "to register -- no separate uniqueness check needed. A student is",
-        "identified by `(test_session, roll_number)` and nothing else."
+        "Registers a student and creates their submission up front, so the",
+        "student's wallet never has to hold rent."
       ],
       "discriminator": [
         108,
@@ -836,93 +553,6 @@ export type Decexam = {
         225,
         102,
         92
-      ],
-      "accounts": [
-        {
-          "name": "authority",
-          "writable": true,
-          "signer": true,
-          "relations": [
-            "testSession"
-          ]
-        },
-        {
-          "name": "testSession"
-        },
-        {
-          "name": "registration",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  114,
-                  111,
-                  115,
-                  116,
-                  101,
-                  114
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "testSession"
-              },
-              {
-                "kind": "arg",
-                "path": "rollNumber"
-              }
-            ]
-          }
-        },
-        {
-          "name": "candidate",
-          "docs": [
-            "The student's derived exam keypair (rollNumber.ts's",
-            "deriveStudentKeypair) -- no on-chain state of its own, just a",
-            "System-owned address that receives `fund_lamports`. Not a PDA of",
-            "this program, so it can't be constrained by seeds here; the client",
-            "is trusted to pass the right address the same way it's already",
-            "trusted for `name`."
-          ],
-          "writable": true
-        },
-        {
-          "name": "systemProgram",
-          "address": "11111111111111111111111111111111"
-        }
-      ],
-      "args": [
-        {
-          "name": "rollNumber",
-          "type": "u32"
-        },
-        {
-          "name": "name",
-          "type": "string"
-        },
-        {
-          "name": "fundLamports",
-          "type": "u64"
-        }
-      ]
-    },
-    {
-      "name": "registerStudentV2",
-      "docs": [
-        "Registers a student and creates their submission up front, so the",
-        "student's wallet never has to hold rent."
-      ],
-      "discriminator": [
-        44,
-        85,
-        61,
-        44,
-        145,
-        175,
-        86,
-        175
       ],
       "accounts": [
         {
@@ -994,8 +624,7 @@ export type Decexam = {
                   115,
                   105,
                   111,
-                  110,
-                  50
+                  110
                 ]
               },
               {
@@ -1042,8 +671,8 @@ export type Decexam = {
     {
       "name": "removeStudent",
       "docs": [
-        "Authority removes a student's registration, freeing their roll",
-        "number to register again."
+        "Removes a registration before the exam opens, refunding both",
+        "accounts to `rent_payer`."
       ],
       "discriminator": [
         211,
@@ -1054,69 +683,6 @@ export type Decexam = {
         206,
         19,
         4
-      ],
-      "accounts": [
-        {
-          "name": "authority",
-          "writable": true,
-          "signer": true,
-          "relations": [
-            "testSession"
-          ]
-        },
-        {
-          "name": "testSession"
-        },
-        {
-          "name": "registration",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  114,
-                  111,
-                  115,
-                  116,
-                  101,
-                  114
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "testSession"
-              },
-              {
-                "kind": "arg",
-                "path": "rollNumber"
-              }
-            ]
-          }
-        }
-      ],
-      "args": [
-        {
-          "name": "rollNumber",
-          "type": "u32"
-        }
-      ]
-    },
-    {
-      "name": "removeStudentV2",
-      "docs": [
-        "Removes a registration before the exam opens, refunding both",
-        "accounts to `rent_payer`."
-      ],
-      "discriminator": [
-        154,
-        163,
-        48,
-        19,
-        64,
-        226,
-        151,
-        64
       ],
       "accounts": [
         {
@@ -1186,8 +752,7 @@ export type Decexam = {
                   115,
                   105,
                   111,
-                  110,
-                  50
+                  110
                 ]
               },
               {
@@ -1197,7 +762,7 @@ export type Decexam = {
               {
                 "kind": "account",
                 "path": "submission.candidate",
-                "account": "candidateSubmissionV2"
+                "account": "candidateSubmission"
               }
             ]
           }
@@ -1213,9 +778,11 @@ export type Decexam = {
     {
       "name": "revealAnswerKey",
       "docs": [
-        "Authority reveals the accepted-answer table (one or more chunks);",
-        "requires threshold `approve_reveal` approvals first, then is",
-        "verified on-chain against the commitment made at test creation."
+        "Authority reveals the flat answer key in chunks, verified against",
+        "the commitment once complete.",
+        "",
+        "Requires `reveal_threshold` approvals via `approve_reveal`,",
+        "re-checked on every chunk."
       ],
       "discriminator": [
         77,
@@ -1226,61 +793,6 @@ export type Decexam = {
         20,
         104,
         241
-      ],
-      "accounts": [
-        {
-          "name": "testSession",
-          "writable": true
-        },
-        {
-          "name": "authority",
-          "signer": true,
-          "relations": [
-            "testSession"
-          ]
-        }
-      ],
-      "args": [
-        {
-          "name": "startIndex",
-          "type": "u8"
-        },
-        {
-          "name": "chunk",
-          "type": {
-            "vec": {
-              "defined": {
-                "name": "questionAnswerKey"
-              }
-            }
-          }
-        },
-        {
-          "name": "salt",
-          "type": {
-            "array": [
-              "u8",
-              32
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "revealAnswerKeyV2",
-      "docs": [
-        "Authority reveals the flat answer key in chunks, verified against",
-        "the commitment once complete."
-      ],
-      "discriminator": [
-        35,
-        225,
-        32,
-        2,
-        234,
-        237,
-        130,
-        40
       ],
       "accounts": [
         {
@@ -1318,9 +830,8 @@ export type Decexam = {
     {
       "name": "revealContentKey",
       "docs": [
-        "Authority reveals the AES-256-GCM key needed to decrypt the question",
-        "paper, once the session is unlocked; verified on-chain against the",
-        "commitment made at test creation."
+        "Authority publishes the question-paper decryption key, checked",
+        "against the commitment made at creation."
       ],
       "discriminator": [
         52,
@@ -1358,51 +869,9 @@ export type Decexam = {
       ]
     },
     {
-      "name": "revealContentKeyV2",
-      "docs": [
-        "Authority publishes the question-paper decryption key, checked",
-        "against the commitment made at creation."
-      ],
-      "discriminator": [
-        91,
-        59,
-        251,
-        209,
-        61,
-        112,
-        238,
-        74
-      ],
-      "accounts": [
-        {
-          "name": "testSession",
-          "writable": true
-        },
-        {
-          "name": "authority",
-          "signer": true,
-          "relations": [
-            "testSession"
-          ]
-        }
-      ],
-      "args": [
-        {
-          "name": "contentKey",
-          "type": {
-            "array": [
-              "u8",
-              32
-            ]
-          }
-        }
-      ]
-    },
-    {
       "name": "scoreSubmission",
       "docs": [
-        "Permissionless: scores a candidate's submission once the answer",
-        "key has been fully revealed."
+        "Permissionless: scores one candidate once the key is revealed."
       ],
       "discriminator": [
         133,
@@ -1413,35 +882,6 @@ export type Decexam = {
         246,
         14,
         194
-      ],
-      "accounts": [
-        {
-          "name": "testSession",
-          "relations": [
-            "submission"
-          ]
-        },
-        {
-          "name": "submission",
-          "writable": true
-        }
-      ],
-      "args": []
-    },
-    {
-      "name": "scoreSubmissionV2",
-      "docs": [
-        "Permissionless: scores one candidate once the key is revealed."
-      ],
-      "discriminator": [
-        126,
-        161,
-        107,
-        247,
-        235,
-        251,
-        13,
-        243
       ],
       "accounts": [
         {
@@ -1482,7 +922,7 @@ export type Decexam = {
               {
                 "kind": "account",
                 "path": "submission.rollNumber",
-                "account": "candidateSubmissionV2"
+                "account": "candidateSubmission"
               }
             ]
           }
@@ -1523,10 +963,8 @@ export type Decexam = {
     {
       "name": "submitAnswers",
       "docs": [
-        "Candidate submits (or changes) answers for any questions, in any",
-        "order, until the exam window closes or their submission locks.",
-        "Batched: a whole paper is one call at the answer-byte-cap this app",
-        "produces, rather than one call per question."
+        "Candidate writes or clears answers. One byte per answer; 0xFF",
+        "clears."
       ],
       "discriminator": [
         142,
@@ -1541,11 +979,16 @@ export type Decexam = {
       "accounts": [
         {
           "name": "candidate",
-          "writable": true,
-          "signer": true
+          "signer": true,
+          "relations": [
+            "submission"
+          ]
         },
         {
-          "name": "testSession"
+          "name": "testSession",
+          "relations": [
+            "submission"
+          ]
         },
         {
           "name": "submission",
@@ -1577,10 +1020,6 @@ export type Decexam = {
               }
             ]
           }
-        },
-        {
-          "name": "systemProgram",
-          "address": "11111111111111111111111111111111"
         }
       ],
       "args": [
@@ -1597,86 +1036,9 @@ export type Decexam = {
       ]
     },
     {
-      "name": "submitAnswersV2",
-      "docs": [
-        "Candidate writes or clears answers. One byte per answer; 0xFF",
-        "clears."
-      ],
-      "discriminator": [
-        84,
-        130,
-        128,
-        63,
-        209,
-        8,
-        226,
-        138
-      ],
-      "accounts": [
-        {
-          "name": "candidate",
-          "signer": true,
-          "relations": [
-            "submission"
-          ]
-        },
-        {
-          "name": "testSession",
-          "relations": [
-            "submission"
-          ]
-        },
-        {
-          "name": "submission",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  115,
-                  117,
-                  98,
-                  109,
-                  105,
-                  115,
-                  115,
-                  105,
-                  111,
-                  110,
-                  50
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "testSession"
-              },
-              {
-                "kind": "account",
-                "path": "candidate"
-              }
-            ]
-          }
-        }
-      ],
-      "args": [
-        {
-          "name": "entries",
-          "type": {
-            "vec": {
-              "defined": {
-                "name": "answerEntryV2"
-              }
-            }
-          }
-        }
-      ]
-    },
-    {
       "name": "submitTest",
       "docs": [
-        "Candidate explicitly finalizes their submission early. Immediate",
-        "and irreversible."
+        "Candidate ends their own attempt early."
       ],
       "discriminator": [
         79,
@@ -1691,11 +1053,16 @@ export type Decexam = {
       "accounts": [
         {
           "name": "candidate",
-          "writable": true,
-          "signer": true
+          "signer": true,
+          "relations": [
+            "submission"
+          ]
         },
         {
-          "name": "testSession"
+          "name": "testSession",
+          "relations": [
+            "submission"
+          ]
         },
         {
           "name": "submission",
@@ -1715,74 +1082,6 @@ export type Decexam = {
                   105,
                   111,
                   110
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "testSession"
-              },
-              {
-                "kind": "account",
-                "path": "candidate"
-              }
-            ]
-          }
-        },
-        {
-          "name": "systemProgram",
-          "address": "11111111111111111111111111111111"
-        }
-      ],
-      "args": []
-    },
-    {
-      "name": "submitTestV2",
-      "docs": [
-        "Candidate ends their own attempt early."
-      ],
-      "discriminator": [
-        181,
-        46,
-        114,
-        226,
-        88,
-        160,
-        98,
-        164
-      ],
-      "accounts": [
-        {
-          "name": "candidate",
-          "signer": true,
-          "relations": [
-            "submission"
-          ]
-        },
-        {
-          "name": "testSession",
-          "relations": [
-            "submission"
-          ]
-        },
-        {
-          "name": "submission",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  115,
-                  117,
-                  98,
-                  109,
-                  105,
-                  115,
-                  115,
-                  105,
-                  111,
-                  110,
-                  50
                 ]
               },
               {
@@ -1802,9 +1101,8 @@ export type Decexam = {
     {
       "name": "unlockSession",
       "docs": [
-        "Permissionless: flips the session open once threshold approvals",
-        "AND the scheduled start time are both satisfied. Opens the shared",
-        "exam window (`start_time..start_time+duration_seconds`)."
+        "Permissionless: opens the exam window once the threshold is met",
+        "and `start_time` has passed."
       ],
       "discriminator": [
         163,
@@ -1815,30 +1113,6 @@ export type Decexam = {
         225,
         119,
         63
-      ],
-      "accounts": [
-        {
-          "name": "testSession",
-          "writable": true
-        }
-      ],
-      "args": []
-    },
-    {
-      "name": "unlockSessionV2",
-      "docs": [
-        "Permissionless: opens the exam window once the threshold is met",
-        "and `start_time` has passed."
-      ],
-      "discriminator": [
-        226,
-        65,
-        182,
-        24,
-        255,
-        53,
-        57,
-        217
       ],
       "accounts": [
         {
@@ -1861,32 +1135,6 @@ export type Decexam = {
         78,
         47,
         235
-      ]
-    },
-    {
-      "name": "candidateSubmissionV2",
-      "discriminator": [
-        77,
-        170,
-        161,
-        190,
-        99,
-        120,
-        174,
-        85
-      ]
-    },
-    {
-      "name": "certificate",
-      "discriminator": [
-        202,
-        229,
-        222,
-        220,
-        116,
-        20,
-        74,
-        67
       ]
     },
     {
@@ -1927,19 +1175,6 @@ export type Decexam = {
         159,
         219
       ]
-    },
-    {
-      "name": "testSessionV2",
-      "discriminator": [
-        42,
-        63,
-        249,
-        36,
-        223,
-        6,
-        117,
-        149
-      ]
     }
   ],
   "events": [
@@ -1967,19 +1202,6 @@ export type Decexam = {
         49,
         106,
         86
-      ]
-    },
-    {
-      "name": "certificateIssued",
-      "discriminator": [
-        62,
-        59,
-        26,
-        207,
-        181,
-        234,
-        201,
-        52
       ]
     },
     {
@@ -2145,162 +1367,133 @@ export type Decexam = {
     },
     {
       "code": 6011,
-      "name": "answerTooLong",
-      "msg": "Answer exceeds the maximum allowed length"
-    },
-    {
-      "code": 6012,
       "name": "submissionLocked",
       "msg": "This submission is already locked; no further answers can be submitted"
     },
     {
-      "code": 6013,
+      "code": 6012,
       "name": "alreadyLocked",
       "msg": "This submission has already been locked"
     },
     {
-      "code": 6014,
+      "code": 6013,
       "name": "testNotEnded",
       "msg": "The test has not ended yet"
     },
     {
-      "code": 6015,
+      "code": 6014,
       "name": "answerKeyMismatch",
       "msg": "Provided answer key does not match the committed hash"
     },
     {
-      "code": 6016,
+      "code": 6015,
       "name": "invalidChunk",
       "msg": "Answer key chunk starts at the wrong index"
     },
     {
-      "code": 6017,
+      "code": 6016,
       "name": "tooManyAnswerKeyEntries",
       "msg": "Answer key chunk would exceed the question count"
     },
     {
-      "code": 6018,
+      "code": 6017,
       "name": "keyNotRevealed",
       "msg": "The answer key has not been fully revealed yet"
     },
     {
-      "code": 6019,
+      "code": 6018,
       "name": "alreadyScored",
       "msg": "This submission has already been scored"
     },
     {
-      "code": 6020,
+      "code": 6019,
       "name": "registrationClosed",
       "msg": "Student registration is closed once the test has ended"
     },
     {
-      "code": 6021,
+      "code": 6020,
       "name": "nameTooLong",
       "msg": "Student name exceeds the maximum allowed length"
     },
     {
-      "code": 6022,
+      "code": 6021,
       "name": "sessionNameTooLong",
       "msg": "Session name exceeds the maximum allowed length"
     },
     {
-      "code": 6023,
-      "name": "notScored",
-      "msg": "Submission must be scored before a certificate can be issued"
-    },
-    {
-      "code": 6024,
+      "code": 6022,
       "name": "contentKeyNotUnlocked",
       "msg": "Session must be unlocked before the content key can be revealed"
     },
     {
-      "code": 6025,
+      "code": 6023,
       "name": "contentKeyAlreadyRevealed",
       "msg": "Content key has already been revealed"
     },
     {
-      "code": 6026,
+      "code": 6024,
       "name": "contentKeyMismatch",
       "msg": "Provided content key does not match the committed hash"
     },
     {
-      "code": 6027,
+      "code": 6025,
       "name": "revealApprovalsNotMet",
       "msg": "Not enough signer approvals yet to reveal the answer key"
     },
     {
-      "code": 6028,
-      "name": "invalidAnswerByteCap",
-      "msg": "Answer byte cap must be between 1 and the program maximum"
-    },
-    {
-      "code": 6029,
+      "code": 6026,
       "name": "invalidDuration",
       "msg": "Exam duration must be positive and fit a u16 of seconds"
     },
     {
-      "code": 6030,
+      "code": 6027,
       "name": "invalidDisputeWindow",
       "msg": "Dispute window is outside the allowed range"
     },
     {
-      "code": 6031,
+      "code": 6028,
       "name": "fundingTooLarge",
       "msg": "Student funding exceeds the per-student cap"
     },
     {
-      "code": 6032,
+      "code": 6029,
       "name": "reservedAnswerByte",
       "msg": "0xFF is reserved to mean 'unanswered' and cannot be an answer key byte"
     },
     {
-      "code": 6033,
+      "code": 6030,
       "name": "sessionHasCandidates",
       "msg": "Session still has registered candidates"
     },
     {
-      "code": 6034,
+      "code": 6031,
       "name": "resultsAlreadyPublished",
       "msg": "Results have already been published for this session"
     },
     {
-      "code": 6035,
+      "code": 6032,
       "name": "resultsNotPublished",
       "msg": "Results have not been published yet"
     },
     {
-      "code": 6036,
+      "code": 6033,
       "name": "resultsIncomplete",
       "msg": "Not every registered candidate has been scored"
     },
     {
-      "code": 6037,
+      "code": 6034,
       "name": "disputeWindowOpen",
       "msg": "The dispute window has not closed yet"
+    },
+    {
+      "code": 6035,
+      "name": "duplicateSigner",
+      "msg": "The signer set contains a duplicate pubkey"
     }
   ],
   "types": [
     {
       "name": "answerEntry",
-      "docs": [
-        "One answer in a batch: which question, and the canonical answer bytes."
-      ],
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "questionIndex",
-            "type": "u8"
-          },
-          {
-            "name": "answer",
-            "type": "bytes"
-          }
-        ]
-      }
-    },
-    {
-      "name": "answerEntryV2",
       "docs": [
         "One answer in a batch. Two bytes, against v1's six: the answer is a",
         "single byte rather than a length-prefixed `Vec<u8>`, because mcq and",
@@ -2366,89 +1559,12 @@ export type Decexam = {
     },
     {
       "name": "candidateSubmission",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "candidate",
-            "docs": [
-              "The candidate who owns this submission."
-            ],
-            "type": "pubkey"
-          },
-          {
-            "name": "testSession",
-            "docs": [
-              "The TestSession this submission belongs to."
-            ],
-            "type": "pubkey"
-          },
-          {
-            "name": "answers",
-            "docs": [
-              "One entry per question, holding the candidate's normalized answer",
-              "for that question (empty = unanswered). Upserted by question index,",
-              "so a candidate may revisit and change an answer freely until locked."
-            ],
-            "type": {
-              "vec": "bytes"
-            }
-          },
-          {
-            "name": "timestamps",
-            "docs": [
-              "Seconds since `TestSession.start_time` of the most recent submission",
-              "for each question, used to cross-reference against camera/",
-              "invigilation footage if a timing anomaly is flagged. Relative to",
-              "`start_time` (not a raw unix timestamp) so it fits in `u32` instead",
-              "of `i64` -- an exam window measured in years, not seconds, would be",
-              "needed to overflow this, comfortably beyond any real exam duration."
-            ],
-            "type": {
-              "vec": "u32"
-            }
-          },
-          {
-            "name": "locked",
-            "docs": [
-              "True once the candidate has clicked \"submit test\" or the exam",
-              "window has closed -- either way, no further answer changes are",
-              "accepted for this submission."
-            ],
-            "type": "bool"
-          },
-          {
-            "name": "score",
-            "docs": [
-              "Number of correct answers, populated by `score_submission`."
-            ],
-            "type": "u16"
-          },
-          {
-            "name": "scored",
-            "docs": [
-              "Whether this submission has already been scored."
-            ],
-            "type": "bool"
-          },
-          {
-            "name": "bump",
-            "docs": [
-              "PDA bump."
-            ],
-            "type": "u8"
-          }
-        ]
-      }
-    },
-    {
-      "name": "candidateSubmissionV2",
       "docs": [
         "One candidate's answers. Temporary: closed once results are published",
         "and the dispute window has passed, with the rent returning to whoever",
         "`rent_payer_kind` names.",
         "",
-        "Created by `register_student_v2` rather than on first answer, so the",
+        "Created by `register_student` rather than on first answer, so the",
         "student's wallet never pays rent and can be funded for fees alone --",
         "which is what removes the silent-drop failure mode, since an",
         "underfunded payer's transaction is accepted and then never processed."
@@ -2479,7 +1595,7 @@ export type Decexam = {
           {
             "name": "rentPayerKind",
             "docs": [
-              "Covers the paired `StudentRegistration` too: `register_student_v2`",
+              "Covers the paired `StudentRegistration` too: `register_student`",
               "creates both with the same payer and `close_candidate` closes both."
             ],
             "type": {
@@ -2533,90 +1649,6 @@ export type Decexam = {
       }
     },
     {
-      "name": "certificate",
-      "docs": [
-        "A lightweight, non-transferable on-chain completion record -- not an SPL",
-        "token/NFT, just a PDA an authority issues once a candidate's submission",
-        "is scored. One per (test_session, candidate); the PDA's `init` makes",
-        "double-issuance for the same candidate impossible by construction.",
-        "Deliberately doesn't duplicate the candidate's name/roll number (already",
-        "on `StudentRegistration`, keyed by roll number) or the answer key -- it",
-        "only records the fact and result of completion."
-      ],
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "testSession",
-            "type": "pubkey"
-          },
-          {
-            "name": "candidate",
-            "type": "pubkey"
-          },
-          {
-            "name": "score",
-            "docs": [
-              "Copied from `CandidateSubmission.score` at issuance time."
-            ],
-            "type": "u16"
-          },
-          {
-            "name": "questionCount",
-            "docs": [
-              "Copied from `TestSession.question_count` at issuance time, so the",
-              "certificate is self-contained (doesn't require re-fetching the",
-              "session to know the denominator, e.g. after the session is pruned",
-              "or in an offline verification context)."
-            ],
-            "type": "u8"
-          },
-          {
-            "name": "issuedAt",
-            "docs": [
-              "On-chain timestamp when the certificate was issued."
-            ],
-            "type": "i64"
-          },
-          {
-            "name": "bump",
-            "docs": [
-              "PDA bump."
-            ],
-            "type": "u8"
-          }
-        ]
-      }
-    },
-    {
-      "name": "certificateIssued",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "testSession",
-            "type": "pubkey"
-          },
-          {
-            "name": "candidate",
-            "type": "pubkey"
-          },
-          {
-            "name": "score",
-            "type": "u16"
-          },
-          {
-            "name": "questionCount",
-            "type": "u8"
-          },
-          {
-            "name": "issuedAt",
-            "type": "i64"
-          }
-        ]
-      }
-    },
-    {
       "name": "contentKeyRevealed",
       "type": {
         "kind": "struct",
@@ -2628,20 +1660,6 @@ export type Decexam = {
           {
             "name": "revealedAt",
             "type": "i64"
-          }
-        ]
-      }
-    },
-    {
-      "name": "questionAnswerKey",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "accepted",
-            "type": {
-              "vec": "bytes"
-            }
           }
         ]
       }
@@ -2693,7 +1711,7 @@ export type Decexam = {
         "Carries the whole leaf preimage, not a summary: these events are the",
         "fallback for rebuilding a proof once `close_candidate` has removed",
         "the submissions, so anything missing here is unrecoverable from",
-        "chain history. Emitted via CPI (see score_submission_v2) because ten",
+        "chain history. Emitted via CPI (see score_submission) because ten",
         "of them in one transaction would crowd the 10 KB program-log limit."
       ],
       "type": {
@@ -2967,16 +1985,12 @@ export type Decexam = {
         "One per (test_session, roll_number), PDA-seeded on the roll number so",
         "`init` itself enforces \"unique roll number\" -- a second registration at",
         "the same number simply fails, no extra bookkeeping needed. Does *not*",
-        "store the student's pubkey: the candidate's actual signing keypair is",
-        "derived client-side, deterministically, from",
-        "`sha256(test_session || roll_number)`, so the same roll number always",
-        "reconstructs the same identity on any device with nothing to look up.",
-        "This account exists purely as an authority-controlled allow-list --",
-        "\"is this roll number registered for this test\" -- and for the display",
-        "name. Note the resulting identity's only credential is the roll number",
-        "itself; anyone who knows or guesses a registered roll number can act as",
-        "that student. Fine for a classroom testing tool, not a substitute for",
-        "real per-student authentication in a higher-stakes deployment."
+        "store the student's pubkey: that lives on the student's",
+        "`CandidateSubmission`, which records both `candidate` and `roll_number`.",
+        "The candidate's signing keypair is derived client-side from a secret",
+        "per-student exam code, so the roll number alone is not a credential.",
+        "This account is the authority-controlled allow-list (\"is this roll",
+        "number registered for this test\") and holds the display name."
       ],
       "type": {
         "kind": "struct",
@@ -3025,260 +2039,6 @@ export type Decexam = {
     },
     {
       "name": "testSession",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "authority",
-            "docs": [
-              "The institution / teacher / test authority that created this session."
-            ],
-            "type": "pubkey"
-          },
-          {
-            "name": "name",
-            "docs": [
-              "Human-readable name the authority gives this session at creation",
-              "(e.g. \"Grade 10 Midterm -- Physics\"), so students picking a session",
-              "to join see something meaningful instead of a raw pubkey. Purely",
-              "cosmetic -- nothing on-chain keys off it."
-            ],
-            "type": "string"
-          },
-          {
-            "name": "signers",
-            "docs": [
-              "The set of pubkeys authorized to approve the multi-sig unlock",
-              "(e.g. subject teacher, exam coordinator, district education office)."
-            ],
-            "type": {
-              "vec": "pubkey"
-            }
-          },
-          {
-            "name": "threshold",
-            "docs": [
-              "Number of approvals required before the session can unlock (e.g. 2-of-3)."
-            ],
-            "type": "u8"
-          },
-          {
-            "name": "approvals",
-            "docs": [
-              "Signers who have already approved the unlock."
-            ],
-            "type": {
-              "vec": "pubkey"
-            }
-          },
-          {
-            "name": "startTime",
-            "docs": [
-              "Unix timestamp before which the session cannot unlock, even if the",
-              "approval threshold has already been met. Also the start of the",
-              "shared exam window once unlocked."
-            ],
-            "type": "i64"
-          },
-          {
-            "name": "isUnlocked",
-            "docs": [
-              "Flipped to true once threshold + start_time conditions are both met."
-            ],
-            "type": "bool"
-          },
-          {
-            "name": "questionCount",
-            "docs": [
-              "Total number of questions in this test."
-            ],
-            "type": "u8"
-          },
-          {
-            "name": "durationSeconds",
-            "docs": [
-              "Length (in seconds) of the exam window, starting at `start_time`.",
-              "Every candidate shares the same `start_time..start_time+duration_seconds`",
-              "window -- there is no per-question pacing; once unlocked, every",
-              "question is available to answer (in any order) until the window",
-              "closes or a candidate submits early."
-            ],
-            "type": "i64"
-          },
-          {
-            "name": "questionsContentHash",
-            "docs": [
-              "sha256 of the off-chain *plaintext* question paper -- prompts,",
-              "options/blanks/pairs, no correct answers -- computed before",
-              "encryption. Checked client-side against the decrypted paper once",
-              "`content_key_revealed`, proving it wasn't swapped after creation."
-            ],
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          },
-          {
-            "name": "questionsUri",
-            "docs": [
-              "Off-chain pointer (IPFS/Arweave/...) to the *encrypted* question",
-              "paper. Confidentiality comes from `questions_decryption_key` being",
-              "withheld until `reveal_content_key`, not from access control on the",
-              "storage layer itself -- ciphertext at this URI is safe to serve to",
-              "anyone at any time."
-            ],
-            "type": "string"
-          },
-          {
-            "name": "contentKeyCommitment",
-            "docs": [
-              "sha256(content_key), committed at creation time. `content_key` is an",
-              "AES-256-GCM key generated client-side and known only to the creator's",
-              "browser (see paperKeyStore.ts) until `reveal_content_key`, which",
-              "verifies the revealed key against this commitment before publishing",
-              "it on-chain. Same commit-reveal shape as `answer_key_commitment`,",
-              "gating access to the question paper the same way that field gates",
-              "access to the answer key."
-            ],
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          },
-          {
-            "name": "questionsDecryptionKey",
-            "docs": [
-              "The AES-256-GCM key needed to decrypt the question paper at",
-              "`questions_uri`. Zeroed/meaningless until `content_key_revealed`."
-            ],
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          },
-          {
-            "name": "contentKeyRevealed",
-            "docs": [
-              "Whether `questions_decryption_key` has been revealed and verified",
-              "against `content_key_commitment`. Gates client access to the",
-              "question paper the same way `key_revealed` gates access to the",
-              "answer key."
-            ],
-            "type": "bool"
-          },
-          {
-            "name": "answerKeyCommitment",
-            "docs": [
-              "sha256(borsh(answer_key_table) || salt), committed at creation time,",
-              "long before any candidate can see the questions. Proves the key was",
-              "fixed in advance once it is later revealed and checked."
-            ],
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          },
-          {
-            "name": "revealedAnswerKey",
-            "docs": [
-              "Populated incrementally by `reveal_answer_key` once the exam has",
-              "ended; one entry per question, each holding the accepted normalized",
-              "answer(s) for that question. Empty until reveal begins."
-            ],
-            "type": {
-              "vec": {
-                "defined": {
-                  "name": "questionAnswerKey"
-                }
-              }
-            }
-          },
-          {
-            "name": "keyRevealed",
-            "docs": [
-              "Whether the answer key has been fully revealed and verified against",
-              "`answer_key_commitment`."
-            ],
-            "type": "bool"
-          },
-          {
-            "name": "revealApprovals",
-            "docs": [
-              "Signers (from `signers`) who have approved revealing the answer key.",
-              "Independent from `approvals` (which is permanently consumed by the",
-              "unlock decision and can't be reused here) -- `reveal_answer_key` is",
-              "the single most sensitive action in the program, so it gets its own",
-              "threshold-gated approval, checked against the same `signers`/",
-              "`threshold` as unlock."
-            ],
-            "type": {
-              "vec": "pubkey"
-            }
-          },
-          {
-            "name": "salt",
-            "docs": [
-              "The salt used in `answer_key_commitment = sha256(borsh(revealed_answer_key)",
-              "|| salt)`, persisted once reveal completes and the hash check passes.",
-              "Zeroed/meaningless before `key_revealed`. Stored so anyone can",
-              "independently recompute and verify the commitment afterward without",
-              "digging through transaction history for the `reveal_answer_key` call",
-              "that originally carried it."
-            ],
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          },
-          {
-            "name": "status",
-            "docs": [
-              "Current lifecycle stage of the exam."
-            ],
-            "type": {
-              "defined": {
-                "name": "testStatus"
-              }
-            }
-          },
-          {
-            "name": "answerByteCap",
-            "docs": [
-              "Max bytes any single answer in this session's key/submissions may",
-              "use, computed client-side at creation as the true longest accepted",
-              "answer across the whole key (mcq/trueFalse are always exactly 1 byte",
-              "-- see `canonicalizeAnswer` in answerKey.ts -- so an all-mcq/",
-              "trueFalse exam gets `answer_byte_cap = 1`), capped at",
-              "`MAX_ANSWER_BYTES`. Replaces the flat `MAX_ANSWER_BYTES` ceiling",
-              "every question previously paid for regardless of its actual type --",
-              "this is by far the largest lever on `CandidateSubmission`'s",
-              "(student-paid) rent, and a secondary one on this account's own",
-              "`revealed_answer_key` term below."
-            ],
-            "type": "u8"
-          },
-          {
-            "name": "bump",
-            "docs": [
-              "PDA bump."
-            ],
-            "type": "u8"
-          }
-        ]
-      }
-    },
-    {
-      "name": "testSessionV2",
       "docs": [
         "The exam's permanent record.",
         "",
@@ -3345,6 +2105,32 @@ export type Decexam = {
             "type": "u8"
           },
           {
+            "name": "revealThreshold",
+            "docs": [
+              "How many listed signers must `approve_reveal` before the answer",
+              "key can be revealed. Independent of `threshold`, which gates only",
+              "the unlock.",
+              "",
+              "Revealing the key is the most sensitive action in the program --",
+              "after it lands, every answer is public and scoring is mechanical --",
+              "so it gets its own gate rather than riding on the unlock's. v1",
+              "documented such a gate but never enforced one (`approve_reveal`",
+              "recorded approvals that nothing ever read), and the first cut of v2",
+              "dropped the instruction entirely. Set it to 1 for a solo teacher",
+              "and nothing changes for them; an institution can require several."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "revealApprovalBitmap",
+            "docs": [
+              "One bit per entry in `signers`, as `approval_bitmap` is for the",
+              "unlock. Separate so approving an unlock is never mistaken for",
+              "consenting to a reveal."
+            ],
+            "type": "u8"
+          },
+          {
             "name": "startTime",
             "type": "i64"
           },
@@ -3360,7 +2146,7 @@ export type Decexam = {
             "name": "durationSeconds",
             "docs": [
               "Bounded to `MAX_DURATION_SECONDS` at init so elapsed time always",
-              "fits the `u16` timestamps on `CandidateSubmissionV2`."
+              "fits the `u16` timestamps on `CandidateSubmission`."
             ],
             "type": "i64"
           },
@@ -3416,7 +2202,7 @@ export type Decexam = {
               "question to hold a single byte. Only mcq and trueFalse exist, and",
               "both are exactly one byte.",
               "",
-              "This is also the commitment format: `reveal_answer_key_v2` hashes",
+              "This is also the commitment format: `reveal_answer_key` hashes",
               "these bytes with the salt and checks the result against",
               "`answer_key_commitment`, so the client's commitment builder has to",
               "change in lockstep or a session becomes permanently unscorable."

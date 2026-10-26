@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
 import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
-import { KeyValueList, KeyValueRow } from "../components/KeyValue";
 import Badge from "../components/Badge";
 import StatusBadge from "../components/StatusBadge";
 import StatCard from "../components/StatCard";
@@ -17,10 +16,11 @@ import { useEnsureTeacherSession } from "../teacherAuth";
 import { fetchCreatorBrand, updateCreatorBrand } from "../creatorApi";
 import { uploadBrandLogo, brandLogoUrl, MAX_LOGO_BYTES } from "../brandLogo";
 import { useLog } from "../log";
-import { type SessionRosterStats } from "../rollNumber";
+import { listRegistrations, listSubmissionOwners, type SessionRosterStats } from "../rollNumber";
+import { closeCandidate, closeSession, listSubmissions, removeStudent } from "../examInstructions";
 import { buildCreatorRosterStats } from "../history";
 import { cached, invalidate } from "../chainCache";
-import { describeError, listTestSessions, programFor, sessionRoleFor, statusLabel } from "../solana";
+import { assertBatchLanded, connection, describeError, PROGRAM_ID, listTestSessions, programFor, sendBatch, sessionRoleFor, statusLabel } from "../solana";
 import type { TestSessionAccount } from "../hooks";
 import { PublicKey } from "@solana/web3.js";
 
@@ -330,28 +330,54 @@ export default function CreatorDashboard() {
     return { registered, certificatesIssued, loaded };
   }, [sessions, stats]);
 
-  // Same closeSession call already used by RegisterStudents.tsx's "Danger
-  // zone" -- surfaced here too so deleting a session doesn't require
-  // opening it first. Only ever refunds the TestSession account itself
-  // (`close = authority` in close_session.rs); any registered students,
-  // submissions, or certificates are left orphaned, not deleted -- the
-  // confirm prompt below says so explicitly whenever those counts are
-  // already known for this row.
-  const handleDelete = async (pubkey: PublicKey, name: string, stat: StatSlot) => {
+  // Deleting a test closes its session account and refunds the rent. The
+  // program only allows that while the test is still a draft (`created`)
+  // AND has no registered students, because once an exam has opened the
+  // session is the permanent record its results are proven against. So a
+  // draft that already has students is cleared first -- removing each
+  // registration refunds it too -- and then closed.
+  const handleDelete = async (pubkey: PublicKey, name: string, _stat: StatSlot) => {
     if (!anchorWallet) {
       log("error: connect a wallet first");
       return;
     }
     const label = name || "this test";
-    const knownDetail =
-      stat && stat !== "error"
-        ? ` It has ${stat.registered} registered student${stat.registered === 1 ? "" : "s"} and ` +
-          `${stat.certificatesIssued} issued certificate${stat.certificatesIssued === 1 ? "" : "s"} -- closing it ` +
-          "won't delete those, but you won't be able to find or manage them from here again."
-        : "";
+    // The row carries the account, which names who paid the rent.
+    const target = sessions?.find((s) => s.pubkey.equals(pubkey))?.account;
+    if (!target) return;
+
+    const finished = target.resultsPublishedAt.toNumber() > 0;
+    const windowEnds = finished ? target.resultsPublishedAt.toNumber() + target.disputeWindowSeconds : 0;
+    // Explained up front rather than discovered as a wallet popup followed
+    // by an opaque on-chain failure.
+    if (!finished && statusLabel(target.status) !== "created") {
+      log(
+        `error: "${label}" can't be deleted yet -- it has been opened but its results aren't published. ` +
+          `Finish it first (end, reveal, score, publish); it can be deleted once the dispute window has passed.`
+      );
+      return;
+    }
+    if (finished && Date.now() / 1000 < windowEnds) {
+      log(
+        `error: "${label}" can be deleted after its dispute window ends, on ` +
+          `${new Date(windowEnds * 1000).toLocaleString()} -- results stay challengeable until then.`
+      );
+      return;
+    }
+    if (!target.authority.equals(anchorWallet.publicKey)) {
+      log(`error: only the wallet that created "${label}" can delete it`);
+      return;
+    }
+    const students = target.submissionsCount;
     const confirmed = window.confirm(
-      `Close "${label}" permanently? This can't be undone. The test account is deleted and its rent refunded ` +
-        `to your wallet.${knownDetail}`
+      `Delete "${label}" permanently? This can't be undone. The test account is deleted and its rent refunded.` +
+        (finished
+          ? `\n\nThis exam is finished. Deleting it removes the record its certificates are proven against, so ` +
+            `they stop verifying. ${students} student record${students === 1 ? "" : "s"} will be cleared first.`
+          : students > 0
+            ? `\n\nIt has ${students} registered student${students === 1 ? "" : "s"}; they will be removed first ` +
+              `(their rent is refunded too) and their exam codes stop working. Expect two wallet approvals.`
+            : "")
     );
     if (!confirmed) return;
 
@@ -359,7 +385,43 @@ export default function CreatorDashboard() {
     setDeletingKey(key);
     try {
       const program = programFor(anchorWallet);
-      await program.methods.closeSession().accounts({ testSession: pubkey }).rpc();
+      const args = { authority: anchorWallet.publicKey, rentPayer: target.rentPayer, session: pubkey };
+
+      if (finished) {
+        // Reclaim every student's accounts while the session still exists:
+        // `close_candidate` needs it. Permissionless, refunds whoever paid.
+        const rows = await listSubmissions(connection, pubkey, PROGRAM_ID);
+        const reclaim = await Promise.all(
+          rows.map((r) =>
+            closeCandidate(program, {
+              cranker: anchorWallet.publicKey,
+              session: pubkey,
+              authority: target.authority,
+              rentPayer: target.rentPayer,
+              rollNumber: r.rollNumber,
+              candidate: r.candidate,
+              rentPayerKind: r.rentPayerKind,
+            })
+          )
+        );
+        if (reclaim.length > 0) assertBatchLanded(await sendBatch(anchorWallet, reclaim), "clearing the student records");
+      } else if (students > 0) {
+        // Step one, confirmed before step two: the close is refused while
+        // any registration remains, and separate transactions are not
+        // ordered.
+        const [roster, owners] = await Promise.all([listRegistrations(pubkey), listSubmissionOwners(pubkey)]);
+        const removals = await Promise.all(
+          roster.map((r) => {
+            const candidate = owners.get(r.rollNumber);
+            if (!candidate) throw new Error(`roll number ${r.rollNumber} has no submission account on-chain`);
+            return removeStudent(program, { ...args, rollNumber: r.rollNumber, candidate });
+          })
+        );
+        if (removals.length > 0) assertBatchLanded(await sendBatch(anchorWallet, removals), "removing the students");
+      }
+
+      assertBatchLanded(await sendBatch(anchorWallet, [await closeSession(program, args)]), "closing the test");
+      if (await connection.getAccountInfo(pubkey)) throw new Error("the test is still on-chain after closing it");
       // Otherwise the closed test reappears the moment anything (this page's
       // own refresh, or a Home visit within the TTL) re-reads the cached list.
       invalidate("sessions");

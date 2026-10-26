@@ -1,9 +1,15 @@
 import { PublicKey } from "@solana/web3.js";
-import { deriveStudentKeypair, rosterPdaFor } from "./studentKeypair";
+import { rosterPdaFor } from "./studentKeypair";
 import { searchRollLabel } from "./rollLabels";
 import { normalizeStudentName } from "./studentName";
-import { certificatePda, getAccountsInfoChunked, PROGRAM_ID, readOnlyProgram, submissionPda } from "./solana";
-import type { CandidateSubmissionAccount, CertificateAccount } from "./hooks";
+import {
+  parseSubmissionOwner,
+  submissionMemcmp,
+  SUBMISSION_OWNER_SLICE,
+  SUBMISSION_SESSION_OFFSET,
+} from "./accountDecode";
+import { connection, getAccountsInfoChunked, PROGRAM_ID, readOnlyProgram } from "./solana";
+import { listSubmissions } from "./examInstructions";
 
 // Mirrors MAX_STUDENT_NAME_LEN in programs/decexam/src/state.rs.
 export const MAX_STUDENT_NAME_LEN = 64;
@@ -22,14 +28,6 @@ export type StudentRegistrationAccount = {
 export function rosterPda(sessionPda: PublicKey, rollNumber: number): PublicKey {
   return rosterPdaFor(sessionPda, rollNumber, PROGRAM_ID);
 }
-
-
-/**
- * Re-exported from studentKeypair.ts, which holds the derivation with no
- * app imports so Node-side tools can share it. Importing from here still
- * works everywhere it did before.
- */
-export { deriveStudentKeypair };
 
 
 
@@ -172,6 +170,48 @@ export async function listRegistrations(sessionPda: PublicKey): Promise<StudentR
   );
 }
 
+/**
+ * Maps roll number -> candidate pubkey for a **v2** session, read straight
+ * off the submission accounts.
+ *
+ * This is the roster fan-out that the exam code makes necessary. A v1
+ * student's pubkey could be recomputed from public data, which is exactly
+ * the weakness; a v2 pubkey derives from a secret code the caller does not
+ * (and for most call sites cannot) hold. `CandidateSubmission` records
+ * both `candidate` and `roll_number`, and is created at registration, so
+ * the mapping is simply on chain -- no derivation, no codes, and no
+ * 600k-iteration PBKDF2 per student.
+ *
+ * Reads only the 68 bytes that matter via `dataSlice` rather than pulling
+ * whole accounts: at 120 questions each submission is ~450 bytes, and a
+ * 150-student roster would otherwise move ~70 KB to learn 150 pubkeys.
+ *
+ * Layout (state.rs `CandidateSubmission`), after the 8-byte discriminator:
+ * `layout_version` u8 @8, `candidate` @9..41, `test_session` @41..73,
+ * `roll_number` u32 @73..77. The filter is on `test_session`, so the slice
+ * starts at 9 and runs 68 bytes to take all three.
+ */
+export async function listSubmissionOwners(sessionPda: PublicKey): Promise<Map<number, PublicKey>> {
+  const filter = submissionMemcmp();
+  const accounts = await connection.getProgramAccounts(PROGRAM_ID, {
+    dataSlice: SUBMISSION_OWNER_SLICE,
+    filters: [
+      // Discriminator AND session: a memcmp on the session alone could
+      // also match any other account type that happens to hold these 32
+      // bytes at offset 41.
+      { memcmp: { offset: filter.offset, bytes: filter.bytes as string } },
+      { memcmp: { offset: SUBMISSION_SESSION_OFFSET, bytes: sessionPda.toBase58() } },
+    ],
+  });
+
+  const owners = new Map<number, PublicKey>();
+  for (const { account } of accounts) {
+    const owner = parseSubmissionOwner(account.data);
+    if (owner) owners.set(owner.rollNumber, owner.candidate);
+  }
+  return owners;
+}
+
 export type StudentSessionMatch = { sessionPda: PublicKey; rollNumber: number };
 
 /**
@@ -275,113 +315,69 @@ export async function findStudentSessions(name: string, rollInput: string): Prom
   return { ok: false, reason: "no-such-roll", registeredRolls };
 }
 
-export type CandidatePdas = { rollNumber: number; submission: PublicKey; certificate: PublicKey };
-
-/** A (session, roll number) pair -- the minimal input needed to derive a student's identity anywhere in the app. */
-export type AttemptRef = { sessionPda: PublicKey; rollNumber: number };
-export type AttemptPdas = AttemptRef & { candidate: PublicKey; submission: PublicKey; certificate: PublicKey };
-
 /**
- * Cross-session PDA derivation -- the one place `deriveStudentKeypair` gets
- * turned into submission/certificate addresses, so every caller in the app
- * (a single session's roster, or Home's cross-session history) shares the
- * exact same derivation path.
- *
- * Yields to the event loop every 32 items. `deriveStudentKeypair` does a
- * SHA-256 digest, an ed25519 keypair derivation, and two
- * `findProgramAddressSync` calls per item -- cheap alone, but a few
- * milliseconds each adds up: a single session's roster (the previous,
- * `Promise.all`-based caller) tops out around a few hundred students, but
- * Home's cross-session view can run this over every attempt a creator or
- * student has ever had. Without yielding, that freezes the tab instead of
- * just taking a moment.
+ * The slice of a submission the roster rollup reads. Satisfied by both a
+ * decoded `CandidateSubmissionAccount` and a `SubmissionRow` from
+ * examInstructions.ts.
  */
-export async function derivePdasFor(refs: AttemptRef[]): Promise<AttemptPdas[]> {
-  const out: AttemptPdas[] = [];
-  for (let i = 0; i < refs.length; i++) {
-    const { sessionPda, rollNumber } = refs[i];
-    const kp = await deriveStudentKeypair(sessionPda, rollNumber);
-    out.push({
-      sessionPda,
-      rollNumber,
-      candidate: kp.publicKey,
-      submission: submissionPda(sessionPda, kp.publicKey),
-      certificate: certificatePda(sessionPda, kp.publicKey),
-    });
-    if (i % 32 === 31) await new Promise((resolve) => setTimeout(resolve, 0));
-  }
-  return out;
-}
+export type SubmissionProgress = { locked: boolean; scored: boolean; score: number };
 
-/**
- * Derives each registered student's submission/certificate PDA for a
- * session -- the keypair-derivation step shared by SessionDashboard's
- * finalize flow and the creator dashboard's aggregate stats, so neither
- * duplicates the other. A thin wrapper over `derivePdasFor` so there is
- * exactly one derivation path in the app, not two that could drift.
- */
-export async function deriveCandidatePdas(
-  sessionPda: PublicKey,
-  roster: StudentRegistrationAccount[]
-): Promise<CandidatePdas[]> {
-  const pdas = await derivePdasFor(roster.map((entry) => ({ sessionPda, rollNumber: entry.rollNumber })));
-  return pdas.map(({ rollNumber, submission, certificate }) => ({ rollNumber, submission, certificate }));
-}
+/** The published results root, as far as the rollup is concerned. */
+export type PublishedResults = { count: number; publishedAt: number };
 
 export type SessionRosterStats = {
   registered: number;
   /**
-   * Students who actually finished -- `CandidateSubmission.locked === true`,
-   * set only by `submit_test`. NOT the same as "has a CandidateSubmission
-   * account": that account is created lazily on a student's very FIRST
-   * saved answer (see submit_answer.rs's own doc comment), so a student who
-   * has only auto-saved a draft and never clicked the final Submit button
-   * already has one, long before they're actually done. Counting account
-   * existence here previously showed "4 submitted" for 4 students who had
-   * merely started -- this is the field that answers "how many are
-   * actually finished," which is what a teacher reads "submitted" as.
+   * Students who actually finished -- `locked === true`, set by
+   * `submit_test`. NOT the same as "has a submission account": the sponsor
+   * creates every student's submission at registration, so existence says
+   * nothing about whether they sat the exam.
    */
   submitted: number;
-  /** Has a CandidateSubmission account (has saved at least one answer) but hasn't locked it in yet -- mid-exam, still free to change answers. */
+  /** Started (saved at least one answer) but hasn't locked it in yet -- mid-exam, still free to change answers. */
   inProgress: number;
+  /**
+   * Results published for this exam: the size of the published tree, or 0
+   * before `publish_results`. There are no per-student certificate
+   * accounts; a "certificate" is a proof against that root. The name is
+   * kept because "Certified" is what the dashboards label it.
+   */
   certificatesIssued: number;
   /** Submissions with `scored === true`. */
   scored: number;
   /** Sum of `score` over scored submissions -- raw, not a percentage. */
   scoreSum: number;
-  /** Mean fraction correct (0..1) over everything with a known percentage; null when nothing is scored/certified yet. */
+  /** Mean fraction correct (0..1) over scored submissions; null when none are scored yet. */
   averagePct: number | null;
   bestPct: number | null;
   lowestPct: number | null;
-  /** Newest `Certificate.issued_at` (unix seconds) -- the only absolute wall-clock timestamp this program ever writes per student. */
+  /** When the results were published (unix seconds), or null before that. */
   lastIssuedAt: number | null;
 };
 
 /**
- * Pure reduction over already-fetched submission/certificate accounts --
- * no RPC of its own, so both the single-session path below and Home's
- * cross-session batched path can share it without paying for the same
- * accounts twice.
+ * Pure reduction over already-fetched submissions -- no RPC of its own, so
+ * both the single-session path below and Home's cross-session batched path
+ * share it without paying for the same accounts twice.
  *
- * `questionCount` is the percentage denominator (`TestSession.question_count`
- * -- `CandidateSubmission` doesn't carry its own, by design). When it's
- * unknown (e.g. the session account itself couldn't be fetched), each
- * `Certificate` still carries its own `questionCount` -- self-contained
- * specifically so a percentage survives even if the session that produced
- * it is gone (see `close_session`'s own doc comment on what it does and
- * doesn't clean up).
+ * `submissions` holds one entry per registered student; `null` means
+ * registered but never started, which keeps them counted as registered
+ * (`registered` is the length) without inflating `inProgress`.
+ *
+ * `questionCount` is the percentage denominator
+ * (`TestSession.question_count` -- a submission doesn't carry its own).
+ * When it is unknown, no percentages are reported.
  */
 export function reduceRosterStats(
-  submissions: (CandidateSubmissionAccount | null)[],
-  certificates: (CertificateAccount | null)[],
-  questionCount: number | null
+  submissions: (SubmissionProgress | null)[],
+  questionCount: number | null,
+  published: PublishedResults | null = null
 ): SessionRosterStats {
   let submitted = 0;
   let inProgress = 0;
-  let certificatesIssued = 0;
   let scored = 0;
   let scoreSum = 0;
-  let lastIssuedAt: number | null = null;
+  const pcts: number[] = [];
 
   for (const sub of submissions) {
     if (!sub) continue;
@@ -390,73 +386,43 @@ export function reduceRosterStats(
     if (sub.scored) {
       scored++;
       scoreSum += sub.score;
+      if (questionCount && questionCount > 0) pcts.push(sub.score / questionCount);
     }
-  }
-
-  const pcts: number[] = [];
-  if (questionCount && questionCount > 0) {
-    for (const sub of submissions) {
-      if (sub?.scored) pcts.push(sub.score / questionCount);
-    }
-  } else {
-    for (const cert of certificates) {
-      if (cert && cert.questionCount > 0) pcts.push(cert.score / cert.questionCount);
-    }
-  }
-
-  for (const cert of certificates) {
-    if (!cert) continue;
-    certificatesIssued++;
-    const issuedAt = cert.issuedAt.toNumber();
-    if (lastIssuedAt === null || issuedAt > lastIssuedAt) lastIssuedAt = issuedAt;
   }
 
   return {
     registered: submissions.length,
     submitted,
     inProgress,
-    certificatesIssued,
+    certificatesIssued: published?.count ?? 0,
     scored,
     scoreSum,
     averagePct: pcts.length > 0 ? pcts.reduce((a, b) => a + b, 0) / pcts.length : null,
     bestPct: pcts.length > 0 ? Math.max(...pcts) : null,
     lowestPct: pcts.length > 0 ? Math.min(...pcts) : null,
-    lastIssuedAt,
+    lastIssuedAt: published?.publishedAt ?? null,
   };
 }
 
 /**
- * Registered/submitted/issued-certificate counts (plus score aggregates)
- * for one session -- the read-only rollup the creator dashboard and
- * session dashboard hero both need. Only fetches `candidateSubmission` and
- * `certificate` accounts (not full submission contents).
+ * Registered/submitted/published counts (plus score aggregates) for one
+ * session -- the rollup the creator dashboard and session dashboard hero
+ * both need.
  *
- * `questionCount` is optional so every existing call site keeps compiling
- * unchanged; pass `session.questionCount` (already in hand at every call
- * site) to light up `averagePct`/`bestPct`/`lowestPct` for free.
+ * Submissions record their own candidate and roll number, so there is
+ * nothing to derive and no roster scan to do. Reads whole accounts, unlike
+ * `listSubmissionOwners` above, because the stats need `locked`, `scored`
+ * and `score` and not just who owns each submission.
  */
 export async function fetchSessionRosterStats(
   sessionPda: PublicKey,
   questionCount?: number,
-  /**
-   * An already-fetched roster, to skip the getProgramAccounts scan below.
-   * SessionDashboard fetches the roster for its own table and then called
-   * this, which scanned the identical set of accounts a second time on
-   * every load -- and getProgramAccounts is the most expensive call the
-   * app makes. Omit it and the scan happens as before.
-   */
-  knownRoster?: StudentRegistrationAccount[]
+  published: PublishedResults | null = null
 ): Promise<SessionRosterStats> {
-  const roster = knownRoster ?? (await listRegistrations(sessionPda));
-  if (roster.length === 0) return reduceRosterStats([], [], questionCount ?? null);
-  const candidates = await deriveCandidatePdas(sessionPda, roster);
-  const [submissions, certificates] = await Promise.all([
-    readOnlyProgram.account.candidateSubmission.fetchMultiple(candidates.map((c) => c.submission)),
-    readOnlyProgram.account.certificate.fetchMultiple(candidates.map((c) => c.certificate)),
-  ]);
-  return reduceRosterStats(
-    submissions as unknown as (CandidateSubmissionAccount | null)[],
-    certificates as unknown as (CertificateAccount | null)[],
-    questionCount ?? null
-  );
+  const rows = await listSubmissions(connection, sessionPda, PROGRAM_ID);
+  // A submission exists for every registered student from the moment they
+  // are registered. Never-started rows become `null` -- "registered,
+  // nothing yet".
+  const submissions = rows.map((r) => (r.attempted ? r : null));
+  return reduceRosterStats(submissions, questionCount ?? null, published);
 }

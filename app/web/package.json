@@ -9,7 +9,15 @@
     "preview": "vite preview",
     "test": "tsx --test \"src/**/*.property.test.ts\"",
     "db:generate": "drizzle-kit generate",
-    "db:push": "drizzle-kit push"
+    "db:push": "node -e \"console.error('db:push is disabled: drizzle-kit push silently no-ops against this database. Use npm run db:migrate (scripts/sql/ + scripts/applySql.ts) instead.'); process.exit(1)\"",
+    "db:migrate": "tsx scripts/applySql.ts",
+    "db:migrate:dry": "tsx scripts/applySql.ts --dry-run",
+    "db:backfill-id-hash": "tsx scripts/backfillIdLookupHash.ts",
+    "db:backfill-id-hash:write": "tsx scripts/backfillIdLookupHash.ts --write",
+    "db:verify-chain": "tsx scripts/verifyAccountDecode.ts",
+    "verify:exam-code": "tsx scripts/verifyExamCodeFlow.ts",
+    "verify:lifecycle": "tsx scripts/verifyLifecycle.ts",
+    "verify:result-leaves": "tsx scripts/verifyResultLeaves.ts"
   },
   "dependencies": {
     "@coral-xyz/anchor": "^0.32.1",

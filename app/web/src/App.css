@@ -7225,3 +7225,161 @@ textarea.test-name-input {
 }
 
 
+
+/* --- Exam code slips (components/ExamCodeSlips.tsx) -----------------
+   Printable per-student credential slips. Sized so a slip survives being
+   cut out and handed over: 2 columns on A4 with a dashed cut line, and
+   `break-inside: avoid` so a slip is never split across a page -- half a
+   QR code is not a recoverable artifact. */
+
+.exam-code-slips .slips-header h2 {
+  margin: 0 0 0.35rem;
+  font-size: 1.05rem;
+}
+
+.exam-code-slips .slips-warning {
+  margin: 0 0 1rem;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: var(--text-muted, #555);
+  max-width: 60ch;
+}
+
+.exam-code-slips .slips-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+
+.exam-code-slips .slip {
+  border: 1px dashed var(--border, #999);
+  border-radius: 6px;
+  padding: 0.6rem 0.7rem;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.exam-code-slips .slip-body {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.exam-code-slips .slip-meta {
+  min-width: 0;
+}
+
+.exam-code-slips .slip-exam {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted, #666);
+  overflow-wrap: anywhere;
+}
+
+.exam-code-slips .slip-name {
+  font-weight: 600;
+  margin-top: 0.15rem;
+  overflow-wrap: anywhere;
+}
+
+.exam-code-slips .slip-roll {
+  font-size: 0.85rem;
+  color: var(--text-muted, #555);
+}
+
+/* Fixed px, not a relative unit: a QR has to stay above the size a phone
+   camera can resolve regardless of the surrounding type scale. */
+.exam-code-slips .slip-qr {
+  width: 86px;
+  height: 86px;
+  flex: 0 0 auto;
+}
+
+.exam-code-slips .slip-code {
+  margin-top: 0.5rem;
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+}
+
+.exam-code-slips .slip-code-label {
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted, #666);
+}
+
+.exam-code-slips .slip-code code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.95rem;
+  letter-spacing: 0.06em;
+  font-weight: 600;
+}
+
+.exam-code-slips .slip-hint {
+  margin-top: 0.3rem;
+  font-size: 0.68rem;
+  color: var(--text-muted, #666);
+}
+
+@media (max-width: 640px) {
+  .exam-code-slips .slips-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media print {
+  /* Ink, not colour: these get photocopied. */
+  .exam-code-slips .slip {
+    border-color: #000;
+  }
+  .exam-code-slips .slip-exam,
+  .exam-code-slips .slip-roll,
+  .exam-code-slips .slip-code-label,
+  .exam-code-slips .slip-hint,
+  .exam-code-slips .slips-warning {
+    color: #000;
+  }
+}
+
+/* --- Exam code entry (pages/TakeTest.tsx) ---------------------------
+   Shown only for a v2 session, where the code is the actual credential
+   and the roll number alone is no longer sufficient. */
+
+.code-prompt {
+  margin-top: 0.6rem;
+}
+
+.code-prompt .row {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.code-prompt .row input {
+  flex: 1 1 18ch;
+  min-width: 0;
+}
+
+/* Monospaced and loosely tracked: this is a 16-character code read off a
+   printed slip, so the characters have to be individually checkable. */
+#take-code,
+#take-code-only {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.scan-slip {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-top: 0.4rem;
+}
+
+.scan-slip input[type="file"] {
+  max-width: 100%;
+}

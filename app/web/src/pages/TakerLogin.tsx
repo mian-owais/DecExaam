@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { findStudentSessions, type StudentSessionMatch } from "../rollNumber";
-import { describeError, readOnlyProgram } from "../solana";
+import { connection, describeError } from "../solana";
+import { decodeSession } from "../accountDecode";
 import AuthShell from "../components/AuthShell";
 
 type MatchWithName = StudentSessionMatch & { sessionName: string };
@@ -53,7 +54,12 @@ export default function TakerLogin() {
       // guessing which test to open.
       const withNames = await Promise.all(
         matches.map(async (m) => {
-          const acc = await readOnlyProgram.account.testSession.fetch(m.sessionPda).catch(() => null);
+          // Layout-aware: the strict v1 fetch threw for a v2 session, so every
+          // v2 exam in this list was named "Untitled test".
+          const acc = await connection
+            .getAccountInfo(m.sessionPda)
+            .then((info) => (info ? decodeSession(info.data) : null))
+            .catch(() => null);
           const pda = m.sessionPda.toBase58();
           // Falling back to the raw 44-character pubkey made a button no
           // phone could fit, which pushed the entire card wider than the

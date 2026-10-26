@@ -15,7 +15,7 @@ import {
   setTeacherSession,
   verifyPassword,
 } from "../_auth.js";
-import { verifyWalletSignature } from "../_walletAuth.js";
+import { consumeWalletChallenge, pruneExpiredWalletChallenges } from "../_walletAuth.js";
 import { normalizeId, validateEmail, validateIdNumber, validateMobile, validatePassword, type IdType } from "../../src/idFormat.js";
 
 /**
@@ -134,12 +134,28 @@ async function handleWalletSession(req: VercelRequest, res: VercelResponse) {
     res.status(400).json({ error: "pubkey, timestamp, and signature are required" });
     return;
   }
-  if (!verifyWalletSignature(pubkey, timestamp, signature)) {
+  // Verifies the signature AND burns the challenge, so a captured payload
+  // cannot be replayed for the rest of its five-minute window. A teacher
+  // session authorises the endpoint that decrypts student national ID
+  // numbers, so "short-lived" was not a strong enough guarantee on its own.
+  const outcome = await consumeWalletChallenge(pubkey, timestamp, signature);
+  if (outcome !== "ok") {
+    // One message for both cases on purpose: telling a caller that their
+    // signature was valid but already spent confirms they hold a real
+    // captured payload, which is information worth withholding. The
+    // distinction is kept server-side for diagnosis.
+    if (outcome === "replayed") {
+      console.warn(`Rejected a replayed wallet challenge for ${pubkey} at ${timestamp}`);
+    }
     res.status(401).json({ error: "signature verification failed" });
     return;
   }
+
   setTeacherSession(res, pubkey);
   res.status(200).json({ wallet: pubkey });
+
+  // After the response: housekeeping must not add latency to a sign-in.
+  void pruneExpiredWalletChallenges();
 }
 
 /*

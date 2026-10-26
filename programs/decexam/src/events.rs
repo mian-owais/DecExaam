@@ -40,15 +40,6 @@ pub struct AnswerKeyRevealed {
 }
 
 #[event]
-pub struct CertificateIssued {
-    pub test_session: Pubkey,
-    pub candidate: Pubkey,
-    pub score: u16,
-    pub question_count: u8,
-    pub issued_at: i64,
-}
-
-#[event]
 pub struct StudentRegistered {
     pub test_session: Pubkey,
     pub roll_number: u32,
@@ -81,7 +72,7 @@ pub struct SessionClosed {
 /// Carries the whole leaf preimage, not a summary: these events are the
 /// fallback for rebuilding a proof once `close_candidate` has removed
 /// the submissions, so anything missing here is unrecoverable from
-/// chain history. Emitted via CPI (see score_submission_v2) because ten
+/// chain history. Emitted via CPI (see score_submission) because ten
 /// of them in one transaction would crowd the 10 KB program-log limit.
 #[event]
 pub struct ResultLeafAppended {

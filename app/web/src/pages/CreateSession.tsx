@@ -11,7 +11,17 @@ import { useLog } from "../log";
 import { saveAnswerKey } from "../answerKeyStore";
 import { savePaperKey } from "../paperKeyStore";
 import { saveRecentSession } from "../recentSession";
-import { answerKeyCommitment, canonicalizeAnswerKeyEntry, computeAnswerByteCap } from "../answerKey";
+import { answerKeyBytes, answerKeyCommitment } from "../answerKey";
+
+/** Mirrors `MAX_DURATION_SECONDS` in state.rs (`u16::MAX`). */
+const MAX_DURATION_SECONDS = 65_535;
+
+/**
+ * How long after results are published a student can still contest them
+ * before anyone may close their accounts. 7 days; the program bounds it to
+ * 1-180 days and lets the creator lengthen (never shorten) it later.
+ */
+const DISPUTE_WINDOW_SECONDS = 7 * 24 * 60 * 60;
 import { encryptPaper } from "../paperCrypto";
 import { storage } from "../storage";
 import { describeError, programFor, sha256, testSessionPda } from "../solana";
@@ -193,6 +203,25 @@ export default function CreateSession() {
         }
       }
 
+      // Validate the answer key before anything is uploaded or signed.
+      //
+      // `canonicalizeAnswerKeyEntry` refuses an index it cannot store in
+      // one byte, and the case that matters is `-1`: the editor's own
+      // "nothing selected" value, which used to truncate to 0xFF -- the
+      // program's reserved "unanswered" sentinel. v2's
+      // `reveal_answer_key` rejects that byte, so an unselected MCQ
+      // would make the exam unscorable at reveal, after everyone had sat
+      // it. Creation is the only point where it is still fixable.
+      //
+      // Checked here rather than at the commitment below so a doomed
+      // paper fails before the upload and before a wallet prompt, and
+      // `answerKeyBytes` names the offending question rather than failing
+      // with a bare index.
+      answerKeyBytes(
+        drafts.map((d) => d.answerKey),
+        drafts.map((d) => (d.question.type === "mcq" ? d.question.options.length : 2))
+      );
+
       const program = programFor(anchorWallet);
       const signers = splitTokens(signersText).map((s) => new PublicKey(s));
       if (signers.length === 0) throw new Error("add at least one signer pubkey");
@@ -216,14 +245,27 @@ export default function CreateSession() {
       const { uri: questionsUri } = await storage.put(ciphertext);
       const contentKeyCommitment = await sha256(contentKey);
 
-      const table = drafts.map((d) => canonicalizeAnswerKeyEntry(d.answerKey));
       const salt = hexToBytes(saltHex);
-      const commitment = await answerKeyCommitment(table, salt);
-      // Sizes CandidateSubmission/TestSession to what this exam actually
-      // needs instead of the flat MAX_ANSWER_BYTES ceiling every question
-      // used to pay for regardless of type -- see computeAnswerByteCap's
-      // own doc comment.
-      const answerByteCap = computeAnswerByteCap(drafts.map((d) => d.answerKey));
+      // The v2 commitment is over the flat one-byte-per-question key, not
+      // v1's borsh table. `answerKeyBytes` already ran above (before the
+      // upload), so this cannot throw on a bad index here.
+      const commitment = await answerKeyCommitment(
+        answerKeyBytes(
+          drafts.map((d) => d.answerKey),
+          drafts.map((d) => (d.question.type === "mcq" ? d.question.options.length : 2))
+        ),
+        salt
+      );
+
+      // v2 stores per-question timestamps as u16 seconds since start, so
+      // an exam longer than this cannot record its last answers. The
+      // program refuses it at init; refusing here is the same check
+      // without a wallet prompt first.
+      if (durationMinutes * 60 > MAX_DURATION_SECONDS) {
+        throw new Error(
+          `exam duration cannot exceed ${Math.floor(MAX_DURATION_SECONDS / 60)} minutes (18h 12m)`
+        );
+      }
 
       if (!startDateValid || !startDate) throw new Error("pick a valid scheduled start date and time");
       const startTime = Math.floor(startDate.getTime() / 1000);
@@ -238,16 +280,23 @@ export default function CreateSession() {
           trimmedName,
           signers,
           threshold,
+          // Reveal needs as many approvers as the unlock. A solo creator
+          // (one signer) gets 1 and sees no change; with several signers
+          // the answer key -- the most sensitive action -- is no longer a
+          // single key's call. Capped at the signer count by the program.
+          Math.min(threshold, signers.length),
           new anchor.BN(startTime),
           drafts.length,
           new anchor.BN(durationMinutes * 60),
+          DISPUTE_WINDOW_SECONDS,
           Array.from(questionsContentHash),
           questionsUri,
           Array.from(contentKeyCommitment),
-          Array.from(commitment),
-          answerByteCap
+          Array.from(commitment)
         )
-        .accounts({ authority: publicKey })
+        // `payer` is the creator on an unsponsored test; the field exists
+        // so a relayer can fund a test the creator controls.
+        .accounts({ authority: publicKey, payer: publicKey })
         .rpc();
 
       saveAnswerKey(

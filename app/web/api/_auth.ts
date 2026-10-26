@@ -63,7 +63,12 @@ export function requireStudent(req: VercelRequest): string | null {
   const token = readCookie(req, STUDENT_COOKIE);
   if (!token) return null;
   try {
-    const payload = jwt.verify(token, secret()) as { sub: string };
+    // Algorithms pinned rather than left to the library's default set.
+    // jsonwebtoken v9 already refuses `alg: none` when a secret is given,
+    // and there is no asymmetric key here for an RS256/HS256 confusion,
+    // so this is hardening rather than a live break -- but the cost of
+    // naming the one algorithm we actually issue is a single argument.
+    const payload = jwt.verify(token, secret(), { algorithms: ["HS256"] }) as { sub: string };
     return payload.sub;
   } catch {
     return null;
@@ -75,7 +80,7 @@ export function requireTeacherWallet(req: VercelRequest): string | null {
   const token = readCookie(req, TEACHER_COOKIE);
   if (!token) return null;
   try {
-    const payload = jwt.verify(token, secret()) as { wallet: string };
+    const payload = jwt.verify(token, secret(), { algorithms: ["HS256"] }) as { wallet: string };
     return payload.wallet;
   } catch {
     return null;

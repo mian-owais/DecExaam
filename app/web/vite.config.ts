@@ -71,12 +71,60 @@ function storageMiddlewarePlugin(): Plugin {
 // mkcert() serves over HTTPS with a locally-trusted cert -- crypto.subtle is
 // only available in a secure context (HTTPS or localhost), and this app is
 // tested over LAN IP from a phone, which plain HTTP can't satisfy.
+/**
+ * Fails a production build when the browser-facing fallback RPC URL looks
+ * like a provider endpoint carrying a credential.
+ *
+ * Every `VITE_` variable is inlined into the public bundle, so putting a
+ * keyed provider URL in `VITE_SOLANA_FALLBACK_RPC_URL` publishes that key
+ * to anyone who reads the JS -- and the provider's own "allowed domains"
+ * rule was measured here not to enforce (requests with a forged `Origin`,
+ * and with none at all, were served), so nothing else was stopping it
+ * being lifted and used elsewhere. The supported value is `/api/rpc`,
+ * this app's own relay, which keeps the real URL in the server-only
+ * `SOLANA_FALLBACK_RPC_URL`. See src/rpcConfig.ts's SECURITY note.
+ *
+ * A build-time check rather than a runtime one: by runtime the key is
+ * already in the bundle, so the only useful place to refuse is before the
+ * artifact exists. Dev is exempt -- a local build is not published, and
+ * failing `npm run dev` over it would just teach people to unset the
+ * guard.
+ */
+function fallbackRpcGuardPlugin(): Plugin {
+  const SUSPICIOUS = [
+    /[?&](api[-_]?key|key|token|access[-_]?token)=/i,
+    /helius|quicknode|alchemy|ankr|triton|syndica|chainstack/i,
+  ];
+  return {
+    name: "decexam-fallback-rpc-guard",
+    apply: "build",
+    config(_config, { mode }) {
+      if (mode !== "production") return;
+      const value = (process.env.VITE_SOLANA_FALLBACK_RPC_URL ?? "").trim();
+      if (!value) return;
+      // A same-origin relay path is the supported configuration.
+      if (value.startsWith("/")) return;
+      const hit = SUSPICIOUS.find((re) => re.test(value));
+      if (hit) {
+        throw new Error(
+          "VITE_SOLANA_FALLBACK_RPC_URL looks like a keyed provider URL, and every VITE_ " +
+            "variable is inlined into the public bundle -- this would publish the credential.\n" +
+            "Set it to '/api/rpc' and put the provider URL in the server-only " +
+            "SOLANA_FALLBACK_RPC_URL instead (see src/rpcConfig.ts).\n" +
+            `Matched: ${hit}`
+        );
+      }
+    },
+  };
+}
+
 export default defineConfig({
   plugins: [
     react(),
     nodePolyfills({ globals: { Buffer: true, process: true } }),
     mkcert(),
     storageMiddlewarePlugin(),
+    fallbackRpcGuardPlugin(),
   ],
   server: {
     port: 5173,

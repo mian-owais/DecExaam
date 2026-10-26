@@ -21,21 +21,10 @@ pub const MAX_SIGNERS: usize = 5;
 /// not via another program's CPI. `TestSession`'s worst case (`MAX_SIGNERS`
 /// signers, a full-length name and URI, `MAX_QUESTIONS` questions) must
 /// stay under that 10,240-byte figure -- verified empirically, not just by
-/// this formula, in `tests/account_size_limits.rs`, since sizing math alone
-/// already proved unreliable here once (a fresh 200-question account was
-/// briefly tried and failed for real on LiteSVM before this comment and the
-/// constant below were corrected). At `MAX_QUESTIONS = 120` the worst case
-/// is 8,207 bytes -- a 2,033-byte (19.9%) margin below the limit.
+/// this formula, in `tests/account_sizes.rs`, since sizing math alone
+/// already proved unreliable here once. The worst case is under 10,240
+/// bytes with a wide margin at `MAX_QUESTIONS = 120`.
 pub const MAX_QUESTIONS: usize = 120;
-
-/// Max bytes for a single normalized answer: an option index or true/false
-/// flag is 1 byte; a fill-in-blank answer or a matching assignment is a
-/// short trimmed/lowercased string or index list, capped here.
-pub const MAX_ANSWER_BYTES: usize = 24;
-
-/// Max number of accepted answer variants per question (e.g. a fill-in-blank
-/// question accepting both "colour" and "color").
-pub const MAX_ACCEPTED_PER_QUESTION: usize = 2;
 
 /// A max-length URI pointing at off-chain (IPFS/Arweave/...) content.
 pub const MAX_URI_LEN: usize = 200;
@@ -45,194 +34,6 @@ pub const MAX_STUDENT_NAME_LEN: usize = 64;
 
 /// Max bytes for a session's human-readable display name.
 pub const MAX_SESSION_NAME_LEN: usize = 80;
-
-#[account]
-#[derive(InitSpace)]
-pub struct TestSession {
-    /// The institution / teacher / test authority that created this session.
-    pub authority: Pubkey,
-
-    /// Human-readable name the authority gives this session at creation
-    /// (e.g. "Grade 10 Midterm -- Physics"), so students picking a session
-    /// to join see something meaningful instead of a raw pubkey. Purely
-    /// cosmetic -- nothing on-chain keys off it.
-    #[max_len(MAX_SESSION_NAME_LEN)]
-    pub name: String,
-
-    /// The set of pubkeys authorized to approve the multi-sig unlock
-    /// (e.g. subject teacher, exam coordinator, district education office).
-    #[max_len(MAX_SIGNERS)]
-    pub signers: Vec<Pubkey>,
-
-    /// Number of approvals required before the session can unlock (e.g. 2-of-3).
-    pub threshold: u8,
-
-    /// Signers who have already approved the unlock.
-    #[max_len(MAX_SIGNERS)]
-    pub approvals: Vec<Pubkey>,
-
-    /// Unix timestamp before which the session cannot unlock, even if the
-    /// approval threshold has already been met. Also the start of the
-    /// shared exam window once unlocked.
-    pub start_time: i64,
-
-    /// Flipped to true once threshold + start_time conditions are both met.
-    pub is_unlocked: bool,
-
-    /// Total number of questions in this test.
-    pub question_count: u8,
-
-    /// Length (in seconds) of the exam window, starting at `start_time`.
-    /// Every candidate shares the same `start_time..start_time+duration_seconds`
-    /// window -- there is no per-question pacing; once unlocked, every
-    /// question is available to answer (in any order) until the window
-    /// closes or a candidate submits early.
-    pub duration_seconds: i64,
-
-    /// sha256 of the off-chain *plaintext* question paper -- prompts,
-    /// options/blanks/pairs, no correct answers -- computed before
-    /// encryption. Checked client-side against the decrypted paper once
-    /// `content_key_revealed`, proving it wasn't swapped after creation.
-    pub questions_content_hash: [u8; 32],
-
-    /// Off-chain pointer (IPFS/Arweave/...) to the *encrypted* question
-    /// paper. Confidentiality comes from `questions_decryption_key` being
-    /// withheld until `reveal_content_key`, not from access control on the
-    /// storage layer itself -- ciphertext at this URI is safe to serve to
-    /// anyone at any time.
-    #[max_len(MAX_URI_LEN)]
-    pub questions_uri: String,
-
-    /// sha256(content_key), committed at creation time. `content_key` is an
-    /// AES-256-GCM key generated client-side and known only to the creator's
-    /// browser (see paperKeyStore.ts) until `reveal_content_key`, which
-    /// verifies the revealed key against this commitment before publishing
-    /// it on-chain. Same commit-reveal shape as `answer_key_commitment`,
-    /// gating access to the question paper the same way that field gates
-    /// access to the answer key.
-    pub content_key_commitment: [u8; 32],
-
-    /// The AES-256-GCM key needed to decrypt the question paper at
-    /// `questions_uri`. Zeroed/meaningless until `content_key_revealed`.
-    pub questions_decryption_key: [u8; 32],
-
-    /// Whether `questions_decryption_key` has been revealed and verified
-    /// against `content_key_commitment`. Gates client access to the
-    /// question paper the same way `key_revealed` gates access to the
-    /// answer key.
-    pub content_key_revealed: bool,
-
-    /// sha256(borsh(answer_key_table) || salt), committed at creation time,
-    /// long before any candidate can see the questions. Proves the key was
-    /// fixed in advance once it is later revealed and checked.
-    pub answer_key_commitment: [u8; 32],
-
-    /// Populated incrementally by `reveal_answer_key` once the exam has
-    /// ended; one entry per question, each holding the accepted normalized
-    /// answer(s) for that question. Empty until reveal begins.
-    #[max_len(MAX_QUESTIONS)]
-    pub revealed_answer_key: Vec<QuestionAnswerKey>,
-
-    /// Whether the answer key has been fully revealed and verified against
-    /// `answer_key_commitment`.
-    pub key_revealed: bool,
-
-    /// Signers (from `signers`) who have approved revealing the answer key.
-    /// Independent from `approvals` (which is permanently consumed by the
-    /// unlock decision and can't be reused here) -- `reveal_answer_key` is
-    /// the single most sensitive action in the program, so it gets its own
-    /// threshold-gated approval, checked against the same `signers`/
-    /// `threshold` as unlock.
-    #[max_len(MAX_SIGNERS)]
-    pub reveal_approvals: Vec<Pubkey>,
-
-    /// The salt used in `answer_key_commitment = sha256(borsh(revealed_answer_key)
-    /// || salt)`, persisted once reveal completes and the hash check passes.
-    /// Zeroed/meaningless before `key_revealed`. Stored so anyone can
-    /// independently recompute and verify the commitment afterward without
-    /// digging through transaction history for the `reveal_answer_key` call
-    /// that originally carried it.
-    pub salt: [u8; 32],
-
-    /// Current lifecycle stage of the exam.
-    pub status: TestStatus,
-
-    /// Max bytes any single answer in this session's key/submissions may
-    /// use, computed client-side at creation as the true longest accepted
-    /// answer across the whole key (mcq/trueFalse are always exactly 1 byte
-    /// -- see `canonicalizeAnswer` in answerKey.ts -- so an all-mcq/
-    /// trueFalse exam gets `answer_byte_cap = 1`), capped at
-    /// `MAX_ANSWER_BYTES`. Replaces the flat `MAX_ANSWER_BYTES` ceiling
-    /// every question previously paid for regardless of its actual type --
-    /// this is by far the largest lever on `CandidateSubmission`'s
-    /// (student-paid) rent, and a secondary one on this account's own
-    /// `revealed_answer_key` term below.
-    pub answer_byte_cap: u8,
-
-    /// PDA bump.
-    pub bump: u8,
-}
-
-impl TestSession {
-    /// Exact rent-exempt space for a session with `num_signers` signers,
-    /// `question_count` questions, and `answer_byte_cap` max bytes per
-    /// answer, instead of `8 + TestSession::INIT_SPACE` (which reserves
-    /// room for the compile-time ceilings `MAX_SIGNERS`/`MAX_QUESTIONS`/
-    /// `MAX_ANSWER_BYTES` on *every* session regardless of how many/how
-    /// large it actually needs). `revealed_answer_key` is the dominant term
-    /// here at the ceiling case, so a session with fewer questions or a
-    /// smaller answer-byte-cap (the common case) pays proportionally far
-    /// less rent. `approvals` and `reveal_approvals` are sized to
-    /// `num_signers`, not `MAX_SIGNERS`, since neither can ever hold more
-    /// entries than there are signers to approve.
-    ///
-    /// Every fixed-size field below is a literal Rust type size (`Pubkey` =
-    /// 32, `i64`/`[u8; 32]` = 8/32, etc.); every variable-length field uses
-    /// its true Borsh encoding (a 4-byte length prefix plus contents). This
-    /// has been checked byte-for-byte against `8 + TestSession::INIT_SPACE`
-    /// at `num_signers = MAX_SIGNERS`, `question_count = MAX_QUESTIONS`,
-    /// `answer_byte_cap = MAX_ANSWER_BYTES`, `name_len = MAX_SESSION_NAME_LEN`,
-    /// `uri_len = MAX_URI_LEN`, so it can't silently drift from the ceiling
-    /// case Anchor itself verifies at compile time.
-    pub fn space_for(
-        num_signers: usize,
-        question_count: u8,
-        answer_byte_cap: u8,
-        name_len: usize,
-        uri_len: usize,
-    ) -> usize {
-        let answer_key_entry_size = 4 + MAX_ACCEPTED_PER_QUESTION * (4 + answer_byte_cap as usize);
-        8 // discriminator
-            + 32 // authority
-            + (4 + name_len) // name
-            + (4 + num_signers * 32) // signers
-            + 1 // threshold
-            + (4 + num_signers * 32) // approvals
-            + 8 // start_time
-            + 1 // is_unlocked
-            + 1 // question_count
-            + 8 // duration_seconds
-            + 32 // questions_content_hash
-            + (4 + uri_len) // questions_uri
-            + 32 // content_key_commitment
-            + 32 // questions_decryption_key
-            + 1 // content_key_revealed
-            + 32 // answer_key_commitment
-            + (4 + (question_count as usize) * answer_key_entry_size) // revealed_answer_key
-            + 1 // key_revealed
-            + (4 + num_signers * 32) // reveal_approvals
-            + 32 // salt
-            + 1 // status
-            + 1 // answer_byte_cap
-            + 1 // bump
-    }
-}
-
-#[derive(AnchorSerialize, AnchorDeserialize, InitSpace, Clone, Debug)]
-pub struct QuestionAnswerKey {
-    #[max_len(MAX_ACCEPTED_PER_QUESTION, MAX_ANSWER_BYTES)]
-    pub accepted: Vec<Vec<u8>>,
-}
 
 #[derive(AnchorSerialize, AnchorDeserialize, InitSpace, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TestStatus {
@@ -250,16 +51,12 @@ pub enum TestStatus {
 /// One per (test_session, roll_number), PDA-seeded on the roll number so
 /// `init` itself enforces "unique roll number" -- a second registration at
 /// the same number simply fails, no extra bookkeeping needed. Does *not*
-/// store the student's pubkey: the candidate's actual signing keypair is
-/// derived client-side, deterministically, from
-/// `sha256(test_session || roll_number)`, so the same roll number always
-/// reconstructs the same identity on any device with nothing to look up.
-/// This account exists purely as an authority-controlled allow-list --
-/// "is this roll number registered for this test" -- and for the display
-/// name. Note the resulting identity's only credential is the roll number
-/// itself; anyone who knows or guesses a registered roll number can act as
-/// that student. Fine for a classroom testing tool, not a substitute for
-/// real per-student authentication in a higher-stakes deployment.
+/// store the student's pubkey: that lives on the student's
+/// `CandidateSubmission`, which records both `candidate` and `roll_number`.
+/// The candidate's signing keypair is derived client-side from a secret
+/// per-student exam code, so the roll number alone is not a credential.
+/// This account is the authority-controlled allow-list ("is this roll
+/// number registered for this test") and holds the display name.
 #[account]
 #[derive(InitSpace)]
 pub struct StudentRegistration {
@@ -292,128 +89,8 @@ impl StudentRegistration {
 }
 
 
-#[account]
-#[derive(InitSpace)]
-pub struct CandidateSubmission {
-    /// The candidate who owns this submission.
-    pub candidate: Pubkey,
-
-    /// The TestSession this submission belongs to.
-    pub test_session: Pubkey,
-
-    /// One entry per question, holding the candidate's normalized answer
-    /// for that question (empty = unanswered). Upserted by question index,
-    /// so a candidate may revisit and change an answer freely until locked.
-    #[max_len(MAX_QUESTIONS, MAX_ANSWER_BYTES)]
-    pub answers: Vec<Vec<u8>>,
-
-    /// Seconds since `TestSession.start_time` of the most recent submission
-    /// for each question, used to cross-reference against camera/
-    /// invigilation footage if a timing anomaly is flagged. Relative to
-    /// `start_time` (not a raw unix timestamp) so it fits in `u32` instead
-    /// of `i64` -- an exam window measured in years, not seconds, would be
-    /// needed to overflow this, comfortably beyond any real exam duration.
-    #[max_len(MAX_QUESTIONS)]
-    pub timestamps: Vec<u32>,
-
-    /// True once the candidate has clicked "submit test" or the exam
-    /// window has closed -- either way, no further answer changes are
-    /// accepted for this submission.
-    pub locked: bool,
-
-    /// Number of correct answers, populated by `score_submission`.
-    pub score: u16,
-
-    /// Whether this submission has already been scored.
-    pub scored: bool,
-
-    /// PDA bump.
-    pub bump: u8,
-}
-
-impl CandidateSubmission {
-    /// Exact rent-exempt space for a submission scoped to `question_count`
-    /// questions and `answer_byte_cap` max bytes per answer, instead of
-    /// `8 + CandidateSubmission::INIT_SPACE` (which always reserves room
-    /// for `MAX_QUESTIONS` questions at the full `MAX_ANSWER_BYTES` each).
-    /// This is paid by *every student*, so of all the sizes in this program
-    /// it's the single largest source of avoidable rent -- a session with
-    /// fewer questions and/or a smaller answer-byte-cap than the ceiling
-    /// (the common case; an all-mcq/trueFalse exam needs `answer_byte_cap
-    /// = 1`, not 24) now costs each student proportionally less, not the
-    /// worst case every time. `timestamps` is `u32` (seconds since
-    /// `TestSession.start_time`), not `i64`, halving its own contribution.
-    pub fn space_for(question_count: u8, answer_byte_cap: u8) -> usize {
-        let q = question_count as usize;
-        8 // discriminator
-            + 32 // candidate
-            + 32 // test_session
-            + (4 + q * (4 + answer_byte_cap as usize)) // answers
-            + (4 + q * 4) // timestamps (u32)
-            + 1 // locked
-            + 2 // score
-            + 1 // scored
-            + 1 // bump
-    }
-
-    /// Fills a freshly-allocated submission, and does nothing to one that
-    /// already holds answers.
-    ///
-    /// `init_if_needed` zeroes the account but cannot populate it, and
-    /// `answers`/`timestamps` have to be sized to this session before
-    /// anything can be written by index. Both entry points a candidate can
-    /// reach first -- writing an answer, or locking an empty paper -- need
-    /// this, and they carried a verbatim copy each until it was lifted
-    /// here. `candidate == Pubkey::default()` is the "still zeroed" test,
-    /// which is sound because a real candidate key can never be the
-    /// default.
-    pub fn init_if_fresh(&mut self, candidate: Pubkey, test_session: Pubkey, question_count: u8, bump: u8) {
-        if self.candidate != Pubkey::default() {
-            return;
-        }
-        self.candidate = candidate;
-        self.test_session = test_session;
-        self.answers = vec![Vec::new(); question_count as usize];
-        self.timestamps = vec![0; question_count as usize];
-        self.locked = false;
-        self.score = 0;
-        self.scored = false;
-        self.bump = bump;
-    }
-}
-
-/// A lightweight, non-transferable on-chain completion record -- not an SPL
-/// token/NFT, just a PDA an authority issues once a candidate's submission
-/// is scored. One per (test_session, candidate); the PDA's `init` makes
-/// double-issuance for the same candidate impossible by construction.
-/// Deliberately doesn't duplicate the candidate's name/roll number (already
-/// on `StudentRegistration`, keyed by roll number) or the answer key -- it
-/// only records the fact and result of completion.
-#[account]
-#[derive(InitSpace)]
-pub struct Certificate {
-    pub test_session: Pubkey,
-
-    pub candidate: Pubkey,
-
-    /// Copied from `CandidateSubmission.score` at issuance time.
-    pub score: u16,
-
-    /// Copied from `TestSession.question_count` at issuance time, so the
-    /// certificate is self-contained (doesn't require re-fetching the
-    /// session to know the denominator, e.g. after the session is pruned
-    /// or in an offline verification context).
-    pub question_count: u8,
-
-    /// On-chain timestamp when the certificate was issued.
-    pub issued_at: i64,
-
-    /// PDA bump.
-    pub bump: u8,
-}
-
 /* ---------------------------------------------------------------------- */
-/* v2 layouts                                                              */
+/* Layouts                                                                 */
 /* ---------------------------------------------------------------------- */
 
 /// Who paid the rent on an account, so a close can give it back to them.
@@ -440,7 +117,7 @@ pub struct Certificate {
 pub enum RentPayerKind {
     /// The creator's own wallet paid, as in an unsponsored test.
     Authority,
-    /// `TestSessionV2.rent_payer` paid -- today, DecExam's relayer.
+    /// `TestSession.rent_payer` paid -- today, DecExam's relayer.
     Sponsor,
     /// The candidate paid for their own account.
     Candidate,
@@ -477,7 +154,7 @@ impl RentPayerKind {
 /// repaired.
 #[account]
 #[derive(InitSpace)]
-pub struct TestSessionV2 {
+pub struct TestSession {
     /// Always 2. Sits at a fixed offset before any variable-length field,
     /// so a future v3 can branch on it without decoding the whole account.
     /// The discriminator is the real version switch; this is cheap
@@ -503,12 +180,30 @@ pub struct TestSessionV2 {
     /// bytes on a `Vec<Pubkey>` to record at most five booleans.
     pub approval_bitmap: u8,
 
+    /// How many listed signers must `approve_reveal` before the answer
+    /// key can be revealed. Independent of `threshold`, which gates only
+    /// the unlock.
+    ///
+    /// Revealing the key is the most sensitive action in the program --
+    /// after it lands, every answer is public and scoring is mechanical --
+    /// so it gets its own gate rather than riding on the unlock's. v1
+    /// documented such a gate but never enforced one (`approve_reveal`
+    /// recorded approvals that nothing ever read), and the first cut of v2
+    /// dropped the instruction entirely. Set it to 1 for a solo teacher
+    /// and nothing changes for them; an institution can require several.
+    pub reveal_threshold: u8,
+
+    /// One bit per entry in `signers`, as `approval_bitmap` is for the
+    /// unlock. Separate so approving an unlock is never mistaken for
+    /// consenting to a reveal.
+    pub reveal_approval_bitmap: u8,
+
     pub start_time: i64,
     pub is_unlocked: bool,
     pub question_count: u8,
 
     /// Bounded to `MAX_DURATION_SECONDS` at init so elapsed time always
-    /// fits the `u16` timestamps on `CandidateSubmissionV2`.
+    /// fits the `u16` timestamps on `CandidateSubmission`.
     pub duration_seconds: i64,
 
     pub questions_content_hash: [u8; 32],
@@ -526,7 +221,7 @@ pub struct TestSessionV2 {
     /// question to hold a single byte. Only mcq and trueFalse exist, and
     /// both are exactly one byte.
     ///
-    /// This is also the commitment format: `reveal_answer_key_v2` hashes
+    /// This is also the commitment format: `reveal_answer_key` hashes
     /// these bytes with the salt and checks the result against
     /// `answer_key_commitment`, so the client's commitment builder has to
     /// change in lockstep or a session becomes permanently unscorable.
@@ -563,12 +258,12 @@ pub const MIN_DISPUTE_WINDOW_SECONDS: u32 = 24 * 60 * 60;
 /// Upper bound, so nobody locks the sponsor's rent up indefinitely.
 pub const MAX_DISPUTE_WINDOW_SECONDS: u32 = 180 * 24 * 60 * 60;
 
-/// Exam length ceiling, set by `CandidateSubmissionV2`'s `u16` timestamps
+/// Exam length ceiling, set by `CandidateSubmission`'s `u16` timestamps
 /// (18 hours 12 minutes). v1 used `u32` per question for a value that has
 /// never needed more than two bytes.
 pub const MAX_DURATION_SECONDS: i64 = u16::MAX as i64;
 
-impl TestSessionV2 {
+impl TestSession {
     pub fn space_for(num_signers: usize, question_count: u8, name_len: usize, uri_len: usize) -> usize {
         8 // discriminator
             + 1 // layout_version
@@ -578,6 +273,8 @@ impl TestSessionV2 {
             + (4 + num_signers * 32) // signers
             + 1 // threshold
             + 1 // approval_bitmap
+            + 1 // reveal_threshold
+            + 1 // reveal_approval_bitmap
             + 8 // start_time
             + 1 // is_unlocked
             + 1 // question_count
@@ -605,13 +302,13 @@ impl TestSessionV2 {
 /// and the dispute window has passed, with the rent returning to whoever
 /// `rent_payer_kind` names.
 ///
-/// Created by `register_student_v2` rather than on first answer, so the
+/// Created by `register_student` rather than on first answer, so the
 /// student's wallet never pays rent and can be funded for fees alone --
 /// which is what removes the silent-drop failure mode, since an
 /// underfunded payer's transaction is accepted and then never processed.
 #[account]
 #[derive(InitSpace)]
-pub struct CandidateSubmissionV2 {
+pub struct CandidateSubmission {
     pub layout_version: u8,
     pub candidate: Pubkey,
     pub test_session: Pubkey,
@@ -620,7 +317,7 @@ pub struct CandidateSubmissionV2 {
     /// registration without a second lookup.
     pub roll_number: u32,
 
-    /// Covers the paired `StudentRegistration` too: `register_student_v2`
+    /// Covers the paired `StudentRegistration` too: `register_student`
     /// creates both with the same payer and `close_candidate` closes both.
     pub rent_payer_kind: RentPayerKind,
 
@@ -645,10 +342,10 @@ pub struct CandidateSubmissionV2 {
     pub bump: u8,
 }
 
-/// The "no answer recorded" sentinel in `CandidateSubmissionV2.answers`.
+/// The "no answer recorded" sentinel in `CandidateSubmission.answers`.
 pub const UNANSWERED: u8 = 0xFF;
 
-impl CandidateSubmissionV2 {
+impl CandidateSubmission {
     pub fn space_for(question_count: u8) -> usize {
         let q = question_count as usize;
         8 // discriminator

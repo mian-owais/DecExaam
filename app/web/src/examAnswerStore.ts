@@ -5,7 +5,7 @@ import type { RawAnswer } from "./questionTypes";
  * A student's in-progress answers, persisted locally so a network outage
  * or an accidental reload never loses an edit that hasn't reached the
  * chain yet -- same localStorage-keyed-by-session-PDA idiom as
- * answerKeyStore.ts/cnicStore.ts.
+ * answerKeyStore.ts.
  *
  * Per-question timestamps, deliberately not one for the whole record:
  * CandidateSubmission already carries a real per-question `timestamps`

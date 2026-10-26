@@ -3,6 +3,12 @@
 // has to handle whatever a real spreadsheet export throws at it without
 // crashing, even if the file is malformed.
 //
+// Two tests here were long left deliberately failing, as wired-in
+// regression cases for real bugs: a newline inside a quoted cell tore one
+// row into two, and line-level trimming ate boundary whitespace. Both are
+// fixed (parseCsv is now a single pass over the whole text) and these
+// assert the corrected behaviour.
+//
 // Run with: npm test (or: npx tsx --test src/csv.property.test.ts)
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -11,10 +17,15 @@ import { buildCsv, parseCsv, parseCsvLine } from "./csv.ts";
 
 // Characters a real spreadsheet export can plausibly contain in a cell,
 // including the ones CSV's own escaping rules care about (quote, comma,
-// tab, non-ASCII). CR/LF and leading/trailing space are deliberately
-// excluded from the "should round-trip" arbitrary below -- see the two
-// KNOWN BUG tests, which cover exactly those two omissions on their own.
-const arbCell = fc.string({ unit: fc.constantFrom(..."abc123,\"'\té中") });
+// tab, non-ASCII) and -- since parseCsv became a single pass over the
+// whole text -- newlines and boundary spaces too.
+//
+// Those last two used to be excluded here, because the parser split and
+// trimmed lines before parsing and so could not round-trip them. They are
+// in now, which is the point: the round-trip property below is the real
+// check on the fix, and it exercises embedded newlines and boundary
+// whitespace on every run rather than in two hand-written cases.
+const arbCell = fc.string({ unit: fc.constantFrom(..."abc123,\"'\té中 \n\r") });
 const arbRow = fc.array(arbCell, { minLength: 1, maxLength: 6 });
 
 test("parseCsvLine never throws for any string input", () => {
@@ -25,7 +36,7 @@ test("parseCsv never throws for any string input", () => {
   fc.assert(fc.property(fc.string(), (text) => assert.doesNotThrow(() => parseCsv(text))));
 });
 
-test("buildCsv -> parseCsv round-trips every cell exactly, for equal-width rows with no embedded newlines or boundary whitespace", () => {
+test("buildCsv -> parseCsv round-trips every cell exactly, including embedded newlines and boundary whitespace", () => {
   // parseCsv silently drops blank lines (by design, for a roster upload
   // where blank lines are formatting noise, not data) -- restricting to
   // rows with at least one non-empty cell keeps this property meaningful
@@ -72,33 +83,31 @@ test("KNOWN EDGE CASE: an unterminated quote does not throw, but stays open for 
 // way around: it should start passing the day someone fixes the
 // underlying bug, not the day someone "fixes" the test to match it.
 
-test("KNOWN BUG: a quoted cell containing an embedded newline does not round-trip", () => {
-  // RFC 4180 explicitly allows a quoted field to contain embedded
-  // newlines (a real, common shape: Excel/Sheets produce it for any
-  // multi-line cell), and escapeField/buildCsv happily quote a cell for
-  // exactly that reason (its regex is `/[",\r\n]/`). But parseCsv splits
-  // the *whole file* into lines with `.split(/\r\n|\n|\r/)` BEFORE
-  // parseCsvLine ever sees any of it -- quote state from one physical
-  // line can't carry over the split, so a single logical row with a
-  // newline inside a quoted cell is silently torn into two rows instead
-  // of one. Concretely: a roster CSV re-exported from a spreadsheet,
-  // where some student's name or address field has a line break pasted
-  // into it, would misparse into an extra row and shift every column
-  // after it.
+test("a quoted cell containing an embedded newline round-trips", () => {
+  // RFC 4180 allows a quoted field to contain embedded newlines, and it
+  // is what every spreadsheet produces for a multi-line cell;
+  // escapeField quotes for exactly that reason (its regex includes
+  // `\r\n`). parseCsv used to split the whole file into lines before
+  // parsing any of them, so quote state could not carry across the split
+  // and one logical row was torn into two -- shifting every column after
+  // it. A roster CSV with a line break pasted into a name or address
+  // field was enough to trigger it, and it corrupted the import silently
+  // rather than failing it.
   const rows = [["multi\nline", "b"]];
   const csv = buildCsv(rows);
   const parsed = parseCsv(csv);
   assert.deepEqual(parsed, rows, `embedded newline in a quoted cell broke the round-trip: got ${JSON.stringify(parsed)}`);
 });
 
-test("KNOWN BUG: parseCsv silently strips a cell's leading/trailing whitespace, even outside quotes", () => {
-  // parseCsv does `.map((line) => line.trim())` on every physical line
-  // BEFORE handing it to parseCsvLine -- this trims the *whole line*,
-  // which means a leading space on the first cell or a trailing space on
-  // the last cell of every row is silently dropped, not just incidental
-  // line-ending whitespace. A student name genuinely ending in a space
-  // (or with meaningful leading whitespace) uploaded via roster CSV would
-  // be quietly altered on import.
+test("parseCsv preserves a cell's leading/trailing whitespace", () => {
+  // parseCsv used to `.map((line) => line.trim())` every physical line
+  // before parsing it, which trims the *whole line* -- so a leading space
+  // on the first cell or a trailing space (or tab) on the last cell of
+  // every row was dropped, not just incidental line-ending whitespace. A
+  // student name genuinely ending in whitespace was quietly altered on
+  // import. Fields are no longer trimmed: per RFC 4180 spaces belong to
+  // the field, and callers that want them collapsed normalize themselves
+  // (normalizeStudentName).
   const rows = [["a "]];
   const csv = buildCsv(rows);
   const parsed = parseCsv(csv);

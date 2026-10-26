@@ -2,27 +2,29 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { fetchRollLabels, resolveRollInput } from "../rollLabels";
 import { normalizeStudentName } from "../studentName";
+import type { Program } from "@coral-xyz/anchor";
 import { Keypair, PublicKey } from "@solana/web3.js";
+import type { Decexam } from "../idl/decexam";
 import AnswerInput from "../components/AnswerInput";
 import Badge from "../components/Badge";
 import Modal from "../components/Modal";
 import { KeyValueList, KeyValueRow } from "../components/KeyValue";
 import { useLocalClock, useTestSessionState } from "../hooks";
 import { useLog } from "../log";
-import { bytesEqual, canonicalizeAnswer, chunkAnswerEntries, decodeAnswer } from "../answerKey";
+import { bytesEqual, canonicalizeAnswer, decodeAnswer } from "../answerKey";
 import { decryptPaper } from "../paperCrypto";
 import {
   anchorErrorCode,
+  connection,
   describeError,
   PRIORITY_FLOOR_STUDENT,
   sendInBatches,
   sha256,
-  statusLabel,
+  submissionPda,
 } from "../solana";
 import { storage } from "../storage";
 import { ensureStudentFunded, programForStudent, sweepUnusedFunds, walletForStudent } from "../studentIdentity";
 import {
-  deriveStudentKeypair,
   fetchRegistrationOrThrow,
   listRegistrations,
   resolveStudentLogin,
@@ -37,6 +39,33 @@ import {
   markPendingSubmission,
   type PendingSubmissionReason,
 } from "../examSubmissionStore";
+import { submittedAnswerFor } from "../sessionShape";
+import { deriveStudentKeypair } from "../studentKeypair";
+import { isValidExamCode, normalizeExamCode } from "../examCode";
+import { consumeExamCodeFragment, parseExamCodeLink } from "../examCodeLink";
+import { decodeQrFromImage } from "../qrDecode";
+
+/**
+ * Builds the `submit_answers` call, in one place because it is needed at
+ * both the single-answer save and the batched flush and the two must never
+ * drift.
+ *
+ * The answer is a single `u8`; clearing an answer is the reserved byte
+ * `0xFF`, which is what `canonicalizeAnswer` produces for the UI's "nothing
+ * selected" value. There is no `system_program` account: the submission
+ * already exists (the sponsor created it at registration) and the student's
+ * wallet only ever pays fees.
+ */
+function submitAnswersBuilder(
+  program: Program<Decexam>,
+  sessionPda: PublicKey,
+  candidate: PublicKey,
+  entries: { index: number; bytes: Uint8Array }[]
+) {
+  return program.methods
+    .submitAnswers(entries.map(({ index, bytes }) => ({ questionIndex: index, answer: bytes[0] })))
+    .accounts({ candidate, testSession: sessionPda });
+}
 
 function parseRoll(value: string): number | null {
   const n = parseInt(value, 10);
@@ -141,6 +170,29 @@ export default function TakeTest() {
   const [checking, setChecking] = useState(false);
   const [registration, setRegistration] = useState<StudentRegistrationAccount | null>(null);
   const [studentKeypair, setStudentKeypair] = useState<Keypair | null>(null);
+  /**
+   * The v2 exam code, normalized. Null until supplied.
+   *
+   * Seeded from the URL fragment on mount, which is how a scanned slip
+   * arrives (examCodeLink.ts). `consumeExamCodeFragment` strips it from
+   * the address bar as it reads it, so the credential does not sit in the
+   * history of what is often a shared classroom device -- it never
+   * reached a server, since browsers do not transmit fragments.
+   */
+  const [examCode, setExamCode] = useState<string | null>(() => consumeExamCodeFragment());
+  const [codeInput, setCodeInput] = useState("");
+  const [scanningCode, setScanningCode] = useState(false);
+  /**
+   * Set when a well-formed code derives a wallet this session knows
+   * nothing about -- i.e. the code is wrong, not malformed.
+   *
+   * Worth distinguishing. A wrong code is not a validation error: it
+   * passes every format check and derives a perfectly good keypair, just
+   * one that owns nothing here. Without this the student would reach the
+   * exam UI, see "ready", and have every transaction fail for no visible
+   * reason.
+   */
+  const [codeRejected, setCodeRejected] = useState(false);
   // Distinct from "checked, and genuinely not registered" -- a network
   // failure while checking must never render the same "not registered"
   // message a real absence would, or a genuinely-offline student reading
@@ -157,6 +209,63 @@ export default function TakeTest() {
    * `resolveStudentLogin` checks the name on that roll number and the
    * case-insensitive name check as a second factor.
    */
+  /**
+   * Accepts a typed or pasted exam code.
+   *
+   * Normalized before validation so the hyphenated form the slip prints,
+   * lowercase, stray spaces and an `O` read as `0` all work -- the
+   * transcription cases that matter when someone is reading a photocopy.
+   */
+  const applyCode = (raw: string): boolean => {
+    const normalized = normalizeExamCode(raw);
+    if (!isValidExamCode(normalized)) {
+      setLoginError(
+        "That exam code doesn't look right -- it's 16 characters, printed on your slip. " +
+          "Check for a missing character, or scan the QR code instead."
+      );
+      return false;
+    }
+    setLoginError(null);
+    setExamCode(normalized);
+    return true;
+  };
+
+  /**
+   * Reads the code out of a photo of the slip's QR.
+   *
+   * The code is 80 bits precisely because it can be brute-forced offline,
+   * which makes it too long to type reliably -- so scanning is the
+   * intended path and typing the fallback. Reuses the same decoder
+   * CertificatePage uses for certificate QRs.
+   *
+   * The QR encodes a full URL with the code in its fragment, so this
+   * accepts either that link or a bare code: a student might photograph
+   * the slip here, or have followed the link and landed with the fragment
+   * already consumed.
+   */
+  const handleScanCode = async (file: File) => {
+    setScanningCode(true);
+    setLoginError(null);
+    try {
+      const text = await decodeQrFromImage(file);
+      if (!text) {
+        setLoginError("Couldn't read a QR code in that image. Try a sharper photo, or type the code instead.");
+        return;
+      }
+      const fromLink = parseExamCodeLink(text);
+      if (fromLink) {
+        setExamCode(fromLink.code);
+        setRollInput((current) => current || fromLink.roll);
+        return;
+      }
+      applyCode(text);
+    } catch {
+      setLoginError("Couldn't read that image. Try a sharper photo, or type the code instead.");
+    } finally {
+      setScanningCode(false);
+    }
+  };
+
   const handleStart = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!sessionPda) return;
@@ -165,6 +274,17 @@ export default function TakeTest() {
     if (!name || !typedRoll) {
       log("error: enter your name and roll number");
       return;
+    }
+    // Validated before any lookup: a bad code is the student's to fix, and
+    // reporting it immediately beats resolving a roll number first and
+    // then failing with something that reads like "not registered".
+    {
+      const typedCode = codeInput.trim();
+      if (!typedCode && examCode === null) {
+        setLoginError("Enter the exam code from your slip, or scan its QR code.");
+        return;
+      }
+      if (typedCode && !applyCode(typedCode)) return;
     }
     setChecking(true);
     setLoginError(null);
@@ -253,6 +373,23 @@ export default function TakeTest() {
     }
   };
 
+  // Declared before the derivation effect below, which waits for the
+  // session read. The hook takes the candidate pubkey from state rather
+  // than from that effect's result, so reading the session first costs
+  // nothing.
+  const program = useMemo(() => (studentKeypair ? programForStudent(studentKeypair) : null), [studentKeypair]);
+  const {
+    session,
+    submission,
+    now,
+    refresh,
+    // Needed by the autosave guard below: before the first poll returns,
+    // `submission` is null for "not fetched yet" exactly as it is for "no
+    // submission on chain", and collectUnsavedAnswers would call every
+    // seeded local answer dirty and re-send answers already committed.
+    loaded: submissionLoaded,
+  } = useTestSessionState(sessionPda, studentKeypair?.publicKey ?? null);
+
   useEffect(() => {
     if (!sessionPda || activeRoll === null) {
       setRegistration(null);
@@ -260,13 +397,49 @@ export default function TakeTest() {
       setRegistrationCheckFailed(false);
       return;
     }
+    // Wait for the session read before deriving anything.
+    // `useTestSessionState` is called with a null candidate until a keypair
+    // exists, so the session itself loads regardless.
+    if (!session) {
+      setChecking(true);
+      return;
+    }
+
+    // The exam code is the credential: the roll number alone is public and
+    // derives nothing.
+    if (!examCode) {
+      setChecking(false);
+      setStudentKeypair(null);
+      return;
+    }
+
     let cancelled = false;
     setChecking(true);
     setRegistrationCheckFailed(false);
-    Promise.all([fetchRegistrationOrThrow(sessionPda, activeRoll), deriveStudentKeypair(sessionPda, activeRoll)])
-      .then(([reg, kp]) => {
+    setCodeRejected(false);
+    Promise.all([
+      fetchRegistrationOrThrow(sessionPda, activeRoll),
+      deriveStudentKeypair(sessionPda, activeRoll, examCode),
+    ])
+      .then(async ([reg, kp]) => {
         if (cancelled) return;
         setRegistration(reg);
+
+        // The derived identity is checkable: `register_student`
+        // pre-creates the submission at ["submission", session,
+        // candidate], so that account existing is exactly "this code
+        // derives the registered student". A wrong code derives a
+        // different, valid keypair whose submission was never created.
+        if (reg) {
+          const sub = await connection.getAccountInfo(submissionPda(sessionPda, kp.publicKey));
+          if (cancelled) return;
+          if (!sub) {
+            setCodeRejected(true);
+            setStudentKeypair(null);
+            setExamCode(null);
+            return;
+          }
+        }
         setStudentKeypair(reg ? kp : null);
       })
       .catch(() => {
@@ -288,24 +461,25 @@ export default function TakeTest() {
     // just when sessionPda/activeRoll change -- that's what turns a
     // failed check on page load while offline into an automatic retry
     // rather than a permanent false negative.
-  }, [sessionPda, activeRoll, onlineStatus, log]);
+    // `examCode` and whether the session has loaded join the deps: nothing
+    // can derive until the code arrives and the session read lands. Keyed
+    // on `session !== null` rather than the whole object so a routine 6s
+    // poll does not re-derive (PBKDF2 at 600k iterations is not free).
+  }, [sessionPda, activeRoll, onlineStatus, log, session !== null, examCode]);
 
-  const program = useMemo(() => (studentKeypair ? programForStudent(studentKeypair) : null), [studentKeypair]);
-  const {
-    session,
-    submission,
-    now,
-    refresh,
-    // Needed by the autosave guard below: before the first poll returns,
-    // `submission` is null for "not fetched yet" exactly as it is for "no
-    // submission on chain", and collectUnsavedAnswers would call every
-    // seeded local answer dirty and re-send answers already committed.
-    loaded: submissionLoaded,
-  } = useTestSessionState(sessionPda, studentKeypair?.publicKey ?? null);
 
   // Smooth 1s countdown between the (once-a-minute) chain-clock syncs --
   // see useLocalClock.
   const localNow = useLocalClock(now);
+
+  /**
+   * Whether we still need an exam code: the credential that makes a roll
+   * number insufficient to act as a student.
+   *
+   * Covers the `?roll=` deep link too, not just the login form -- arriving
+   * with a roll number in the URL must still prompt for the code.
+   */
+  const needsExamCode = session !== null && examCode === null;
 
   // Mirrors examSubmissionStore's localStorage entry in React state --
   // the store itself isn't reactive, so the status indicator needs this
@@ -384,8 +558,8 @@ export default function TakeTest() {
     const startTimeMs = session ? session.startTime.toNumber() * 1000 : null;
     setAnswers(
       questions.map((q, i) => {
-        const savedBytes = submission?.answers[i];
-        const chainAnswer = savedBytes && savedBytes.length > 0 ? decodeAnswer(q, new Uint8Array(savedBytes)) : null;
+        const savedBytes = submission ? submittedAnswerFor(submission, i) : null;
+        const chainAnswer = savedBytes ? decodeAnswer(q, savedBytes) : null;
         // timestamps[i] is a plain number (on-chain u32, see
         // CandidateSubmissionAccount's own doc comment in hooks.ts) --
         // not a BN, so no .toNumber() here. Calling it unconditionally
@@ -496,10 +670,7 @@ export default function TakeTest() {
       const bytes = canonicalizeAnswer(answers[index]);
       // A one-entry batch. Saving a single answer is the same instruction
       // as saving a whole paper -- there is no per-question one any more.
-      await program.methods
-        .submitAnswers([{ questionIndex: index, answer: Buffer.from(bytes) }])
-        .accounts({ candidate: studentKeypair.publicKey, testSession: sessionPda })
-        .rpc();
+      await submitAnswersBuilder(program, sessionPda, studentKeypair.publicKey, [{ index, bytes }]).rpc();
       // Silent: this fires once per saved answer, up to once per question --
       // routine confirmation, not something worth interrupting the screen
       // for. The "saved"/"unsaved changes" badge next to the button already
@@ -525,8 +696,8 @@ export default function TakeTest() {
     answers.forEach((a, i) => {
       const bytes = canonicalizeAnswerSafe(a);
       if (bytes.length === 0) return;
-      const saved = submission?.answers[i];
-      if (saved && bytesEqual(new Uint8Array(saved), bytes)) return;
+      const saved = submission ? submittedAnswerFor(submission, i) : null;
+      if (saved && bytesEqual(saved, bytes)) return;
       dirty.push({ index: i, bytes });
     });
     return dirty;
@@ -542,18 +713,12 @@ export default function TakeTest() {
     const dirty = collectUnsavedAnswers();
     if (dirty.length === 0) return 0;
     const wallet = walletForStudent(studentKeypair);
-    // One instruction carries the whole paper at the answer-byte-cap this
-    // app produces; chunkAnswerEntries only splits for a session whose cap
-    // is large enough that the argument would outgrow a transaction.
-    const groups = chunkAnswerEntries(dirty, session?.answerByteCap ?? 1);
-    const instructions = await Promise.all(
-      groups.map((group) =>
-        program.methods
-          .submitAnswers(group.map(({ index, bytes }) => ({ questionIndex: index, answer: Buffer.from(bytes) })))
-          .accounts({ candidate: studentKeypair.publicKey, testSession: sessionPda })
-          .instruction()
-      )
-    );
+    // One instruction carries the whole paper: each entry is an index byte
+    // and an answer byte, so even MAX_QUESTIONS of them is a few hundred
+    // bytes, far under a transaction's limit.
+    const instructions = [
+      await submitAnswersBuilder(program, sessionPda, studentKeypair.publicKey, dirty).instruction(),
+    ];
     await sendInBatches(wallet, instructions, ANSWER_FLUSH_BATCH_SIZE, undefined, PRIORITY_FLOOR_STUDENT);
     return dirty.length;
   };
@@ -634,6 +799,8 @@ export default function TakeTest() {
       // else: fall through to attempt the lock anyway -- see doc comment.
     }
     try {
+      // No system_program: the submission was created at registration, so
+      // locking allocates nothing.
       await program.methods
         .submitTest()
         .accounts({ candidate: studentKeypair.publicKey, testSession: sessionPda })
@@ -650,7 +817,12 @@ export default function TakeTest() {
       // it at registration time (see RegisterStudents.tsx), not a shared
       // treasury. Best-effort: never throws, so it can't turn a successful
       // submission into a reported failure.
-      if (session) sweepUnusedFunds(studentKeypair, session.authority);
+      //
+      // Sweeps to `rentPayer`, not `authority`. They are the same wallet
+      // on an unsponsored test, but on a sponsored one the payer is a
+      // relayer and it is the relayer's money that funded this wallet --
+      // sweeping to the creator would quietly hand it the sponsor's float.
+      if (session) sweepUnusedFunds(studentKeypair, session.rentPayer);
     } catch (err) {
       const code = anchorErrorCode(err);
       if (code === "AlreadyLocked") {
@@ -900,11 +1072,84 @@ export default function TakeTest() {
               onChange={(e) => setRollInput(e.target.value)}
               placeholder="roll number (e.g. 12 or 9A-07)"
             />
-            <button type="submit" disabled={checking}>
+            {session !== null && (
+              <>
+                <label className="sr-only" htmlFor="take-code">
+                  Exam code
+                </label>
+                <input
+                  id="take-code"
+                  className="mono"
+                  value={codeInput}
+                  onChange={(e) => setCodeInput(e.target.value)}
+                  placeholder="exam code (from your slip)"
+                  autoComplete="off"
+                  spellCheck={false}
+                  // Not type="password": it is printed on a slip the
+                  // student is holding, and masking it only makes a
+                  // 16-character transcription harder to check.
+                />
+              </>
+            )}
+            <button type="submit" disabled={checking || scanningCode}>
               Start
             </button>
           </div>
         </form>
+        {/* Arriving with `?roll=` used to start the exam outright. On a v2
+            session it no longer can -- the roll number is public and was
+            never a credential -- so the code is asked for here rather
+            than sending the student back to the full login form. */}
+        {needsExamCode && activeRoll !== null && (
+          <div className="code-prompt">
+            <p className="hint">
+              Enter the exam code for roll number {activeRoll}, or scan the QR code on your slip.
+            </p>
+            <div className="row">
+              <label className="sr-only" htmlFor="take-code-only">
+                Exam code
+              </label>
+              <input
+                id="take-code-only"
+                className="mono"
+                value={codeInput}
+                onChange={(e) => setCodeInput(e.target.value)}
+                placeholder="exam code (from your slip)"
+                autoComplete="off"
+                spellCheck={false}
+              />
+              <button type="button" disabled={scanningCode} onClick={() => applyCode(codeInput.trim())}>
+                Continue
+              </button>
+            </div>
+          </div>
+        )}
+        {/* Scanning is the intended path: the code is 80 bits because it
+            can be brute-forced offline, which makes it too long to type
+            reliably. `capture` asks a phone for its camera directly. */}
+        {needsExamCode && (
+          <label className="hint scan-slip">
+            <span>or scan your slip:</span>
+            <input
+              type="file"
+              accept="image/*"
+              capture="environment"
+              disabled={scanningCode}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void handleScanCode(file);
+                e.target.value = "";
+              }}
+            />
+          </label>
+        )}
+        {codeRejected && (
+          <p className="hint error">
+            That exam code isn't the one for roll number {activeRoll}. Check you're reading your own slip --
+            the code and the roll number have to match.
+          </p>
+        )}
+        {scanningCode && <p className="hint">reading your slip...</p>}
         {checking && <p className="hint">checking your registration...</p>}
         {loginError && <p className="hint error">{loginError}</p>}
         {/* Distinct from the real "not registered" message below --
@@ -1028,7 +1273,7 @@ export default function TakeTest() {
               {questions.map((_, i) => {
                 const classes = [
                   i === currentIndex ? "current" : "",
-                  submission?.answers[i]?.length ? "answered" : "",
+                  submission && submittedAnswerFor(submission, i) ? "answered" : "",
                   marked.has(i) ? "marked" : "",
                 ]
                   .filter(Boolean)
@@ -1097,9 +1342,8 @@ export default function TakeTest() {
                 {marked.has(currentIndex) ? "Unmark" : "Mark for review"}
               </button>
               {(() => {
-                const saved = submission?.answers[currentIndex];
-                const dirty =
-                  !saved || !bytesEqual(new Uint8Array(saved), canonicalizeAnswerSafe(answers[currentIndex]));
+                const saved = submission ? submittedAnswerFor(submission, currentIndex) : null;
+                const dirty = !saved || !bytesEqual(saved, canonicalizeAnswerSafe(answers[currentIndex]));
                 return <Badge tone={dirty ? "warning" : "success"}>{dirty ? "unsaved changes" : "saved"}</Badge>;
               })()}
             </div>
@@ -1114,7 +1358,9 @@ export default function TakeTest() {
 
           <Modal open={showReviewModal} onClose={() => setShowReviewModal(false)} title="Review before you submit">
             {(() => {
-              const answeredCount = questions.filter((_, i) => submission?.answers[i]?.length).length;
+              const answeredCount = questions.filter(
+                (_, i) => submission && submittedAnswerFor(submission, i)
+              ).length;
               const unansweredCount = questions.length - answeredCount;
               return (
                 <>

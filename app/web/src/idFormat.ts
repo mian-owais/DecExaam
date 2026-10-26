@@ -13,10 +13,15 @@ export function idLabelForCountry(country: string): IdType {
 }
 
 /**
- * Strips everything but letters/digits and uppercases -- must stay
- * byte-identical to rollNumber.ts's normalizeCnic, since a student's ID
- * captured here is later fed into the exact same on-chain cnic_hash
- * computation when a teacher registers them for a specific test.
+ * Strips everything but letters/digits and uppercases.
+ *
+ * Nothing on-chain consumes this any more -- the `cnic_hash` field this
+ * once fed is gone, and registration is keyed on the roll number. It must
+ * still stay stable, because `api/_crypto.ts`'s `idLookupHash` normalizes
+ * through it before hashing: change the rules and every stored
+ * `id_number_hash` stops matching, which fails silently (duplicate IDs
+ * accepted, search-by-ID finding nobody) rather than erroring. See
+ * `idNormalization.property.test.ts`, which pins it.
  */
 export function normalizeId(raw: string): string {
   return raw.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");

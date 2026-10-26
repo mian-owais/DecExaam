@@ -77,3 +77,26 @@ export async function fetchCurrentStudent(): Promise<StudentProfile | null> {
   if (res.status === 401) return null;
   return asJson<StudentProfile>(res);
 }
+
+export type MyExamCode = { rollNumber: number; code: string };
+
+/**
+ * The signed-in student's own exam code for one test.
+ *
+ * Returns `null` when there isn't one to show -- not registered, not yet
+ * approved, or a seat whose code was never issued. All of those are
+ * "nothing to display here" to the caller, and the server deliberately
+ * does not distinguish not-yours from no-such-test so this cannot be used
+ * to probe which tests exist.
+ *
+ * Only covers students who joined through the self-service flow; a
+ * teacher-typed or CSV-imported student has no account and receives their
+ * code on the printed slip.
+ */
+export async function fetchMyExamCode(testPda: string): Promise<MyExamCode | null> {
+  const res = await fetch(`/api/students/exam-code?testPda=${encodeURIComponent(testPda)}`, {
+    credentials: "include",
+  });
+  if (!res.ok) return null;
+  return (await res.json()) as MyExamCode;
+}

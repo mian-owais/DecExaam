@@ -4,12 +4,20 @@ import { PublicKey } from "@solana/web3.js";
 import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
 import { useLog } from "../log";
 import { usePoll } from "../usePoll";
-import { describeError, programFor, readOnlyProgram, sendBatch, statusLabel } from "../solana";
+import {
+  assertBatchLanded,
+  connection,
+  describeError,
+  programFor,
+  sendBatch,
+  statusLabel,
+  submissionPda,
+} from "../solana";
 import type { TestSessionAccount } from "../hooks";
 import {
   listRegistrations,
+  listSubmissionOwners,
   rosterPda,
-  toHex,
   MAX_STUDENT_NAME_LEN,
   type StudentRegistrationAccount,
 } from "../rollNumber";
@@ -23,10 +31,14 @@ import {
   type RollLabelMap,
 } from "../rollLabels";
 import { parseRollInput } from "../rollLabels";
-import { STUDENT_FUND_LAMPORTS } from "../fundingConfig";
-import { estimateRegistrationCost } from "../rentEstimate";
+import { studentFundLamportsFor } from "../fundingConfig";
+import { decodeSession } from "../accountDecode";
+import { closeSession, removeStudent } from "../examInstructions";
+import { deleteExamCodes } from "../testListingApi";
+import { candidateSubmissionSize, estimateRegistrationCost } from "../rentEstimate";
 import { clearPendingBatch, loadPendingBatch, savePendingBatch, type PendingBatch } from "../pendingBatchStore";
 import { buildCsv, parseCsv } from "../csv";
+import { useEnsureTeacherSession } from "../teacherAuth";
 import { downloadBlob } from "../certificateImage";
 import EmptyState from "../components/EmptyState";
 import BatchProgressPanel from "../components/BatchProgressPanel";
@@ -122,12 +134,6 @@ function formatAgo(timestamp: number): string {
   return `${days} day${days === 1 ? "" : "s"} ago`;
 }
 
-/** Strips dashes from a CNIC as entered/uploaded, so what's stored and shown
- *  is always plain digits (e.g. "42101-1234567-1" -> "4210112345671"). */
-function stripCnicDashes(cnic: string): string {
-  return cnic.replace(/-/g, "");
-}
-
 /** The uploaded file's header row, if present -- either wording is accepted so a re-downloaded template always round-trips. */
 const NAME_HEADER_ALIASES = ["name", "student name"];
 
@@ -173,10 +179,10 @@ export default function RegisterStudents() {
   const { publicKey } = useWallet();
   const anchorWallet = useAnchorWallet();
   const { log } = useLog();
+  const ensureTeacherSession = useEnsureTeacherSession();
   const [busy, setBusy] = useState(false);
   const [students, setStudents] = useState<StudentEntry[]>([EMPTY_ENTRY]);
   const [roster, setRoster] = useState<StudentRegistrationAccount[]>([]);
-  const [localCnics, setLocalCnics] = useState<Record<number, string>>({});
   const [rollLabels, setRollLabels] = useState<RollLabelMap>({});
   const [progress, setProgress] = useState<RegisterProgress | null>(null);
   const [resumable, setResumable] = useState<PendingBatch | null>(null);
@@ -194,7 +200,11 @@ export default function RegisterStudents() {
     // still open at all.
     const [rosterResult, sessionResult, labelsResult] = await Promise.allSettled([
       listRegistrations(sessionPda),
-      readOnlyProgram.account.testSession.fetch(sessionPda),
+      // Read through decodeSession rather than `readOnlyProgram.account
+      // .testSession.fetch`, which would throw on an account it does not
+      // recognise and leave `session` null -- and `isRegistrationOpen(null)`
+      // is "open", so the page would look fine while knowing nothing.
+      connection.getAccountInfo(sessionPda).then((info) => (info ? decodeSession(info.data) : null)),
       fetchRollLabels(sessionPda),
     ]);
     if (rosterResult.status === "fulfilled") setRoster(rosterResult.value);
@@ -204,7 +214,7 @@ export default function RegisterStudents() {
     // isRegistrationOpen treats null as "open", so clobbering a known-Ended
     // status on a transient RPC blip would re-enable a button that can only
     // fail.
-    if (sessionResult.status === "fulfilled") {
+    if (sessionResult.status === "fulfilled" && sessionResult.value) {
       setSession(sessionResult.value as unknown as TestSessionAccount);
     }
   }, [sessionPda, log]);
@@ -249,13 +259,21 @@ export default function RegisterStudents() {
   // rows are added. The real transaction count comes from the packer at
   // send time; this is a preview so the cost isn't a surprise at the popup.
   const validEntries = students.filter((s) => s.name.trim());
+  // The registering wallet also pays each student's submission rent, so
+  // the preview includes it.
+  const previewFundPerStudent = studentFundLamportsFor({
+    questionCount: session?.questionCount,
+    durationSeconds: session?.durationSeconds.toNumber(),
+  });
   const costPreview =
     validEntries.length > 0
       ? {
           ...estimateRegistrationCost(
             validEntries.map((s) => s.name.trim().length),
-            STUDENT_FUND_LAMPORTS,
-            Math.ceil(validEntries.length / STUDENTS_PER_TX_ESTIMATE)
+            previewFundPerStudent,
+            Math.ceil(validEntries.length / STUDENTS_PER_TX_ESTIMATE),
+            0,
+            session ? candidateSubmissionSize(session.questionCount) : 0
           ),
           txCount: Math.ceil(validEntries.length / STUDENTS_PER_TX_ESTIMATE),
         }
@@ -290,7 +308,7 @@ export default function RegisterStudents() {
       setStudents((ss) => [...ss.filter((s) => s.name.trim() || s.roll.trim()), ...entries]);
       log(`loaded ${entries.length} student(s) from file -- review below, then click Register`);
       if (skipped.length > 0) {
-        log(`error: skipped ${skipped.length} row(s) missing a name/CNIC or over ${MAX_STUDENT_NAME_LEN} characters: ${skipped.join(", ")}`);
+        log(`error: skipped ${skipped.length} row(s) missing a name or over ${MAX_STUDENT_NAME_LEN} characters: ${skipped.join(", ")}`);
       }
     } catch (err) {
       log(`error: ${describeError(err)}`);
@@ -368,7 +386,10 @@ export default function RegisterStudents() {
           savePendingBatch(
             sessionPda,
             pending.map((c) => ({ name: c.name, roll: c.label ?? String(c.rollNumber ?? "") }))
-          )
+          ),
+        // Needed to store exam codes for a v2 test; cached for an hour, so
+        // normally no extra wallet prompt.
+        ensureTeacherSession
       );
 
       // Any typed roll label, for whoever ended up with a real roll number
@@ -408,7 +429,7 @@ export default function RegisterStudents() {
       const skippedNote = outcome.alreadyRegistered.length > 0 ? ` (${outcome.alreadyRegistered.length} already registered, skipped)` : "";
       const result = outcome.sendResult;
       if (outcome.missed.length === 0) {
-        const fundingSol = (STUDENT_FUND_LAMPORTS * outcome.landed.length) / 1_000_000_000;
+        const fundingSol = (outcome.fundedLamportsPerStudent * outcome.landed.length) / 1_000_000_000;
         log(
           `registered ${outcome.landed.length} student(s)${skippedNote} and funded their exam wallets with ` +
             `${fundingSol.toFixed(4)} SOL total, in ${result.chunkCount} transaction${result.chunkCount === 1 ? "" : "s"} ` +
@@ -435,6 +456,67 @@ export default function RegisterStudents() {
     }
   };
 
+  /**
+   * Builds the removal instruction for one student, for either layout.
+   *
+   * v2 needs the student's submission account as well, because
+   * `register_student` created both and `remove_student` closes
+   * both. `owners` is the roll -> candidate map read from chain
+   * (`listSubmissionOwners`), so no exam code is needed: a v2 pubkey
+   * derives from a secret this page does not hold. It is read once per
+   * removal action, not once per student.
+   *
+   * `submission` is passed explicitly even though Anchor could derive it:
+   * its seed is `submission.candidate`, which references the very account
+   * being resolved, so resolution quietly gives up.
+   */
+  const buildRemoveInstruction = async (
+    program: ReturnType<typeof programFor>,
+    r: StudentRegistrationAccount,
+    owners: Map<number, PublicKey>
+  ) => {
+    if (session === null) throw new Error("test not loaded");
+    const candidate = owners.get(r.rollNumber);
+    if (!candidate) {
+      throw new Error(
+        `roll number ${r.rollNumber} has no submission account on-chain, so it cannot be removed ` +
+          `through the normal path`
+      );
+    }
+    return removeStudent(program, {
+      authority: publicKey!,
+      rentPayer: session.rentPayer,
+      session: sessionPda,
+      rollNumber: r.rollNumber,
+      candidate,
+    });
+  };
+
+  /**
+   * Deletes the exam codes of seats that were just removed.
+   *
+   * Runs after the on-chain removal, not before. The other order risks a
+   * registered student with no code if the removal then fails -- someone
+   * who can never sit the exam. A stale code left behind by a failed
+   * delete is the lesser failure, and is reported rather than swallowed
+   * because it has a real consequence: roll numbers are reused after a
+   * roster is emptied, and the next occupant of that roll is handed the
+   * old code.
+   */
+  const forgetCodes = async (rollNumbers: number[]) => {
+    if (rollNumbers.length === 0) return;
+    try {
+      await ensureTeacherSession();
+      await deleteExamCodes(sessionPda.toBase58(), rollNumbers);
+    } catch (err) {
+      log(
+        `error: removed on-chain, but deleting the exam code(s) for roll ${rollNumbers.join(", ")} failed -- ` +
+          `${describeError(err)}. Re-register those rolls only after this is resolved, or the new student ` +
+          `inherits the previous holder's code.`
+      );
+    }
+  };
+
   const handleRemove = async (r: StudentRegistrationAccount) => {
     if (!anchorWallet || !publicKey) {
       log("error: connect a wallet first");
@@ -443,14 +525,11 @@ export default function RegisterStudents() {
     setBusy(true);
     try {
       const program = programFor(anchorWallet);
-      await program.methods
-        .removeStudent(r.rollNumber)
-        .accountsPartial({
-          testSession: sessionPda,
-          registration: rosterPda(sessionPda, r.rollNumber),
-        })
-        .rpc();
+      const owners = await listSubmissionOwners(sessionPda);
+      const ix = await buildRemoveInstruction(program, r, owners);
+      assertBatchLanded(await sendBatch(anchorWallet, [ix]), "removing the student");
       log(`removed roll number ${r.rollNumber} (${r.name})`);
+      await forgetCodes([r.rollNumber]);
       refresh();
     } catch (err) {
       log(`error: ${describeError(err)}`);
@@ -504,15 +583,14 @@ export default function RegisterStudents() {
     const targets = roster.filter((r) => selected.has(r.rollNumber));
     if (targets.length === 0) return;
 
-    // Emptying the roster resets `nextRollNumber` to 1, and a student's
-    // exam keypair is derived from (session, roll number) alone -- so the
-    // next person registered would inherit roll 1's existing submission,
-    // answers and all. Worth saying out loud before, not after.
+    // Emptying the roster resets `nextRollNumber` to 1, so roll numbers are
+    // reused. Each removal also deletes that seat's exam code, so the next
+    // student registered under the roll gets a fresh code and their own new
+    // submission. Worth saying out loud before, not after.
     const clearingRoster = targets.length === roster.length;
     const reuseWarning = clearingRoster
-      ? "\n\nThis empties the roster, so the next student you register gets roll number 1 again. " +
-        "Anything already submitted under these roll numbers stays on-chain and would be picked up by " +
-        "whoever is given that roll number next. If anyone has already sat this test, create a new test instead."
+      ? "\n\nThis empties the roster, so the next student you register gets roll number 1 again, " +
+        "with a new exam code. The removed students' slips stop working."
       : "";
 
     if (
@@ -528,17 +606,9 @@ export default function RegisterStudents() {
     setBusy(true);
     try {
       const program = programFor(anchorWallet);
-      const instructions = await Promise.all(
-        targets.map((r) =>
-          program.methods
-            .removeStudent(r.rollNumber)
-            .accountsPartial({
-              testSession: sessionPda,
-              registration: rosterPda(sessionPda, r.rollNumber),
-            })
-            .instruction()
-        )
-      );
+      // One chain read for the whole selection, not one per student.
+      const owners = await listSubmissionOwners(sessionPda);
+      const instructions = await Promise.all(targets.map((r) => buildRemoveInstruction(program, r, owners)));
 
       await sendBatch(anchorWallet, instructions);
 
@@ -549,6 +619,9 @@ export default function RegisterStudents() {
       const stillThere = new Set(after.map((r) => r.rollNumber));
       const kept = targets.filter((r) => stillThere.has(r.rollNumber));
       const removedCount = targets.length - kept.length;
+      // Only the seats the chain confirms are gone: a code for a student
+      // who is still registered must survive.
+      await forgetCodes(targets.filter((r) => !stillThere.has(r.rollNumber)).map((r) => r.rollNumber));
 
       if (removedCount > 0) log(`removed ${removedCount} student${removedCount === 1 ? "" : "s"}`);
       if (kept.length > 0) {
@@ -574,7 +647,7 @@ export default function RegisterStudents() {
     }
     if (
       !window.confirm(
-        "Close this test permanently? This can't be undone -- the test account is deleted and its rent refunded to you. Any registered students/submissions/certificates are left orphaned, not deleted."
+        "Close this test permanently? This can't be undone -- the test account is deleted and its rent refunded. This only works while no student is registered, so nothing is left orphaned."
       )
     ) {
       return;
@@ -582,7 +655,15 @@ export default function RegisterStudents() {
     setBusy(true);
     try {
       const program = programFor(anchorWallet);
-      await program.methods.closeSession().accounts({ testSession: sessionPda }).rpc();
+      // close_session refunds the recorded rent_payer and refuses once
+      // any student is registered (or the test has opened), so it can never
+      // leave orphaned accounts behind.
+      assertBatchLanded(
+        await sendBatch(anchorWallet, [
+          await closeSession(program, { authority: publicKey!, rentPayer: session!.rentPayer, session: sessionPda }),
+        ]),
+        "closing the test"
+      );
       log("test closed");
       navigate("/");
     } catch (err) {
@@ -627,7 +708,7 @@ export default function RegisterStudents() {
           </label>
         </div>
         <p className="hint">
-          Download the template, add one student's name and CNIC per row in a spreadsheet app, save, then upload it
+          Download the template, add one student's name per row (roll number optional) in a spreadsheet app, save, then upload it
           here -- rows load into the list below for a final check before you click Register. Roll number is
           optional and can be any mix of letters, digits, spaces and hyphens (e.g. "9A-07") -- leave it blank to
           have one assigned automatically.
@@ -701,6 +782,13 @@ export default function RegisterStudents() {
 
       <section className="card">
         <h2>Registered students ({roster.length})</h2>
+        {session !== null && roster.length > 0 && (
+          <p className="hint">
+            Each student needs their exam code to sit this test.{" "}
+            <Link to={`/session/${sessionPda.toBase58()}/slips`}>Print exam code slips</Link>
+            {" "}— also where a lost slip is reprinted.
+          </p>
+        )}
         {roster.length === 0 ? (
           <EmptyState icon="users" title="No students registered yet" description="Register students above, or share the registration link with them." />
         ) : (

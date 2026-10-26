@@ -1,17 +1,16 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { PublicKey } from "@solana/web3.js";
-import Badge from "../components/Badge";
 import { KeyValueList, KeyValueRow } from "../components/KeyValue";
 import CopyableMono from "../components/CopyableMono";
 import { DEFAULT_PASS_PERCENT, formatExamDateTime, gradeFor } from "../grading";
 import { useLog } from "../log";
-import { describeError, certificatePda, readOnlyProgram } from "../solana";
-import { deriveStudentKeypair, fetchRegistration, listRegistrations, type StudentRegistrationAccount } from "../rollNumber";
+import { connection as rpcConnection, describeError, PROGRAM_ID } from "../solana";
+import { decodeSession } from "../accountDecode";
+import { lookupCertificate } from "../examCertificates";
+import { fetchRegistration, type StudentRegistrationAccount } from "../rollNumber";
 import {
   downloadBlob,
-  embedCertificatePda,
-  extractCertificatePda,
   renderCertificateJpeg,
   renderCertificatePng,
   type CertificateImageData,
@@ -19,7 +18,7 @@ import {
 import { fetchCreatorBrand, type CreatorBrand } from "../creatorApi";
 import { brandLogoUrl } from "../brandLogo";
 import { cached } from "../chainCache";
-import type { CertificateAccount } from "../hooks";
+import type { CertificateData } from "../hooks";
 import { displayRoll, fetchRollLabels, resolveRollInput, type RollLabelMap } from "../rollLabels";
 import { qrMatrix, qrSvgPath, qrViewBoxSize } from "../qrCode";
 import { buildCertificateVerifyUrl, parseCertificateLink } from "../certificateLink";
@@ -38,22 +37,23 @@ const QrScanner = lazy(() => import("../components/QrScanner"));
  * passing certificateLink.ts's base58 and roll-label alphabets. Nothing
  * else from a scanned payload is ever shown.
  */
-/** Refused before extractCertificatePda, which buffers the whole file. Matches questionImage.ts's own input cap. */
+/** Refused before decoding, which buffers the whole file. Matches questionImage.ts's own input cap. */
 const MAX_VERIFY_FILE_BYTES = 20 * 1024 * 1024;
+
+/** A proven result, with the identifiers a verifier compares. */
+type VerifiedCertificate = CertificateData & { testSession: PublicKey; candidate: PublicKey };
 
 type VerifyState =
   | { status: "idle" }
   | { status: "checking" }
   | { status: "unreadable" }
-  | { status: "invalid-pda" }
-  | { status: "not-found"; pdaText: string }
   | { status: "qr-not-decexam" }
   | { status: "roll-unknown"; roll: string }
   | { status: "no-certificate"; roll: string; registered: boolean }
   | { status: "resolve-failed" }
   | {
       status: "verified";
-      certificate: CertificateAccount;
+      certificate: VerifiedCertificate;
       resolvedName: string | null;
       resolvedRoll: number | null;
       resolvedDisplayRoll: string | null;
@@ -80,7 +80,9 @@ export default function CertificatePage() {
   const [resolving, setResolving] = useState(false);
   const [registration, setRegistration] = useState<StudentRegistrationAccount | null>(null);
   const [candidatePubkey, setCandidatePubkey] = useState<PublicKey | null>(null);
-  const [certificate, setCertificate] = useState<CertificateAccount | null>(null);
+  // A "certificate" is not an account: it is a leaf proven against the root
+  // the session published (examCertificates.ts).
+  const [certificate, setCertificate] = useState<CertificateData | null>(null);
   const [testName, setTestName] = useState<string | null>(null);
   const [creatorWallet, setCreatorWallet] = useState<string | null>(null);
   const [checked, setChecked] = useState(false);
@@ -106,19 +108,26 @@ export default function CertificatePage() {
     setChecked(false);
     if (!sessionPda || rollNumber === null) return;
     setResolving(true);
-    Promise.all([deriveStudentKeypair(sessionPda, rollNumber), fetchRegistration(sessionPda, rollNumber)])
-      .then(async ([kp, reg]) => {
-        setCandidatePubkey(kp.publicKey);
-        setRegistration(reg);
-        if (!reg) return;
-        try {
-          const acc = await readOnlyProgram.account.certificate.fetch(certificatePda(sessionPda, kp.publicKey));
-          setCertificate(acc as unknown as CertificateAccount);
-        } catch {
-          setCertificate(null);
-        } finally {
-          setChecked(true);
+
+    lookupCertificate(rpcConnection, PROGRAM_ID, sessionPda, rollNumber)
+      .then(async (found) => {
+        if (found.kind === "unavailable") {
+          // The exam can't be read at all: neither "no such certificate"
+          // nor "not registered".
+        } else if (found.kind === "ok") {
+          // Rendered from the PROVEN leaf. `issuedAt` is when the root was
+          // published, the only wall-clock moment a session records for
+          // its results.
+          setCandidatePubkey(found.candidate);
+          setRegistration({ testSession: sessionPda, rollNumber: found.rollNumber, name: found.name });
+          setCertificate({ score: found.score, questionCount: found.questionCount, issuedAt: found.issuedAt });
+        } else if (found.kind === "not-published") {
+          // Nothing to certify yet, but the student may well be registered.
+          setRegistration(await fetchRegistration(sessionPda, rollNumber));
         }
+        // "no-such-roll": no registration and no certificate, which the page
+        // already renders as "not registered".
+        setChecked(true);
       })
       .catch((err) => log(`error: ${describeError(err)}`))
       .finally(() => setResolving(false));
@@ -127,22 +136,20 @@ export default function CertificatePage() {
   /**
    * The exam's name, for the certificate to say what it certifies.
    *
-   * `Certificate` deliberately carries no name of its own -- it stores
-   * only the session pubkey -- so this is a separate read of the
-   * `TestSession`. Keyed on the session alone, not the roll number, so
-   * switching candidates doesn't re-fetch it, and failure is silent: a
-   * session closed with `close_session` no longer has an account, while
-   * its certificates stay valid and verifiable, and one of those must
-   * still render.
+   * Read from the session account. Keyed on the session alone, not the
+   * roll number, so switching candidates doesn't re-fetch it, and failure
+   * is silent: the certificate renders without it.
    */
   useEffect(() => {
     setTestName(null);
     setCreatorWallet(null);
     if (!sessionPda) return;
     let cancelled = false;
-    readOnlyProgram.account.testSession
-      .fetch(sessionPda)
-      .then((acc) => {
+    rpcConnection
+      .getAccountInfo(sessionPda)
+      .then((info) => {
+        const acc = info ? decodeSession(info.data) : null;
+        if (!acc) throw new Error("session unreadable");
         const typed = acc as unknown as { name?: string; authority?: PublicKey };
         const name = typed.name?.trim();
         if (!cancelled && name) setTestName(name);
@@ -232,135 +239,23 @@ export default function CertificatePage() {
         questionCount: certificate.questionCount,
         sessionPda: sessionPda.toBase58(),
         candidatePda: candidatePubkey.toBase58(),
-        issuedAt: new Date(certificate.issuedAt.toNumber() * 1000),
+        issuedAt: new Date(certificate.issuedAt * 1000),
         brandName: resolvedBrand?.brandName,
         brandLogoUrl: brandLogoUrl(resolvedBrand?.brandLogoUri),
         grade,
         verifyUrl,
       };
       const blob = format === "png" ? await renderCertificatePng(data) : await renderCertificateJpeg(data);
-      const embedded = await embedCertificatePda(blob, certificatePda(sessionPda, candidatePubkey).toBase58());
+      // Nothing is embedded in the file: the QR's session+roll link is the
+      // way back to a proof.
       const safeName = registration.name.trim().replace(/[^a-z0-9]+/gi, "-").toLowerCase() || "certificate";
       const ext = format === "png" ? "png" : "jpg";
-      downloadBlob(embedded, `decexam-certificate-${safeName}-roll${registration.rollNumber}.${ext}`);
+      downloadBlob(blob, `decexam-certificate-${safeName}-roll${registration.rollNumber}.${ext}`);
     } catch (err) {
       log(`error: ${describeError(err)}`);
     } finally {
       setDownloading(null);
     }
-  };
-
-  /**
-   * Everything after "we have a certificate address": fetch it, then
-   * best-effort enrich it with a name, test and brand. Shared by all
-   * three ways in -- an embedded address in a downloaded file, a QR
-   * decoded from a photo, and a live camera scan -- so a certificate
-   * verifies identically however it arrived.
-   */
-  const verifyCertificateAddress = async (certPda: PublicKey, pdaText: string, rollHint?: number) => {
-    let cert: CertificateAccount;
-    try {
-      cert = (await readOnlyProgram.account.certificate.fetch(certPda)) as unknown as CertificateAccount;
-    } catch (err) {
-      // Anchor throws a plain Error for a genuinely absent account, which
-      // is a real answer ("no such certificate"), while an RPC or network
-      // failure means we simply don't know. Same discrimination as
-      // rollNumber.ts's fetchRegistrationOrThrow -- without it, an
-      // offline phone confidently reports a valid certificate as forged.
-      if (err instanceof Error && /does not exist/i.test(err.message)) {
-        setVerify({ status: "not-found", pdaText });
-      } else {
-        setVerify({ status: "resolve-failed" });
-      }
-      return;
-    }
-
-      // Best-effort: re-derive every registered student's identity for this
-      // certificate's session and see which one matches the certificate's
-      // candidate pubkey, so the result can show a name instead of just a
-      // pubkey -- this is the same derivation used everywhere else in the
-      // app, so a match here is as strong a proof of identity as the
-      // roll-number flow itself.
-      let resolvedName: string | null = null;
-      let resolvedRoll: number | null = null;
-      // The exam's name, so a verified certificate says what it is for
-      // rather than only which pubkey it belongs to. Same best-effort
-      // treatment as the roster lookup below: a closed session has no
-      // account left, and verification does not depend on it.
-      let resolvedTestName: string | null = null;
-      // The creator's brand name, resolved the same way handleDownload's
-      // wallet-keyed lookup works -- but this session's TestSession fetch
-      // is already inside its own try/catch below, so the wallet is
-      // captured into a local rather than component state (this path
-      // doesn't reuse the normal path's effects at all).
-      let resolvedAuthority: PublicKey | null = null;
-      try {
-        const session = await readOnlyProgram.account.testSession.fetch(cert.testSession);
-        const typed = session as unknown as { name?: string; authority?: PublicKey };
-        resolvedTestName = typed.name?.trim() || null;
-        resolvedAuthority = typed.authority ?? null;
-      } catch {
-        // Session closed or unreadable -- verification still stands.
-      }
-      let resolvedDisplayRoll: string | null = null;
-      try {
-        // This certificate's own session, not necessarily the one this page
-        // was opened for -- "verify" accepts any certificate from any test,
-        // so its roll labels have to be fetched fresh here rather than
-        // reused from the page-level `rollLabelMap` state.
-        const labels = await fetchRollLabels(cert.testSession).catch(() => ({}) as RollLabelMap);
-        if (rollHint !== undefined) {
-          // The QR already told us the roll, so confirm that one rather
-          // than deriving a keypair for every student on the roster --
-          // that scan is ~150 SHA-256 + ed25519 derivations for a class
-          // of 150, and it runs while someone stares at "Checking...".
-          const kp = await deriveStudentKeypair(cert.testSession, rollHint);
-          if (kp.publicKey.equals(cert.candidate)) {
-            const entry = await fetchRegistration(cert.testSession, rollHint);
-            resolvedName = entry?.name ?? null;
-            resolvedRoll = rollHint;
-            resolvedDisplayRoll = displayRoll(rollHint, labels);
-          }
-        }
-        if (resolvedRoll === null) {
-          const roster = await listRegistrations(cert.testSession);
-          for (const entry of roster) {
-            const kp = await deriveStudentKeypair(cert.testSession, entry.rollNumber);
-            if (kp.publicKey.equals(cert.candidate)) {
-              resolvedName = entry.name;
-              resolvedRoll = entry.rollNumber;
-              resolvedDisplayRoll = displayRoll(entry.rollNumber, labels);
-              break;
-            }
-          }
-        }
-      } catch {
-        // Roster resolution is a bonus, not required for verification itself.
-      }
-
-      // Its own try/catch, deliberately separate from the two above: a
-      // brand-lookup failure must never downgrade a certificate that has
-      // otherwise genuinely verified against the chain.
-      let resolvedBrandName: string | null = null;
-      if (resolvedAuthority) {
-        try {
-          const wallet = resolvedAuthority.toBase58();
-          const brand = await cached(`creator-brand:${wallet}`, 5 * 60_000, () => fetchCreatorBrand(wallet));
-          resolvedBrandName = brand.brandName;
-        } catch {
-          // No brand, or the lookup failed -- verification still stands.
-        }
-      }
-
-      setVerify({
-        status: "verified",
-        certificate: cert,
-        resolvedName,
-        resolvedRoll,
-        resolvedDisplayRoll,
-        resolvedTestName,
-        resolvedBrandName,
-      });
   };
 
   /**
@@ -404,20 +299,52 @@ export default function CertificatePage() {
         return;
       }
 
-      const kp = await deriveStudentKeypair(linkSession, roll);
-      const certAddress = certificatePda(linkSession, kp.publicKey);
-      const registration = await fetchRegistration(linkSession, roll);
-      try {
-        await readOnlyProgram.account.certificate.fetch(certAddress);
-      } catch (err) {
-        if (err instanceof Error && /does not exist/i.test(err.message)) {
-          setVerify({ status: "no-certificate", roll: link.roll, registered: !!registration });
-          return;
-        }
+      // A printed certificate's QR is the ONLY way back to its proof
+      // (nothing is embedded in the file).
+      const v2 = await lookupCertificate(rpcConnection, PROGRAM_ID, linkSession, roll);
+      if (v2.kind === "unavailable") {
         setVerify({ status: "resolve-failed" });
         return;
       }
-      await verifyCertificateAddress(certAddress, certAddress.toBase58(), roll);
+      if (v2.kind === "not-published") {
+        const reg = await fetchRegistration(linkSession, roll);
+        setVerify({ status: "no-certificate", roll: link.roll, registered: !!reg });
+        return;
+      }
+      if (v2.kind === "no-such-roll") {
+        setVerify({ status: "roll-unknown", roll: link.roll });
+        return;
+      }
+      if (v2.kind === "ok") {
+        // A roll label and the creator's brand are a bonus, never a precondition, so a
+        // failure in either must not downgrade a certificate that has
+        // genuinely verified against the chain.
+        const labels = await fetchRollLabels(linkSession).catch(() => ({}) as RollLabelMap);
+        let resolvedBrandName: string | null = null;
+        try {
+          const wallet = v2.authority.toBase58();
+          const brand = await cached(`creator-brand:${wallet}`, 5 * 60_000, () => fetchCreatorBrand(wallet));
+          resolvedBrandName = brand.brandName;
+        } catch {
+          // No brand, or the lookup failed -- verification still stands.
+        }
+        setVerify({
+          status: "verified",
+          certificate: {
+            testSession: linkSession,
+            candidate: v2.candidate,
+            score: v2.score,
+            questionCount: v2.questionCount,
+            issuedAt: v2.issuedAt,
+          },
+          resolvedName: v2.name,
+          resolvedRoll: v2.rollNumber,
+          resolvedDisplayRoll: displayRoll(v2.rollNumber, labels),
+          resolvedTestName: v2.testName,
+          resolvedBrandName,
+        });
+        return;
+      }
     } catch (err) {
       log(`error: ${describeError(err)}`);
       setVerify({ status: "resolve-failed" });
@@ -425,36 +352,17 @@ export default function CertificatePage() {
   };
 
   /**
-   * One control for both kinds of image.
-   *
-   * A pristine download carries its certificate address spliced into the
-   * file's bytes. A photo, scan or photocopy of a printout does not --
-   * printing strips it -- so the QR is the fallback, and the only reason
-   * a printed certificate is verifiable at all.
+   * Verifies a certificate image by its QR code. A photo, scan or
+   * photocopy of a printout carries the QR, which links back to the proof.
    */
   const handleVerifyFile = async (file: File) => {
     setVerify({ status: "checking" });
     try {
-      // Checked before extractCertificatePda, which buffers the whole
-      // file into memory.
+      // Checked before decoding, which buffers the whole file into memory.
       if (file.size > MAX_VERIFY_FILE_BYTES) {
         setVerify({ status: "unreadable" });
         return;
       }
-
-      const pdaText = await extractCertificatePda(file);
-      if (pdaText) {
-        let certPda: PublicKey;
-        try {
-          certPda = new PublicKey(pdaText);
-        } catch {
-          setVerify({ status: "invalid-pda" });
-          return;
-        }
-        await verifyCertificateAddress(certPda, pdaText);
-        return;
-      }
-
       const payload = await decodeQrFromImage(file);
       if (!payload) {
         setVerify({ status: "unreadable" });
@@ -518,8 +426,8 @@ export default function CertificatePage() {
         <section className="card">
           <p>
             No certificate has been issued yet for {registration.name} (Roll No.{" "}
-            {displayRoll(registration.rollNumber, rollLabelMap)}) -- ask the authority to issue it from the
-            dashboard once this submission is scored.
+            {displayRoll(registration.rollNumber, rollLabelMap)}) -- results haven't been published yet. Ask the
+            authority to finalize them from the dashboard.
           </p>
         </section>
       )}
@@ -603,7 +511,7 @@ export default function CertificatePage() {
                   {/* toLocaleString() gave "9/4/2026, 12:19:15 PM": ambiguous
                       day/month outside the US, and second-precision nobody
                       needs on a certificate. */}
-                  <KeyValueRow label="Issued">{formatExamDateTime(certificate.issuedAt.toNumber())}</KeyValueRow>
+                  <KeyValueRow label="Issued">{formatExamDateTime(certificate.issuedAt)}</KeyValueRow>
                 </KeyValueList>
               </div>
               {qr && verifyUrl && (
@@ -634,7 +542,7 @@ export default function CertificatePage() {
                 <hr />
                 <span className="certificate-signature-caption">Date of Issue</span>
                 <span className="certificate-signature-value">
-                  {formatExamDateTime(certificate.issuedAt.toNumber())}
+                  {formatExamDateTime(certificate.issuedAt)}
                 </span>
               </div>
             </div>
@@ -698,7 +606,7 @@ export default function CertificatePage() {
         )}
         {verify.status === "unreadable" && (
           <p className="hint error" style={{ marginTop: 12 }}>
-            Couldn't read this image -- it carries no embedded verification data, and no QR code we could decode.
+            Couldn't read this image -- no QR code we could decode.
             If it's a photo of a printed certificate, try a sharper, straight-on shot with the whole QR square in
             frame.
           </p>
@@ -725,23 +633,6 @@ export default function CertificatePage() {
             Couldn't reach the chain to check this certificate. Check your connection and try again.
           </p>
         )}
-        {verify.status === "invalid-pda" && (
-          <p className="hint error" style={{ marginTop: 12 }}>
-            The embedded data in this file isn't a valid Solana address.
-          </p>
-        )}
-        {verify.status === "not-found" && (
-          <div className="verify-hero verify-hero-bad" style={{ marginTop: 12 }}>
-            <span className="verify-hero-icon">✗</span>
-            <div>
-              <p className="verify-hero-title">Not found on-chain</p>
-              <p className="hint" style={{ margin: 0 }}>
-                No certificate account exists at <span className="mono">{verify.pdaText}</span> -- this file may
-                have been altered, forged, or issued on a different cluster.
-              </p>
-            </div>
-          </div>
-        )}
         {verify.status === "verified" && (
           <div style={{ marginTop: 12 }}>
             <div className="verify-hero verify-hero-ok">
@@ -749,7 +640,7 @@ export default function CertificatePage() {
               <div>
                 <p className="verify-hero-title">Verified</p>
                 <p className="hint" style={{ margin: 0 }}>
-                  This certificate account exists on-chain with exactly this data.
+                  This result is part of the root published on-chain, and is exactly this data.
                 </p>
               </div>
             </div>
@@ -773,7 +664,7 @@ export default function CertificatePage() {
                 <CopyableMono value={verify.certificate.candidate.toBase58()} />
               </KeyValueRow>
               <KeyValueRow label="Issued">
-                {formatExamDateTime(verify.certificate.issuedAt.toNumber())}
+                {formatExamDateTime(verify.certificate.issuedAt)}
               </KeyValueRow>
             </KeyValueList>
           </div>

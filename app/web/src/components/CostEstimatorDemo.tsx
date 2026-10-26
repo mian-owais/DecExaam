@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { LAMPORTS_PER_SOL } from "@solana/web3.js";
-import { estimateSessionCost, refreshRentParams } from "../rentEstimate";
+import { estimateSessionCost, refreshRentParams, studentFundingLamports } from "../rentEstimate";
 import { RPC_URL } from "../rpcConfig";
-import { STUDENT_FUND_LAMPORTS } from "../fundingConfig";
+import { studentFundLamportsFor } from "../fundingConfig";
 import { MAX_QUESTIONS } from "../questionTypes";
 
 // Mirrors MAX_SIGNERS in programs/decexam/src/state.rs -- not exported
@@ -54,16 +54,13 @@ function formatUsd(usd: number): string {
  * before, and no amount of agreement with the Rust would have caught
  * that.
  *
- * Two things come back to the creator, not one: `creatorSol` (the session +
- * roster accounts) is reclaimed via `close_session`/`remove_student`, and
- * each student's *funded wallet* (STUDENT_FUND_LAMPORTS, transferred at
- * registration to cover that student's own CandidateSubmission rent + tx
- * fees) has its unspent remainder swept back automatically once they submit
- * (studentIdentity.ts's sweepUnusedFunds) -- STUDENT_FUND_LAMPORTS is sized
- * with headroom above the worst-case rent+fees a student can actually incur
- * (see fundingConfig.ts), so there's always something left to sweep back.
- * What's genuinely gone for good is just the rent a submission actually
- * consumes (`perStudentSol`) and the illustrative per-student fee below it.
+ * Almost everything comes back. The test account's own rent is the one
+ * permanent cost (`creatorPermanentSol`). Each student's registration and
+ * submission rent is paid by the creator but refunded by `close_candidate`
+ * after the dispute window, and the unspent remainder of each student's
+ * funded wallet is swept back automatically once they submit
+ * (studentIdentity.ts's sweepUnusedFunds). Funding a student covers
+ * transaction fees only, since the submission is created at registration.
  */
 export default function CostEstimatorDemo() {
   const [questionCount, setQuestionCount] = useState(30);
@@ -87,23 +84,28 @@ export default function CostEstimatorDemo() {
   const est = estimateSessionCost({
     numSigners,
     questionCount,
-    answerByteCap: 1, // mcq/trueFalse -- DecExam's only question types -- are always exactly 1 byte
     nameLen: 40,
     registeredStudents: students,
   });
 
   // Two different quantities, and conflating them is what went wrong
   // here before: the creator pays ALL of creatorSol up front, but only
-  // creatorRefundableSol ever comes back. The difference is certificate
-  // rent, which no instruction can close -- close_session says plainly
-  // that it orphans certificates rather than cascading into them.
+  // creatorRefundableSol comes back. The difference is the test account's
+  // own rent.
   const creatorRentSol = est.creatorSol;
   const sessionRefundSol = est.creatorRefundableSol;
-  const certificateLockedSol = est.creatorPermanentSol;
-  const studentFundSol = (STUDENT_FUND_LAMPORTS / LAMPORTS_PER_SOL) * students;
+  const permanentRentSol = est.creatorPermanentSol;
+  const fundPerStudent = studentFundLamportsFor({ questionCount });
+  const studentFundSol = (fundPerStudent / LAMPORTS_PER_SOL) * students;
+  // What a student actually spends on fees (a typical hour-long paper, no
+  // safety margin) -- the rest of their funding is swept back.
+  const spentPerStudent = studentFundingLamports({
+    questionCount,
+    durationSeconds: 3600,
+    safetyMultiplier: 1,
+  }).feeLamports;
   const upfrontSol = creatorRentSol + studentFundSol;
-  const studentRentSol = est.perStudentSol * students;
-  const studentSweepbackSol = Math.max(0, studentFundSol - studentRentSol);
+  const studentSweepbackSol = Math.max(0, (fundPerStudent - spentPerStudent) / LAMPORTS_PER_SOL) * students;
   const feeUsd = students * DECEXAM_FEE_USD_PER_STUDENT;
 
   const upfrontUsd = solToUsd(upfrontSol) + feeUsd;
@@ -149,7 +151,7 @@ export default function CostEstimatorDemo() {
 
       <div className="landing-cost-results">
         <div className="landing-cost-row">
-          <span>Test + roster rent + student wallets funded (×{students})</span>
+          <span>Test + student rent + student wallets funded (×{students})</span>
           <span className="landing-cost-value">
             {formatSol(upfrontSol)} <span className="landing-cost-usd">{formatUsd(solToUsd(upfrontSol))}</span>
           </span>
@@ -167,7 +169,7 @@ export default function CostEstimatorDemo() {
           </span>
         </div>
         <div className="landing-cost-row landing-cost-subtract">
-          <span>− Refundable (test + roster rent, unused student funds)</span>
+          <span>− Refundable (student rent, unused student funds)</span>
           <span className="landing-cost-value">
             −{formatSol(usdToSol(refundableUsd))}{" "}
             <span className="landing-cost-usd">−{formatUsd(refundableUsd)}</span>
@@ -180,11 +182,11 @@ export default function CostEstimatorDemo() {
           </span>
         </div>
       </div>
-      {certificateLockedSol > 0 && (
+      {permanentRentSol > 0 && (
         <p className="landing-cost-note">
-          Net cost is mostly rent that cannot be reclaimed: {formatSol(certificateLockedSol)} of certificate
-          rent (one per student, issued on chain and never closed) plus the rent each submission consumes.
-          Everything else &mdash; the test account, the roster, and unused student funds &mdash; comes back.
+          Net cost is mostly rent that cannot be reclaimed: {formatSol(permanentRentSol)} for the test account
+          itself, plus the network fees students spend sitting the exam. Everything else &mdash; each
+          student&rsquo;s registration and submission rent, and unused student funds &mdash; comes back.
         </p>
       )}
     </div>

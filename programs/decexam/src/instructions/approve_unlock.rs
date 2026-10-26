@@ -3,32 +3,35 @@ use anchor_lang::prelude::*;
 use crate::errors::DecExamError;
 use crate::state::*;
 
-/// Any authorized signer (exam board / auditor / host institution) calls
-/// this to register their approval of the unlock. Once enough signers have
-/// approved (>= threshold) AND the scheduled start time has passed, anyone
-/// can call `unlock_session` to actually flip the session open.
+/// A listed signer approves unlocking. v1 pushed the signer's pubkey onto
+/// a `Vec<Pubkey>` sized for `MAX_SIGNERS`; v2 sets their bit, which is
+/// the same information in one byte instead of 164.
 pub fn handler(ctx: Context<ApproveUnlock>) -> Result<()> {
+    let signer = ctx.accounts.signer.key();
     let test_session = &mut ctx.accounts.test_session;
-    let signer_key = ctx.accounts.signer.key();
 
     require!(!test_session.is_unlocked, DecExamError::AlreadyUnlocked);
+
+    let index = test_session
+        .signers
+        .iter()
+        .position(|s| *s == signer)
+        .ok_or(DecExamError::UnauthorizedSigner)?;
+
+    let bit = 1u8 << index;
     require!(
-        test_session.signers.contains(&signer_key),
-        DecExamError::UnauthorizedSigner
-    );
-    require!(
-        !test_session.approvals.contains(&signer_key),
+        test_session.approval_bitmap & bit == 0,
         DecExamError::AlreadyApproved
     );
+    test_session.approval_bitmap |= bit;
 
-    test_session.approvals.push(signer_key);
     Ok(())
 }
 
 #[derive(Accounts)]
 pub struct ApproveUnlock<'info> {
-    pub signer: Signer<'info>,
-
     #[account(mut)]
     pub test_session: Account<'info, TestSession>,
+
+    pub signer: Signer<'info>,
 }

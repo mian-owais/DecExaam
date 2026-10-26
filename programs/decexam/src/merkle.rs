@@ -7,7 +7,7 @@
 //! permanently unrecoverable rent per hundred students disappears.
 //!
 //! The tree is built by the program, never submitted by the authority.
-//! `score_submission_v2` appends each leaf as it computes the score, so
+//! `score_submission` appends each leaf as it computes the score, so
 //! the root covers exactly the scores the program produced. An authority
 //! that could hand in a finished root could hand in a different one.
 //!
@@ -28,7 +28,7 @@ pub const TREE_DEPTH: usize = 16;
 /// carry all the way past the top has nowhere to put its node -- the
 /// same off-by-one the Ethereum deposit contract caps at
 /// `2**DEPTH - 1`. It lands exactly on `u16::MAX`, which is also what
-/// `TestSessionV2.results_count` can hold, so the two limits agree.
+/// `TestSession.results_count` can hold, so the two limits agree.
 pub const MAX_LEAVES: u32 = (1 << TREE_DEPTH) - 1;
 
 /// Domain bytes. Without them a 64-byte leaf preimage could be presented

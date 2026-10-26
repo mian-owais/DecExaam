@@ -30,7 +30,7 @@ export type StudentTransaction = {
   postBalance: number;
   /**
    * The end-of-exam sweep back to the creator (studentIdentity.ts's
-   * `sweepUnusedFunds`), or the creator's later `reclaimNoShowFunds`.
+   * `sweepUnusedFunds`).
    * Excluded from the drawdown: it returns the remainder and would
    * otherwise read as the student's largest "spend".
    */

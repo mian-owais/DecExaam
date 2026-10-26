@@ -57,7 +57,7 @@ pub struct PublishResults<'info> {
     pub rent_payer: SystemAccount<'info>,
 
     #[account(mut)]
-    pub test_session: Account<'info, TestSessionV2>,
+    pub test_session: Account<'info, TestSession>,
 
     #[account(
         mut,

@@ -24,8 +24,6 @@ pub enum DecExamError {
     ExamWindowStillOpen,
     #[msg("Submitted question index is out of range for this test")]
     WrongQuestionIndex,
-    #[msg("Answer exceeds the maximum allowed length")]
-    AnswerTooLong,
     #[msg("This submission is already locked; no further answers can be submitted")]
     SubmissionLocked,
     #[msg("This submission has already been locked")]
@@ -48,8 +46,6 @@ pub enum DecExamError {
     NameTooLong,
     #[msg("Session name exceeds the maximum allowed length")]
     SessionNameTooLong,
-    #[msg("Submission must be scored before a certificate can be issued")]
-    NotScored,
     #[msg("Session must be unlocked before the content key can be revealed")]
     ContentKeyNotUnlocked,
     #[msg("Content key has already been revealed")]
@@ -58,8 +54,6 @@ pub enum DecExamError {
     ContentKeyMismatch,
     #[msg("Not enough signer approvals yet to reveal the answer key")]
     RevealApprovalsNotMet,
-    #[msg("Answer byte cap must be between 1 and the program maximum")]
-    InvalidAnswerByteCap,
 
     #[msg("Exam duration must be positive and fit a u16 of seconds")]
     InvalidDuration,
@@ -87,4 +81,12 @@ pub enum DecExamError {
 
     #[msg("The dispute window has not closed yet")]
     DisputeWindowOpen,
+
+    /// Approvals are recorded as a bitmap indexed by position in
+    /// `signers`, and resolution takes the *first* match, so a repeated
+    /// pubkey can only ever set one bit. A duplicate therefore makes the
+    /// threshold unreachable and permanently bricks the session rather
+    /// than weakening it -- refused at init, where it is still fixable.
+    #[msg("The signer set contains a duplicate pubkey")]
+    DuplicateSigner,
 }

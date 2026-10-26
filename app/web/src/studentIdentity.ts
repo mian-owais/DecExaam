@@ -8,15 +8,14 @@ import {
   sendAndConfirmTransaction,
 } from "@solana/web3.js";
 import type { Decexam } from "./idl/decexam";
-import { airdrop, connection, describeError, programFor, sendBatch, PRIORITY_FLOOR_STUDENT, type SigningWallet } from "./solana";
+import { airdrop, connection, programFor, PRIORITY_FLOOR_STUDENT, type SigningWallet } from "./solana";
 import { COMMITMENT, IS_LOCALNET } from "./rpcConfig";
 import { STUDENT_ALREADY_FUNDED_THRESHOLD } from "./fundingConfig";
-import { deriveStudentKeypair } from "./rollNumber";
 
 /**
  * Students never touch a wallet extension. Their identity is a keypair
- * deterministically derived from their roll number (see `rollNumber.ts`),
- * auto-funded, signing silently -- no popups.
+ * deterministically derived from their exam code (see `studentKeypair.ts`),
+ * funded at registration, signing silently -- no popups.
  */
 export class KeypairWallet implements SigningWallet {
   constructor(private readonly keypair: Keypair) {}
@@ -119,54 +118,4 @@ export async function sweepUnusedFunds(kp: Keypair, fundedBy: PublicKey): Promis
   } catch {
     // Best-effort cleanup -- swallow and move on.
   }
-}
-
-/**
- * Recovers a no-show's unused funding: a student who was registered (and
- * therefore funded, per `registerStudent`'s combined register+fund
- * instruction) but never actually sat the exam, so `sweepUnusedFunds`
- * above -- which only ever runs from inside that student's own browser,
- * right after *they* submit -- never had a chance to fire. Their derived
- * exam wallet just sits there holding the full `STUDENT_FUND_LAMPORTS`
- * indefinitely.
- *
- * The creator can trigger this directly because the student's keypair
- * needs no secret to reconstruct: `deriveStudentKeypair` is a pure
- * function of the public session address and roll number (see its own
- * security note in rollNumber.ts). Recovering these funds is exactly the
- * same operation as the self-sweep, just initiated by the creator for a
- * roll number instead of by the student for themselves -- it signs with
- * the derived keypair itself, so it never touches or needs the creator's
- * connected wallet.
- *
- * Routed through `sendBatch` (not a bare `sendAndConfirmTransaction`, the
- * self-sweep's approach above) for the same reason every other transfer in
- * this app now is: real confirmation with rebroadcast on a stall, rather
- * than a single send that can silently vanish.
- *
- * Returns the lamports actually recovered (0 if there was nothing worth
- * moving) -- deliberately NOT best-effort/silent like the self-sweep,
- * since this is a creator-initiated action with a result they need to see,
- * not a background cleanup step riding along on something else.
- */
-export async function reclaimNoShowFunds(
-  sessionPda: PublicKey,
-  rollNumber: number,
-  refundTo: PublicKey
-): Promise<number> {
-  const kp = await deriveStudentKeypair(sessionPda, rollNumber);
-  const balance = await connection.getBalance(kp.publicKey);
-  const recoverable = balance - SWEEP_TX_FEE_LAMPORTS;
-  if (recoverable <= 0) return 0;
-
-  const ix = SystemProgram.transfer({ fromPubkey: kp.publicKey, toPubkey: refundTo, lamports: recoverable });
-  // No priority fee: a lone, tiny, single-signer transfer isn't competing
-  // for block space the way a large creator-signed batch is, and skipping
-  // it keeps the reserved SWEEP_TX_FEE_LAMPORTS exact instead of an
-  // estimate that could leave the transfer short by the priority amount.
-  const result = await sendBatch(new KeypairWallet(kp), [ix], { priorityFloor: null });
-  if (result.itemStatus[0] !== "landed") {
-    throw new Error(`could not recover unused funds: ${describeError(result.chunkOutcomes[0]?.error)}`);
-  }
-  return recoverable;
 }
