@@ -17,10 +17,10 @@ import { fetchCreatorBrand, updateCreatorBrand } from "../creatorApi";
 import { uploadBrandLogo, brandLogoUrl, MAX_LOGO_BYTES } from "../brandLogo";
 import { useLog } from "../log";
 import { listRegistrations, listSubmissionOwners, type SessionRosterStats } from "../rollNumber";
-import { closeSession, removeStudent } from "../examInstructions";
+import { closeCandidate, closeSession, listSubmissions, removeStudent } from "../examInstructions";
 import { buildCreatorRosterStats } from "../history";
 import { cached, invalidate } from "../chainCache";
-import { assertBatchLanded, connection, describeError, listTestSessions, programFor, sendBatch, sessionRoleFor, statusLabel } from "../solana";
+import { assertBatchLanded, connection, describeError, PROGRAM_ID, listTestSessions, programFor, sendBatch, sessionRoleFor, statusLabel } from "../solana";
 import type { TestSessionAccount } from "../hooks";
 import { PublicKey } from "@solana/web3.js";
 
@@ -346,12 +346,21 @@ export default function CreatorDashboard() {
     const target = sessions?.find((s) => s.pubkey.equals(pubkey))?.account;
     if (!target) return;
 
+    const finished = target.resultsPublishedAt.toNumber() > 0;
+    const windowEnds = finished ? target.resultsPublishedAt.toNumber() + target.disputeWindowSeconds : 0;
     // Explained up front rather than discovered as a wallet popup followed
     // by an opaque on-chain failure.
-    if (statusLabel(target.status) !== "created") {
+    if (!finished && statusLabel(target.status) !== "created") {
       log(
-        `error: "${label}" can't be deleted -- it has already been opened, and an opened exam is the ` +
-          `permanent record its results are proven against.`
+        `error: "${label}" can't be deleted yet -- it has been opened but its results aren't published. ` +
+          `Finish it first (end, reveal, score, publish); it can be deleted once the dispute window has passed.`
+      );
+      return;
+    }
+    if (finished && Date.now() / 1000 < windowEnds) {
+      log(
+        `error: "${label}" can be deleted after its dispute window ends, on ` +
+          `${new Date(windowEnds * 1000).toLocaleString()} -- results stay challengeable until then.`
       );
       return;
     }
@@ -362,10 +371,13 @@ export default function CreatorDashboard() {
     const students = target.submissionsCount;
     const confirmed = window.confirm(
       `Delete "${label}" permanently? This can't be undone. The test account is deleted and its rent refunded.` +
-        (students > 0
-          ? `\n\nIt has ${students} registered student${students === 1 ? "" : "s"}; they will be removed first ` +
-            `(their rent is refunded too) and their exam codes stop working. Expect two wallet approvals.`
-          : "")
+        (finished
+          ? `\n\nThis exam is finished. Deleting it removes the record its certificates are proven against, so ` +
+            `they stop verifying. ${students} student record${students === 1 ? "" : "s"} will be cleared first.`
+          : students > 0
+            ? `\n\nIt has ${students} registered student${students === 1 ? "" : "s"}; they will be removed first ` +
+              `(their rent is refunded too) and their exam codes stop working. Expect two wallet approvals.`
+            : "")
     );
     if (!confirmed) return;
 
@@ -375,7 +387,25 @@ export default function CreatorDashboard() {
       const program = programFor(anchorWallet);
       const args = { authority: anchorWallet.publicKey, rentPayer: target.rentPayer, session: pubkey };
 
-      if (students > 0) {
+      if (finished) {
+        // Reclaim every student's accounts while the session still exists:
+        // `close_candidate` needs it. Permissionless, refunds whoever paid.
+        const rows = await listSubmissions(connection, pubkey, PROGRAM_ID);
+        const reclaim = await Promise.all(
+          rows.map((r) =>
+            closeCandidate(program, {
+              cranker: anchorWallet.publicKey,
+              session: pubkey,
+              authority: target.authority,
+              rentPayer: target.rentPayer,
+              rollNumber: r.rollNumber,
+              candidate: r.candidate,
+              rentPayerKind: r.rentPayerKind,
+            })
+          )
+        );
+        if (reclaim.length > 0) assertBatchLanded(await sendBatch(anchorWallet, reclaim), "clearing the student records");
+      } else if (students > 0) {
         // Step one, confirmed before step two: the close is refused while
         // any registration remains, and separate transactions are not
         // ordered.

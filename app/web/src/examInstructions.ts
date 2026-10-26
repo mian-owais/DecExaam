@@ -175,6 +175,40 @@ export const scoreSubmission = (program: P, session: PublicKey, submission: Publ
     })
     .instruction();
 
+/**
+ * Reclaims one student's registration and submission once results are
+ * published and the dispute window is over. Permissionless: the refund goes
+ * to whoever the submission says paid, which is resolved here only to pass
+ * the matching account -- the program checks it and refuses anything else.
+ */
+export const closeCandidate = (
+  program: P,
+  args: {
+    cranker: PublicKey;
+    session: PublicKey;
+    authority: PublicKey;
+    rentPayer: PublicKey;
+    rollNumber: number;
+    candidate: PublicKey;
+    rentPayerKind: SubmissionRow["rentPayerKind"];
+  }
+) =>
+  program.methods
+    .closeCandidate(args.rollNumber)
+    .accountsPartial({
+      cranker: args.cranker,
+      rentPayer:
+        args.rentPayerKind === "sponsor"
+          ? args.rentPayer
+          : args.rentPayerKind === "candidate"
+            ? args.candidate
+            : args.authority,
+      testSession: args.session,
+      registration: rosterPdaOf(program, args.session, args.rollNumber),
+      submission: submissionPdaOf(program, args.session, args.candidate),
+    })
+    .instruction();
+
 export const publishResults = (program: P, session: PublicKey, rentPayer: PublicKey) =>
   program.methods
     .publishResults()
@@ -210,6 +244,8 @@ export type SubmissionRow = {
    * as in progress.
    */
   attempted: boolean;
+  /** Who paid this submission's rent, and so who `close_candidate` refunds. */
+  rentPayerKind: "authority" | "sponsor" | "candidate";
 };
 
 /**
@@ -258,6 +294,7 @@ export async function listSubmissions(
       testSession: d.testSession as PublicKey,
       candidate: d.candidate as PublicKey,
       rollNumber: d.rollNumber as number,
+      rentPayerKind: (Object.keys((d.rentPayerKind as object) ?? {})[0] ?? "authority") as SubmissionRow["rentPayerKind"],
       scored: d.scored as boolean,
       locked: d.locked as boolean,
       score: d.score as number,

@@ -7,8 +7,9 @@
 
 mod common;
 
-use common::{fee_of, new_session, new_session_with};
+use common::{assert_error, fee_of, new_session, new_session_with};
 use decexam::{
+    errors::DecExamError,
     instructions::submit_answers::AnswerEntry,
     merkle::{self, ResultLeaf},
     state::{MIN_DISPUTE_WINDOW_SECONDS, UNANSWERED},
@@ -383,4 +384,57 @@ fn cu(res: &litesvm::types::TransactionResult) -> u64 {
         Ok(m) => m.compute_units_consumed,
         Err(e) => e.meta.compute_units_consumed,
     }
+}
+
+/// Brings a one-student session all the way to published results.
+fn finished_session() -> (common::Ctx, Keypair) {
+    let mut ctx = new_session(1, 1, 4, 3600, 0);
+    let candidate = ctx.new_candidate();
+    ctx.register(&candidate.pubkey(), 1, "Alice", 0).unwrap();
+    ctx.approve(0).unwrap();
+    ctx.unlock().unwrap();
+    ctx.answer(&candidate, vec![entry(0, 0), entry(1, 1)]).unwrap();
+    ctx.submit_test(&candidate).unwrap();
+    ctx.warp_seconds(3601);
+    ctx.end_test().unwrap();
+    ctx.reveal_key().unwrap();
+    ctx.open_results().unwrap();
+    ctx.score(&candidate.pubkey(), 1).unwrap();
+    ctx.publish_results().unwrap();
+    (ctx, candidate)
+}
+
+/// A finished exam can be closed once its dispute window is over, which
+/// refunds the session's rent to whoever paid for it.
+#[test]
+fn a_finished_session_can_be_closed_after_the_dispute_window() {
+    let (mut ctx, candidate) = finished_session();
+
+    // Inside the window nobody may close it: results must stay challengeable.
+    assert_error(ctx.close_session(), DecExamError::DisputeWindowOpen);
+    assert!(ctx.account_exists(&ctx.test_session));
+
+    ctx.warp_seconds(MIN_DISPUTE_WINDOW_SECONDS as i64 + 1);
+    let cranker = ctx.new_candidate();
+    ctx.close_candidate(&cranker, &candidate.pubkey(), 1).unwrap();
+
+    let payer_before = ctx.balance(&ctx.payer.pubkey());
+    let closed = ctx.close_session();
+    assert!(closed.is_ok(), "close_session failed: {closed:?}");
+    assert!(!ctx.account_exists(&ctx.test_session));
+    assert!(
+        ctx.balance(&ctx.payer.pubkey()) > payer_before,
+        "the session's rent should return to the payer"
+    );
+}
+
+/// Opened but unfinished is still refused: no results exist yet, and the
+/// session is what they will be written to.
+#[test]
+fn an_unlocked_session_without_published_results_cannot_be_closed() {
+    let mut ctx = new_session(1, 1, 2, 3600, 0);
+    ctx.approve(0).unwrap();
+    ctx.unlock().unwrap();
+    assert_error(ctx.close_session(), DecExamError::AlreadyUnlocked);
+    assert!(ctx.account_exists(&ctx.test_session));
 }

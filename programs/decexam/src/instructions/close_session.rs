@@ -4,25 +4,42 @@ use crate::errors::DecExamError;
 use crate::events::SessionClosed;
 use crate::state::*;
 
-/// Discards a session that was never used, returning its rent to
-/// whoever paid for it.
+/// Closes a session and returns its rent to whoever paid for it.
 ///
-/// Only while `Created` and with no registrations. A v2 session is the
-/// permanent record every certificate verifies against -- once an exam
-/// has begun, the ~0.004 SOL it holds is the cheapest thing in the design
-/// to keep forever, and closing it would strand every result that points
-/// at it. v1's `close_session` had no such guard and would happily orphan
-/// a finished exam's registrations, submissions and certificates.
+/// Two cases are allowed:
+///
+/// - **An unused draft**: still `Created`, with no registered students.
+/// - **A finished exam**: results published and the dispute window over.
+///   The session is what every certificate proves against, so closing it
+///   gives that up; the creator chooses to. The dispute window is the
+///   guarantee that nobody is cut off from challenging a result first.
+///
+/// Anything in between -- opened but not finished, or a draft that still
+/// has students -- is refused.
+///
+/// Closing a finished session does not touch any candidate accounts that
+/// are still open: `close_candidate` needs the session, so reclaim them
+/// first. The program does not enforce that order (it cannot see which
+/// accounts remain), but skipping it strands their rent.
 pub fn handler(ctx: Context<CloseSession>) -> Result<()> {
     let test_session = &ctx.accounts.test_session;
-    require!(
-        test_session.status == TestStatus::Created,
-        DecExamError::AlreadyUnlocked
-    );
-    require!(
-        test_session.submissions_count == 0,
-        DecExamError::SessionHasCandidates
-    );
+    let now = Clock::get()?.unix_timestamp;
+
+    if test_session.results_published_at > 0 {
+        let window_over = test_session
+            .results_published_at
+            .saturating_add(test_session.dispute_window_seconds as i64);
+        require!(now >= window_over, DecExamError::DisputeWindowOpen);
+    } else {
+        require!(
+            test_session.status == TestStatus::Created,
+            DecExamError::AlreadyUnlocked
+        );
+        require!(
+            test_session.submissions_count == 0,
+            DecExamError::SessionHasCandidates
+        );
+    }
 
     emit!(SessionClosed {
         test_session: test_session.key(),
