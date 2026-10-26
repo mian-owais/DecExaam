@@ -44,6 +44,48 @@ export const resultsPdaOf = (program: P, session: PublicKey) =>
   PublicKey.findProgramAddressSync([Buffer.from("results"), session.toBuffer()], program.programId)[0];
 
 /* ------------------------------------------------------------------ */
+/* Drafts: removing students and closing the session                   */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Removes one registration and its pre-created submission, refunding both
+ * to `rentPayer`. Only valid while the session is still `Created`.
+ *
+ * `submission` is passed explicitly: its seed is `submission.candidate`,
+ * which references the very account being resolved, so Anchor's resolution
+ * quietly gives up.
+ */
+export const removeStudent = (
+  program: P,
+  args: { authority: PublicKey; rentPayer: PublicKey; session: PublicKey; rollNumber: number; candidate: PublicKey }
+) =>
+  program.methods
+    .removeStudent(args.rollNumber)
+    .accountsPartial({
+      authority: args.authority,
+      rentPayer: args.rentPayer,
+      testSession: args.session,
+      registration: rosterPdaOf(program, args.session, args.rollNumber),
+      submission: submissionPdaOf(program, args.session, args.candidate),
+    })
+    .instruction();
+
+/**
+ * Discards an unused session, refunding `rentPayer`. The program refuses
+ * unless the session is still `Created` with no registered students.
+ * `authority` is passed explicitly: it carries a relation to `testSession`,
+ * so Anchor would otherwise fetch the session account just to resolve it.
+ */
+export const closeSession = (
+  program: P,
+  args: { authority: PublicKey; rentPayer: PublicKey; session: PublicKey }
+) =>
+  program.methods
+    .closeSession()
+    .accountsPartial({ authority: args.authority, rentPayer: args.rentPayer, testSession: args.session })
+    .instruction();
+
+/* ------------------------------------------------------------------ */
 /* Unlock                                                              */
 /* ------------------------------------------------------------------ */
 

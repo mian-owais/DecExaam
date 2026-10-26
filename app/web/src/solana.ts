@@ -547,11 +547,34 @@ export async function chainTime(): Promise<number> {
  * message at all, and without this the caller renders a bare "failed
  * to...:" with nothing after it.
  */
+/** The program's own error line from a failed transaction's logs, if any. */
+function reasonFromLogs(err: unknown): string | null {
+  const logs = (err as { logs?: unknown })?.logs;
+  if (!Array.isArray(logs)) return null;
+  for (const line of logs) {
+    const m = typeof line === "string" ? line.match(/Error Message: (.+?)\.?$/) ?? line.match(/failed: (.+)$/) : null;
+    if (m) return m[1];
+  }
+  return null;
+}
+
+function reasonFromCause(err: unknown): string | null {
+  const cause = (err as { cause?: unknown; error?: unknown })?.cause ?? (err as { error?: unknown })?.error;
+  if (cause instanceof Error && cause !== err) return cause.message?.trim() || null;
+  const message = (cause as { message?: unknown })?.message;
+  return typeof message === "string" && message.trim() ? message.trim() : null;
+}
+
 export function describeError(err: unknown): string {
   if (err instanceof anchor.AnchorError) {
     return `${err.error.errorCode.code}: ${err.error.errorMessage}`;
   }
-  if (err instanceof Error) return err.message?.trim() || err.name?.trim() || "unknown error";
+  if (err instanceof Error) {
+    // A wallet or send failure often has an empty message, which used to
+    // surface as the bare word "Error". The real reason is usually in the
+    // transaction logs or a wrapped cause.
+    return err.message?.trim() || reasonFromLogs(err) || reasonFromCause(err) || err.name?.trim() || "unknown error";
+  }
   if (err === null || err === undefined) return "unknown error";
   try {
     return String(err).trim() || "unknown error";
@@ -1273,6 +1296,18 @@ export type BatchSendResult = {
   usedDurableNonces: boolean;
   chunkCount: number;
 };
+
+/**
+ * Throws, with the real reason, unless every instruction in a `sendBatch`
+ * result landed. `sendBatch` deliberately reports failures instead of
+ * throwing, so a caller that just awaits it would carry on as if a refused
+ * transaction had succeeded.
+ */
+export function assertBatchLanded(result: BatchSendResult, what: string): void {
+  if (result.itemStatus.every((s) => s === "landed")) return;
+  const failed = result.chunkOutcomes.find((o) => o.error !== undefined && o.error !== null);
+  throw new Error(`${what} did not go through: ${failed ? describeError(failed.error) : "the network did not confirm it"}`);
+}
 
 /**
  * The single entry point for sending many instructions under ONE wallet

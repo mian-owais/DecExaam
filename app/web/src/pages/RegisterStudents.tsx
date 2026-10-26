@@ -5,6 +5,7 @@ import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
 import { useLog } from "../log";
 import { usePoll } from "../usePoll";
 import {
+  assertBatchLanded,
   connection,
   describeError,
   programFor,
@@ -32,6 +33,7 @@ import {
 import { parseRollInput } from "../rollLabels";
 import { studentFundLamportsFor } from "../fundingConfig";
 import { decodeSession } from "../accountDecode";
+import { closeSession, removeStudent } from "../examInstructions";
 import { deleteExamCodes } from "../testListingApi";
 import { candidateSubmissionSize, estimateRegistrationCost } from "../rentEstimate";
 import { clearPendingBatch, loadPendingBatch, savePendingBatch, type PendingBatch } from "../pendingBatchStore";
@@ -481,16 +483,13 @@ export default function RegisterStudents() {
           `through the normal path`
       );
     }
-    return program.methods
-      .removeStudent(r.rollNumber)
-      .accountsPartial({
-        authority: publicKey!,
-        rentPayer: session.rentPayer,
-        testSession: sessionPda,
-        registration: rosterPda(sessionPda, r.rollNumber),
-        submission: submissionPda(sessionPda, candidate),
-      })
-      .instruction();
+    return removeStudent(program, {
+      authority: publicKey!,
+      rentPayer: session.rentPayer,
+      session: sessionPda,
+      rollNumber: r.rollNumber,
+      candidate,
+    });
   };
 
   /**
@@ -528,7 +527,7 @@ export default function RegisterStudents() {
       const program = programFor(anchorWallet);
       const owners = await listSubmissionOwners(sessionPda);
       const ix = await buildRemoveInstruction(program, r, owners);
-      await sendBatch(anchorWallet, [ix]);
+      assertBatchLanded(await sendBatch(anchorWallet, [ix]), "removing the student");
       log(`removed roll number ${r.rollNumber} (${r.name})`);
       await forgetCodes([r.rollNumber]);
       refresh();
@@ -659,14 +658,12 @@ export default function RegisterStudents() {
       // close_session refunds the recorded rent_payer and refuses once
       // any student is registered (or the test has opened), so it can never
       // leave orphaned accounts behind.
-      await program.methods
-        .closeSession()
-        .accountsPartial({
-          authority: publicKey!,
-          rentPayer: session!.rentPayer,
-          testSession: sessionPda,
-        })
-        .rpc();
+      assertBatchLanded(
+        await sendBatch(anchorWallet, [
+          await closeSession(program, { authority: publicKey!, rentPayer: session!.rentPayer, session: sessionPda }),
+        ]),
+        "closing the test"
+      );
       log("test closed");
       navigate("/");
     } catch (err) {
