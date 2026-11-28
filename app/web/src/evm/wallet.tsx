@@ -257,11 +257,23 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       // Straight to the wallet rather than through ethers, whose wrapper
       // turns some wallets' rejections into "could not coalesce error" and
       // hides the wallet's own reason.
+      const sign = () =>
+        injected.request({ method: "personal_sign", params: [utf8Hex(text), current.address.toLowerCase()] });
       try {
-        const signature = await injected.request({
-          method: "personal_sign",
-          params: [utf8Hex(text), current.address.toLowerCase()],
-        });
+        let signature: unknown;
+        try {
+          signature = await sign();
+        } catch (err) {
+          // 4100: this wallet has not authorized the account for this site
+          // (say, the connection was made through another extension that
+          // had claimed window.ethereum, or MetaMask granted the site
+          // accounts on other networks than this one). eth_requestAccounts
+          // returns silently when some permission exists, so ask for the
+          // permission itself, which always shows the wallet's prompt.
+          if ((err as { code?: unknown } | null)?.code !== 4100) throw err;
+          await injected.request({ method: "wallet_requestPermissions", params: [{ eth_accounts: {} }] });
+          signature = await sign();
+        }
         if (typeof signature !== "string" || !/^0x[0-9a-fA-F]{130}$/.test(signature)) {
           throw new Error(`the wallet returned an unexpected signature: ${JSON.stringify(signature)}`);
         }
