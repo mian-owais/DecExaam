@@ -41,11 +41,23 @@ export async function connectBrowserWallet(network: EvmNetwork, injected: Eip119
   try {
     await injected.request({ method: "wallet_switchEthereumChain", params: [{ chainId: params.chainId }] });
   } catch (err) {
-    // 4902: the wallet does not know this chain yet.
-    if ((err as { code?: number })?.code !== 4902) throw err;
+    // The user saying no is final. Anything else most likely means the
+    // wallet does not know this chain yet: 4902, which MetaMask sometimes
+    // reports nested (-32603 with data.originalError.code 4902), and other
+    // wallets report under their own codes. Adding the chain also switches
+    // to it, and fails with a clear message if that was not the problem.
+    if (errorCode(err) === 4001) throw err;
     await injected.request({ method: "wallet_addEthereumChain", params: [params] });
   }
   return new BrowserProvider(injected, network.chainId).getSigner();
+}
+
+/** An EIP-1193 error code, looking inside the wrappers some wallets add. */
+function errorCode(err: unknown): number | undefined {
+  const e = err as { code?: unknown; data?: { originalError?: { code?: unknown } } } | null;
+  const nested = e?.data?.originalError?.code;
+  if (typeof nested === "number") return nested;
+  return typeof e?.code === "number" ? e.code : undefined;
 }
 
 /** Mirrors `TestStatus` in the contract. */

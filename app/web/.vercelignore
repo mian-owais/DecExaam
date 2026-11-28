@@ -5,3 +5,4 @@ dist
 !.env.example
 !.env.fuji
 tsconfig.tsbuildinfo
+.storage-cache

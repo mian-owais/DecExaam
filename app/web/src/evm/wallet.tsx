@@ -69,8 +69,13 @@ function injectedWallet(): NonNullable<Window["ethereum"]> | null {
 function messageOf(err: unknown): string {
   const short = (err as { shortMessage?: unknown } | null)?.shortMessage;
   if (typeof short === "string" && short.trim()) return short.trim();
-  if ((err as { code?: unknown } | null)?.code === 4001) return "The request was rejected in the wallet";
-  return err instanceof Error && err.message.trim() ? err.message.trim() : String(err);
+  const code = (err as { code?: unknown } | null)?.code;
+  if (code === 4001) return "The request was rejected in the wallet";
+  if (code === -32002) return "The wallet already has a request waiting: open the wallet extension and answer it";
+  // Wallets reject with plain objects ({ code, message }), not Error instances.
+  const message = (err as { message?: unknown } | null)?.message;
+  if (typeof message === "string" && message.trim()) return message.trim();
+  return err instanceof Error ? String(err) : `Wallet error: ${JSON.stringify(err)}`;
 }
 
 type Connected = { address: string; signer: Signer; choice: WalletChoice };
