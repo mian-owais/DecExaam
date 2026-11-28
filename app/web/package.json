@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "dev:http": "vite --mode http",
+    "dev:fuji": "vite --mode fuji --port 5174",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "test": "tsx --test \"src/**/*.property.test.ts\"",

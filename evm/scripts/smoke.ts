@@ -144,11 +144,21 @@ async function main() {
   console.log(`Student spent  ${ethers.formatEther(spent)} AVAX on gas`);
 
   // A one-leaf tree: the proof is the sixteen empty-subtree roots.
-  // Public RPCs cap an eth_getLogs range (2048 blocks on Fuji), so look
-  // back a short, fixed distance: the leaf was emitted moments ago.
+  // Public RPCs cap an eth_getLogs range (100 blocks on Fuji's public
+  // endpoint), so walk back from the head one window at a time: the leaf
+  // was emitted moments ago.
+  const LOG_WINDOW = 100;
   const head = await ethers.provider.getBlockNumber();
-  const fromBlock = Math.max(deployment.deployBlock, head - 1000);
-  const [leafEvent] = await exam.queryFilter(exam.filters.ResultLeafAppended(sessionId), fromBlock, head);
+  const leafFilter = exam.filters.ResultLeafAppended(sessionId);
+  const findLeaf = async () => {
+    for (let to = head; to >= deployment.deployBlock && head - to < 5000; to -= LOG_WINDOW) {
+      const from = Math.max(deployment.deployBlock, to - LOG_WINDOW + 1);
+      const [found] = await exam.queryFilter(leafFilter, from, to);
+      if (found) return found;
+    }
+    throw new Error("ResultLeafAppended not found in the last 5000 blocks");
+  };
+  const leafEvent = await findLeaf();
   const a = leafEvent.args;
   const tsLe = new Uint8Array(a.timestamps.length * 2);
   a.timestamps.forEach((t, i) => new DataView(tsLe.buffer).setUint16(i * 2, Number(t), true));

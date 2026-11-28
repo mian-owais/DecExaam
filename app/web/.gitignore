@@ -1,3 +1,7 @@
 .vercel
 .env*
 !.env.example
+!.env.fuji
+
+.vercel
+.env*

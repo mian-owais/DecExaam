@@ -1,0 +1,7 @@
+node_modules
+dist
+.local-db
+.env*
+!.env.example
+!.env.fuji
+tsconfig.tsbuildinfo

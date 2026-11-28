@@ -74,9 +74,9 @@ function storageMiddlewarePlugin(): Plugin {
 // tested over LAN IP from a phone, which plain HTTP can't satisfy.
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "VITE_");
-  // The in-process backend (devApi.ts) belongs to the local Hardhat network
-  // only. Pointed at Fuji, the dev server has no backend, as before.
-  const localNetwork = (env.VITE_EVM_NETWORK ?? "localhost") === "localhost";
+  // The in-process backend (devApi.ts) serves whichever network the app
+  // targets, with a separate local database for each.
+  const evmNetwork = (env.VITE_EVM_NETWORK ?? "localhost").trim().toLowerCase() === "fuji" ? "fuji" : "localhost";
   return {
   plugins: [
     react(),
@@ -84,11 +84,11 @@ export default defineConfig(({ mode }) => {
     // HTTPS is for testing from a phone over the LAN. On the same machine
     // `localhost` is already a secure context, and mkcert's first run stops
     // on a Windows "trust this certificate?" dialog, so `npm run dev:http`
-    // (`vite --mode http`) skips it. `import.meta.env.DEV` is unaffected
+    // (`vite --mode http`) and `npm run dev:fuji` (`vite --mode fuji`) skip it. `import.meta.env.DEV` is unaffected
     // by the mode: it follows `vite` vs `vite build`.
-    ...(mode === "http" ? [] : [mkcert()]),
+    ...(mode === "http" || mode === "fuji" ? [] : [mkcert()]),
     storageMiddlewarePlugin(),
-    localApiPlugin(localNetwork && env.VITE_LOCAL_API !== "off"),
+    localApiPlugin(env.VITE_LOCAL_API !== "off", evmNetwork),
   ],
   server: {
     port: 5173,

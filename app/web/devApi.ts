@@ -15,8 +15,8 @@
  *     created from src/db/schema.ts, the same definition production uses;
  *   - the three server secrets get fixed development values when unset.
  *
- * It is only active when the app is configured for the local Hardhat
- * network, and it is a `configureServer` hook, which `vite build` never
+ * It runs for either network the app can target (local Hardhat or Fuji),
+ * with a separate database for each, and it is a `configureServer` hook, which `vite build` never
  * runs: nothing here reaches a deployed bundle.
  *
  * Two deliberate differences from production, both confined to this file:
@@ -39,8 +39,7 @@ import type { Plugin, ViteDevServer } from "vite";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const API_DIR = join(ROOT, "api");
-const DB_DIR = join(ROOT, ".local-db");
-const CHAIN_MARK = join(DB_DIR, "chain.txt");
+const DB_ROOT = join(ROOT, ".local-db");
 const LOCAL_RPC = "http://127.0.0.1:8545";
 
 type Route = { file: string; name: string; segments: string[]; dynamic: number };
@@ -150,8 +149,12 @@ type LocalDb = { execute(query: unknown): Promise<unknown>; batch?: unknown };
  */
 type Loader = (file: string) => Promise<Record<string, unknown>>;
 
-async function openDatabase(server: ViteDevServer, load: Loader): Promise<LocalDb> {
-  const chain = await chainFingerprint();
+async function openDatabase(server: ViteDevServer, load: Loader, network: string): Promise<LocalDb> {
+  // One database per network, so Fuji rows never mix with local-chain rows.
+  const DB_DIR = join(DB_ROOT, network);
+  const CHAIN_MARK = join(DB_DIR, "chain.txt");
+  // Only a local node is ever restarted from scratch; Fuji keeps its state.
+  const chain = network === "localhost" ? await chainFingerprint() : null;
   const previous = existsSync(CHAIN_MARK) ? readFileSync(CHAIN_MARK, "utf8").trim() : null;
   if (chain && previous && chain !== previous) {
     server.config.logger.info("[local api] the local chain was restarted: clearing .local-db to match", { timestamp: true });
@@ -183,7 +186,7 @@ async function openDatabase(server: ViteDevServer, load: Loader): Promise<LocalD
   return database;
 }
 
-export function localApiPlugin(enabled: boolean): Plugin {
+export function localApiPlugin(enabled: boolean, network: "localhost" | "fuji" = "localhost"): Plugin {
   return {
     name: "decexam-local-api",
     apply: "serve",
@@ -193,14 +196,14 @@ export function localApiPlugin(enabled: boolean): Plugin {
       process.env.AUTH_JWT_SECRET ??= "local-development-only-jwt-secret";
       process.env.ID_ENCRYPTION_KEY ??= "local-development-only-id-key";
       process.env.EXAM_CODE_ENCRYPTION_KEY ??= "local-development-only-exam-code-key";
-      process.env.EVM_NETWORK ??= "localhost";
+      process.env.EVM_NETWORK ??= network;
 
       const routes = scanRoutes();
       const scoped = register({ namespace: "decexam-local-api" });
       const load: Loader = (file) => scoped.import(pathToFileURL(file).href, import.meta.url);
       let opening: Promise<LocalDb> | null = null;
       const database = () => {
-        opening ??= openDatabase(server, load).then((db) => {
+        opening ??= openDatabase(server, load, network).then((db) => {
           (globalThis as { __decexamLocalDb?: unknown }).__decexamLocalDb = db;
           return db;
         });

@@ -34,7 +34,7 @@ export type EvmLeaf = ResultLeaf & {
 /**
  * Runs a log query over `[fromBlock, toBlock]` in windows of at most
  * `maxRange` blocks. Public RPC endpoints cap the span of one
- * `eth_getLogs` call (2048 blocks on Fuji) and answer a wider one with an
+ * `eth_getLogs` call (100 blocks on Fuji) and answer a wider one with an
  * error, not a partial result.
  */
 export async function queryInWindows<T>(

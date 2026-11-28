@@ -84,7 +84,7 @@ export function examFor(signer: Signer): DecExam {
 /**
  * The block span every event query starts from. Nothing was emitted
  * before the contract existed, and one `eth_getLogs` call may cover at
- * most `maxLogRange` blocks (2048 on Fuji's public RPC).
+ * most `maxLogRange` blocks (100 on Fuji's public RPC).
  */
 export const LOG_RANGE = { fromBlock: DEC_EXAM_DEPLOY_BLOCK, maxLogRange: EVM_NETWORK.maxLogRange } as const;
 

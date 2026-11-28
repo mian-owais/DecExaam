@@ -5,5 +5,12 @@
     "deployBlock": 1,
     "maxStudentFundWei": "50000000000000000",
     "deployedAt": "2026-11-27T22:09:04.081Z"
+  },
+  "43113": {
+    "network": "fuji",
+    "address": "0x12e0a81e99Fb8b99920B78EF17a5af2B4254D47A",
+    "deployBlock": 61753426,
+    "maxStudentFundWei": "50000000000000000",
+    "deployedAt": "2026-11-28T07:00:34.203Z"
   }
 }

@@ -22,7 +22,7 @@ export type EvmNetwork = {
   currency: { name: string; symbol: string; decimals: 18 };
   /**
    * Largest block span one `eth_getLogs` call may cover. Fuji's public
-   * RPC refuses more than 2048; a local node has no limit worth naming.
+   * RPC refuses more than 100 (measured on Fuji's public endpoint); a local node has no limit worth naming.
    */
   maxLogRange: number;
 };
@@ -44,7 +44,7 @@ export const NETWORKS: Record<EvmNetworkName, EvmNetwork> = {
     rpcUrl: "https://api.avax-test.network/ext/bc/C/rpc",
     explorerUrl: "https://testnet.snowtrace.io",
     currency: { name: "Avalanche", symbol: "AVAX", decimals: 18 },
-    maxLogRange: 2048,
+    maxLogRange: 100,
   },
 };
 
