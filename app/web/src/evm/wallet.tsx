@@ -62,8 +62,38 @@ function writeChoice(choice: WalletChoice | null): void {
   }
 }
 
+/**
+ * Wallets that announce themselves through EIP-6963. With several wallet
+ * extensions installed, `window.ethereum` belongs to whichever one won the
+ * race to inject it -- often a wallet for another chain (TronLink,
+ * Phantom) that proxies or breaks requests. Announced wallets are named,
+ * so MetaMask or Core can be picked on purpose.
+ */
+type Announced = { info: { rdns?: string; name?: string }; provider: NonNullable<Window["ethereum"]> };
+const announced: Announced[] = [];
+if (typeof window !== "undefined") {
+  window.addEventListener("eip6963:announceProvider", (event) => {
+    const detail = (event as CustomEvent<Announced>).detail;
+    if (detail?.provider && !announced.some((a) => a.provider === detail.provider)) announced.push(detail);
+  });
+  window.dispatchEvent(new Event("eip6963:requestProvider"));
+}
+
+/** Wallets that speak Avalanche, in order of preference. */
+const PREFERRED_RDNS = ["io.metamask", "app.core.extension", "app.core"];
+
 function injectedWallet(): NonNullable<Window["ethereum"]> | null {
-  return typeof window !== "undefined" && window.ethereum ? window.ethereum : null;
+  if (typeof window === "undefined") return null;
+  for (const rdns of PREFERRED_RDNS) {
+    const match = announced.find((a) => a.info?.rdns === rdns);
+    if (match) return match.provider;
+  }
+  return window.ethereum ?? announced[0]?.provider ?? null;
+}
+
+/** UTF-8 text as 0x-prefixed hex, the form `personal_sign` expects. */
+function utf8Hex(text: string): string {
+  return "0x" + Array.from(new TextEncoder().encode(text), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 function messageOf(err: unknown): string {
@@ -221,10 +251,26 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const signer = current?.signer ?? null;
   const signMessage = useCallback(
     async (text: string): Promise<string> => {
-      if (!signer) throw new Error("connect a wallet first");
-      return signer.signMessage(text);
+      if (!signer || !current) throw new Error("connect a wallet first");
+      const injected = current.choice.kind === "injected" ? injectedWallet() : null;
+      if (!injected) return signer.signMessage(text);
+      // Straight to the wallet rather than through ethers, whose wrapper
+      // turns some wallets' rejections into "could not coalesce error" and
+      // hides the wallet's own reason.
+      try {
+        const signature = await injected.request({
+          method: "personal_sign",
+          params: [utf8Hex(text), current.address.toLowerCase()],
+        });
+        if (typeof signature !== "string" || !/^0x[0-9a-fA-F]{130}$/.test(signature)) {
+          throw new Error(`the wallet returned an unexpected signature: ${JSON.stringify(signature)}`);
+        }
+        return signature;
+      } catch (err) {
+        throw new Error(messageOf(err));
+      }
     },
-    [signer]
+    [signer, current]
   );
 
   const value = useMemo<WalletState>(
