@@ -22,6 +22,7 @@ export default function CreatorLogin() {
   const recent = loadRecentSession();
   const [pdaInput, setPdaInput] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [pdaError, setPdaError] = useState<string | null>(null);
 
   const handleContinue = async () => {
     setError(null);
@@ -39,10 +40,10 @@ export default function CreatorLogin() {
   const openSession = () => {
     const sessionId = parseSessionId(pdaInput.trim());
     if (!sessionId) {
-      setError("that doesn't look like a valid test id (0x followed by 64 hex characters)");
+      setPdaError("that doesn't look like a valid test id (0x followed by 64 hex characters)");
       return;
     }
-    setError(null);
+    setPdaError(null);
     navigate(`/session/${sessionId}`);
   };
 
@@ -139,7 +140,7 @@ export default function CreatorLogin() {
         />
         <button onClick={openSession}>Open</button>
       </div>
-      {error && <p className="hint error">{error}</p>}
+      {pdaError && <p className="hint error">{pdaError}</p>}
       {recent && (
         <p className="hint">
           Last test: <Link className="mono" to={`/session/${recent}`}>{shorten(recent)}</Link>
