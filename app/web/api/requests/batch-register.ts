@@ -3,6 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { db } from "../_db.js";
 import { auditLog, joinRequests, notifications, testListings } from "../../src/db/schema.js";
 import { requireTeacherWallet } from "../_auth.js";
+import { parseSessionId, parseTxHash, sameWallet } from "../_ids.js";
 
 // Was 10, tied historically to nothing more than "keep the round-trip count
 // small". Raised now that the round-trip count itself is what changed (see
@@ -24,6 +25,10 @@ const CONCURRENCY = 8;
 // student's audit trail should point at the transaction that actually
 // registered them. The top-level `txSignature` remains the fallback for
 // older clients that only send one.
+//
+// Both are transaction hashes (`0x` + 64 hex). The field, like the
+// `registration_tx_sig` column it lands in, kept the name it had when a
+// Solana transaction was identified by its signature.
 type Item = { requestId: string; rollNumber: number; txSignature?: string };
 type Result = { requestId: string; ok: boolean; error?: string };
 
@@ -40,12 +45,28 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     testPda: rawTestPda,
     items: rawItems,
     txSignature: rawTxSignature,
-  } = (req.body ?? {}) as { testPda?: string; items?: Item[]; txSignature?: string };
-  if (!rawTestPda || !rawItems || rawItems.length === 0)
+  } = (req.body ?? {}) as { testPda?: unknown; items?: Item[]; txSignature?: unknown };
+  if (!rawTestPda || !Array.isArray(rawItems) || rawItems.length === 0)
     return void res.status(400).json({ error: "testPda and at least one item are required" });
   if (rawItems.length > MAX_BATCH)
     return void res.status(400).json({ error: `at most ${MAX_BATCH} students can be registered per batch` });
-  if (!rawTxSignature) return void res.status(400).json({ error: "the on-chain transaction signature is required" });
+  if (!rawTxSignature) return void res.status(400).json({ error: "the on-chain transaction hash is required" });
+
+  const parsedTestPda = parseSessionId(rawTestPda);
+  if (!parsedTestPda) return void res.status(400).json({ error: "testPda must be a session id (0x + 64 hex characters)" });
+  const parsedTxSignature = parseTxHash(rawTxSignature);
+  if (!parsedTxSignature) return void res.status(400).json({ error: "txSignature must be a transaction hash (0x + 64 hex characters)" });
+  // Refused for the whole request, before anything is written, rather than
+  // per item: a malformed hash is a client bug that would be in every item
+  // alike, and a half-recorded batch is harder to retry than a rejected one.
+  const parsedItems: Item[] = [];
+  for (const item of rawItems) {
+    const itemTx = item?.txSignature === undefined || item.txSignature === null ? undefined : parseTxHash(item.txSignature);
+    if (itemTx === null) {
+      return void res.status(400).json({ error: "every item's txSignature must be a transaction hash (0x + 64 hex characters)" });
+    }
+    parsedItems.push({ ...item, txSignature: itemTx });
+  }
 
   // Re-bound as non-optional consts for everything below. TypeScript does
   // not carry the guards above into `processItem` or the worker closure --
@@ -53,13 +74,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   // before them -- so each use inside those was otherwise typed
   // possibly-undefined, which `eq()`/`.length` reject.
   const wallet: string = rawWallet;
-  const testPda: string = rawTestPda;
-  const items: Item[] = rawItems;
-  const txSignature: string = rawTxSignature;
+  //
+  // These are also the normalised forms: session id and hashes lowercased
+  // (see api/_ids.ts), so what is stored matches what is looked up.
+  const testPda: string = parsedTestPda;
+  const items: Item[] = parsedItems;
+  const txSignature: string = parsedTxSignature;
 
   const database = db();
   const [listing] = await database.select().from(testListings).where(eq(testListings.testPda, testPda)).limit(1);
-  if (!listing || listing.createdByWallet !== wallet) return void res.status(403).json({ error: "you are not the creator of this test" });
+  if (!listing || !sameWallet(listing.createdByWallet, wallet)) return void res.status(403).json({ error: "you are not the creator of this test" });
 
   /**
    * One item's worth of work, down from the original 4 sequential

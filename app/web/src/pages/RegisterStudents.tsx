@@ -1,23 +1,23 @@
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { PublicKey } from "@solana/web3.js";
-import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
+import { useWallet } from "../evm/wallet";
 import { useLog } from "../log";
 import { usePoll } from "../usePoll";
 import {
   assertBatchLanded,
-  connection,
   describeError,
-  programFor,
-  sendBatch,
+  examFor,
+  fetchSession,
+  formatAvax,
+  NATIVE_SYMBOL,
+  parseSessionId,
+  sendTx,
   statusLabel,
-  submissionPda,
-} from "../solana";
+} from "../chain";
+import { isLocalDev } from "../localDev";
 import type { TestSessionAccount } from "../hooks";
 import {
   listRegistrations,
-  listSubmissionOwners,
-  rosterPda,
   MAX_STUDENT_NAME_LEN,
   type StudentRegistrationAccount,
 } from "../rollNumber";
@@ -31,11 +31,10 @@ import {
   type RollLabelMap,
 } from "../rollLabels";
 import { parseRollInput } from "../rollLabels";
-import { studentFundLamportsFor } from "../fundingConfig";
-import { decodeSession } from "../accountDecode";
-import { closeSession, removeStudent } from "../examInstructions";
-import { deleteExamCodes } from "../testListingApi";
-import { candidateSubmissionSize, estimateRegistrationCost } from "../rentEstimate";
+import { loadFeePerGas, studentFundWeiFor } from "../fundingConfig";
+import { closeSession, removeStudents, sendCalls } from "../examInstructions";
+import { deleteIssuedExamCodes } from "../examCodeStore";
+import { estimateRegistrationCost } from "../gasEstimate";
 import { clearPendingBatch, loadPendingBatch, savePendingBatch, type PendingBatch } from "../pendingBatchStore";
 import { buildCsv, parseCsv } from "../csv";
 import { useEnsureTeacherSession } from "../teacherAuth";
@@ -107,21 +106,31 @@ const StudentRow = memo(function StudentRow({
 const EMPTY_ENTRY: StudentEntry = { name: "", roll: "" };
 
 /**
- * The only two states `register_student` accepts -- see the `require!` at
- * the top of programs/decexam/src/instructions/register_student.rs, which
- * throws `RegistrationClosed` (6020) otherwise. The status flow is
- * one-directional (Created -> Unlocked -> Ended -> Completed) with no
- * instruction that moves it back, so once a test ends its roster is final
- * and no amount of retrying will change that.
+ * The only two states `registerStudents` accepts -- the contract reverts
+ * with `RegistrationClosed` otherwise. The status flow is one-directional
+ * (Created -> Unlocked -> Ended -> Completed) with no call that moves it
+ * back, so once a test ends its roster is final and no amount of retrying
+ * will change that.
  */
 const REGISTERABLE_STATUSES = ["created", "unlocked"];
 
 function isRegistrationOpen(session: TestSessionAccount | null): boolean {
-  // Unknown (not loaded / fetch failed) is treated as open: the on-chain
-  // require! is the real gate, and a transient RPC failure shouldn't lock
+  // Unknown (not loaded / fetch failed) is treated as open: the contract's
+  // own check is the real gate, and a transient RPC failure shouldn't lock
   // a creator out of registering.
   if (!session) return true;
-  return REGISTERABLE_STATUSES.includes(statusLabel(session.status).toLowerCase());
+  return REGISTERABLE_STATUSES.includes(statusLabel(session.status));
+}
+
+/**
+ * `removeStudent` is accepted only while the test is still Created: once
+ * it is unlocked a student may already be answering, and the contract
+ * reverts with `RegistrationClosed`. Unknown is treated as open, for the
+ * same reason as above.
+ */
+function isRemovalOpen(session: TestSessionAccount | null): boolean {
+  if (!session) return true;
+  return statusLabel(session.status) === "created";
 }
 
 function formatAgo(timestamp: number): string {
@@ -168,16 +177,10 @@ function studentsFromCsv(text: string): { entries: StudentEntry[]; skipped: stri
 export default function RegisterStudents() {
   const navigate = useNavigate();
   const { pda } = useParams<{ pda: string }>();
-  const sessionPda = useMemo(() => {
-    try {
-      return pda ? new PublicKey(pda) : null;
-    } catch {
-      return null;
-    }
-  }, [pda]);
+  // The route param is still called `pda`; it holds the test's session id.
+  const sessionId = useMemo(() => parseSessionId(pda), [pda]);
 
-  const { publicKey } = useWallet();
-  const anchorWallet = useAnchorWallet();
+  const { address, signer } = useWallet();
   const { log } = useLog();
   const ensureTeacherSession = useEnsureTeacherSession();
   const [busy, setBusy] = useState(false);
@@ -189,35 +192,48 @@ export default function RegisterStudents() {
   const [session, setSession] = useState<TestSessionAccount | null>(null);
   /** Roll numbers ticked for bulk removal. Roll number, not array index -- the roster reorders on every refresh. */
   const [selected, setSelected] = useState<Set<number>>(new Set());
+  /** Current fee per gas in wei, for the cost preview. Null until read (or if the read failed): no preview then. */
+  const [feePerGasWei, setFeePerGasWei] = useState<bigint | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    loadFeePerGas()
+      .then((fee) => {
+        if (!cancelled) setFeePerGasWei(fee);
+      })
+      .catch(() => {
+        // Preview only -- the batch reads the fee itself when it runs.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   /** Awaitable roster refresh -- callers that must not re-enable the
    *  Register button until roll numbers are current need to await this. */
   const refreshNow = useCallback(async () => {
-    if (!sessionPda) return;
-    // Both in one round-trip's worth of latency. The session fetch is a
-    // single getAccountInfo, far cheaper than the getProgramAccounts scan
-    // it rides along with, and it's what tells us whether registration is
-    // still open at all.
+    if (!sessionId) return;
+    // All in one round-trip's worth of latency. The session read is a
+    // single view call riding along with the roster read, and it's what
+    // tells us whether registration is still open at all.
     const [rosterResult, sessionResult, labelsResult] = await Promise.allSettled([
-      listRegistrations(sessionPda),
-      // Read through decodeSession rather than `readOnlyProgram.account
-      // .testSession.fetch`, which would throw on an account it does not
-      // recognise and leave `session` null -- and `isRegistrationOpen(null)`
-      // is "open", so the page would look fine while knowing nothing.
-      connection.getAccountInfo(sessionPda).then((info) => (info ? decodeSession(info.data) : null)),
-      fetchRollLabels(sessionPda),
+      listRegistrations(sessionId),
+      fetchSession(sessionId),
+      // Labels are cosmetic and live in the API, which a local dev build
+      // does not have.
+      isLocalDev ? Promise.resolve<RollLabelMap>({}) : fetchRollLabels(sessionId),
     ]);
     if (rosterResult.status === "fulfilled") setRoster(rosterResult.value);
     else log(`error: failed to load roster: ${describeError(rosterResult.reason)}`);
-    if (labelsResult.status === "fulfilled") setRollLabels(labelsResult.value);
+    if (labelsResult.status === "fulfilled") setRollLabels(labelsResult.value ?? {});
     // A failed session fetch leaves `session` as-is rather than nulling it:
     // isRegistrationOpen treats null as "open", so clobbering a known-Ended
     // status on a transient RPC blip would re-enable a button that can only
     // fail.
     if (sessionResult.status === "fulfilled" && sessionResult.value) {
-      setSession(sessionResult.value as unknown as TestSessionAccount);
+      setSession(sessionResult.value);
     }
-  }, [sessionPda, log]);
+  }, [sessionId, log]);
 
   const refresh = useCallback(() => {
     void refreshNow();
@@ -227,56 +243,49 @@ export default function RegisterStudents() {
     refresh();
   }, [refresh]);
 
-  // listRegistrations is a getProgramAccounts scan -- the most
-  // credit-expensive call this app makes. It used to run on a raw 4s
-  // setInterval that was neither visibility-gated nor paused during a
-  // registration batch, so it competed with the batch's own RPC budget for
-  // minutes at a time. Now hidden-tab-gated, off entirely while busy, and
-  // at 45s rather than 15s: at 15s this was 240 scans/hour while a teacher
-  // merely sat on the page, and nothing here changes except by their own
-  // action. Deliberately NOT routed through cached(): every mutation on
+  // listRegistrations reads the whole roster (a paged view call per 200
+  // students). Hidden-tab-gated, off entirely while busy so it never
+  // competes with a registration batch, and at 45s: nothing here changes
+  // except by the teacher's own action. Deliberately NOT routed through cached(): every mutation on
   // this page awaits refreshNow() to show its own result, and a shared TTL
   // cache would hand that call stale data right after registering someone.
   usePoll(refresh, 45_000, !busy);
 
   useEffect(() => {
-    if (sessionPda) setResumable(loadPendingBatch(sessionPda));
-  }, [sessionPda]);
+    if (sessionId) setResumable(loadPendingBatch(sessionId));
+  }, [sessionId]);
 
-  if (!sessionPda) {
+  if (!sessionId) {
     return (
       <section className="card">
         <h2>Register students</h2>
-        <p className="hint error">that's not a valid test pubkey</p>
+        <p className="hint error">that's not a valid test id</p>
       </section>
     );
   }
 
   const nextRollNumber = roster.length > 0 ? Math.max(...roster.map((r) => r.rollNumber)) + 1 : 1;
   const registrationOpen = isRegistrationOpen(session);
+  const removalOpen = isRemovalOpen(session);
 
-  // Pure computation from what's typed -- no RPC, so it can update live as
-  // rows are added. The real transaction count comes from the packer at
-  // send time; this is a preview so the cost isn't a surprise at the popup.
+  // Pure computation from what's typed and the fee read on mount -- no RPC
+  // per keystroke, so it can update live as rows are added. Same two
+  // functions the batch's own pre-flight balance check uses, so the
+  // preview and the check agree. What it covers: the AVAX forwarded to
+  // each student's exam wallet, plus the gas for the registration
+  // transactions. There is no rent on this chain; whatever funding a
+  // student does not spend is swept back to the creator after the exam (studentIdentity.ts).
   const validEntries = students.filter((s) => s.name.trim());
-  // The registering wallet also pays each student's submission rent, so
-  // the preview includes it.
-  const previewFundPerStudent = studentFundLamportsFor({
-    questionCount: session?.questionCount,
-    durationSeconds: session?.durationSeconds.toNumber(),
-  });
   const costPreview =
-    validEntries.length > 0
-      ? {
-          ...estimateRegistrationCost(
-            validEntries.map((s) => s.name.trim().length),
-            previewFundPerStudent,
-            Math.ceil(validEntries.length / STUDENTS_PER_TX_ESTIMATE),
-            0,
-            session ? candidateSubmissionSize(session.questionCount) : 0
+    validEntries.length > 0 && feePerGasWei !== null
+      ? estimateRegistrationCost(
+          validEntries.length,
+          studentFundWeiFor(
+            { questionCount: session?.questionCount, durationSeconds: session?.durationSeconds },
+            feePerGasWei
           ),
-          txCount: Math.ceil(validEntries.length / STUDENTS_PER_TX_ESTIMATE),
-        }
+          feePerGasWei
+        )
       : null;
 
   // useCallback with no deps (functional setState needs none) so the
@@ -323,12 +332,12 @@ export default function RegisterStudents() {
   };
 
   const handleDiscardResume = () => {
-    if (sessionPda) clearPendingBatch(sessionPda);
+    clearPendingBatch(sessionId);
     setResumable(null);
   };
 
   const handleRegister = async () => {
-    if (!anchorWallet || !publicKey) {
+    if (!signer || !address) {
       log("error: connect a wallet first");
       return;
     }
@@ -359,8 +368,8 @@ export default function RegisterStudents() {
       return;
     }
     // Catch an obvious mistake before it wastes a transaction: two rows
-    // claiming the same roll number can't both register (it's the PDA
-    // seed), and the second one's failure takes its whole transaction --
+    // claiming the same roll number can't both register (the contract
+    // rejects a taken roll), and the second one's failure takes its whole transaction --
     // and the innocent students batched alongside it -- down with it.
     const seenRolls = new Map<string, string>();
     for (const s of toRegister) {
@@ -374,21 +383,22 @@ export default function RegisterStudents() {
       seenRolls.set(rollKey, s.name);
     }
 
+    setBusy(true);
     try {
       const candidates = toRegister.map((s) => ({ name: s.name, ...parseRollInput(s.roll) }));
 
       const outcome = await runRegistrationBatch(
-        anchorWallet,
-        sessionPda,
+        signer,
+        sessionId,
         candidates,
         (p) => setProgress(p),
         (pending) =>
           savePendingBatch(
-            sessionPda,
+            sessionId,
             pending.map((c) => ({ name: c.name, roll: c.label ?? String(c.rollNumber ?? "") }))
           ),
-        // Needed to store exam codes for a v2 test; cached for an hour, so
-        // normally no extra wallet prompt.
+        // Needed to store the exam codes; cached for an hour, so normally
+        // no extra wallet prompt.
         ensureTeacherSession
       );
 
@@ -401,9 +411,11 @@ export default function RegisterStudents() {
       const toLabel = [...outcome.landed, ...outcome.alreadyRegistered]
         .filter((c): c is typeof c & { label: string } => !!c.label)
         .map((c) => ({ rollNumber: c.rollNumber, label: c.label }));
-      if (toLabel.length > 0) {
+      // A local dev build has no API to save them to; the roster then
+      // simply shows the plain roll numbers.
+      if (toLabel.length > 0 && !isLocalDev) {
         try {
-          await saveRollLabels(sessionPda, toLabel);
+          await saveRollLabels(sessionId, toLabel);
         } catch (err) {
           log(`error: registered, but saving roll number label(s) failed: ${describeError(err)}`);
         }
@@ -411,7 +423,7 @@ export default function RegisterStudents() {
 
       if (outcome.sendResult === null) {
         setStudents([EMPTY_ENTRY]);
-        clearPendingBatch(sessionPda);
+        clearPendingBatch(sessionId);
         log(`all ${toRegister.length} student(s) are already registered -- nothing to do`);
         await refreshNow();
         return;
@@ -423,17 +435,16 @@ export default function RegisterStudents() {
         roll: c.label ?? String(c.rollNumber ?? ""),
       }));
       setStudents(missedEntries.length > 0 ? missedEntries : [EMPTY_ENTRY]);
-      if (missedEntries.length === 0) clearPendingBatch(sessionPda);
-      else savePendingBatch(sessionPda, missedEntries);
+      if (missedEntries.length === 0) clearPendingBatch(sessionId);
+      else savePendingBatch(sessionId, missedEntries);
 
       const skippedNote = outcome.alreadyRegistered.length > 0 ? ` (${outcome.alreadyRegistered.length} already registered, skipped)` : "";
       const result = outcome.sendResult;
       if (outcome.missed.length === 0) {
-        const fundingSol = (outcome.fundedLamportsPerStudent * outcome.landed.length) / 1_000_000_000;
+        const fundingWei = outcome.fundedWeiPerStudent * BigInt(outcome.landed.length);
         log(
           `registered ${outcome.landed.length} student(s)${skippedNote} and funded their exam wallets with ` +
-            `${fundingSol.toFixed(4)} SOL total, in ${result.chunkCount} transaction${result.chunkCount === 1 ? "" : "s"} ` +
-            `and one wallet approval`
+            `${formatAvax(fundingWei)} ${NATIVE_SYMBOL} total, in ${result.chunkCount} transaction${result.chunkCount === 1 ? "" : "s"}`
         );
       } else {
         const unresolved = result.itemStatus.filter((s) => s === "unknown").length;
@@ -457,42 +468,6 @@ export default function RegisterStudents() {
   };
 
   /**
-   * Builds the removal instruction for one student, for either layout.
-   *
-   * v2 needs the student's submission account as well, because
-   * `register_student` created both and `remove_student` closes
-   * both. `owners` is the roll -> candidate map read from chain
-   * (`listSubmissionOwners`), so no exam code is needed: a v2 pubkey
-   * derives from a secret this page does not hold. It is read once per
-   * removal action, not once per student.
-   *
-   * `submission` is passed explicitly even though Anchor could derive it:
-   * its seed is `submission.candidate`, which references the very account
-   * being resolved, so resolution quietly gives up.
-   */
-  const buildRemoveInstruction = async (
-    program: ReturnType<typeof programFor>,
-    r: StudentRegistrationAccount,
-    owners: Map<number, PublicKey>
-  ) => {
-    if (session === null) throw new Error("test not loaded");
-    const candidate = owners.get(r.rollNumber);
-    if (!candidate) {
-      throw new Error(
-        `roll number ${r.rollNumber} has no submission account on-chain, so it cannot be removed ` +
-          `through the normal path`
-      );
-    }
-    return removeStudent(program, {
-      authority: publicKey!,
-      rentPayer: session.rentPayer,
-      session: sessionPda,
-      rollNumber: r.rollNumber,
-      candidate,
-    });
-  };
-
-  /**
    * Deletes the exam codes of seats that were just removed.
    *
    * Runs after the on-chain removal, not before. The other order risks a
@@ -507,7 +482,7 @@ export default function RegisterStudents() {
     if (rollNumbers.length === 0) return;
     try {
       await ensureTeacherSession();
-      await deleteExamCodes(sessionPda.toBase58(), rollNumbers);
+      await deleteIssuedExamCodes(sessionId, rollNumbers);
     } catch (err) {
       log(
         `error: removed on-chain, but deleting the exam code(s) for roll ${rollNumbers.join(", ")} failed -- ` +
@@ -518,16 +493,16 @@ export default function RegisterStudents() {
   };
 
   const handleRemove = async (r: StudentRegistrationAccount) => {
-    if (!anchorWallet || !publicKey) {
+    if (!signer || !address) {
       log("error: connect a wallet first");
       return;
     }
     setBusy(true);
     try {
-      const program = programFor(anchorWallet);
-      const owners = await listSubmissionOwners(sessionPda);
-      const ix = await buildRemoveInstruction(program, r, owners);
-      assertBatchLanded(await sendBatch(anchorWallet, [ix]), "removing the student");
+      assertBatchLanded(
+        await removeStudents(examFor(signer), sessionId, [r.rollNumber]),
+        "removing the student"
+      );
       log(`removed roll number ${r.rollNumber} (${r.name})`);
       await forgetCodes([r.rollNumber]);
       refresh();
@@ -540,9 +515,9 @@ export default function RegisterStudents() {
 
   // Drop ticks for students who are no longer on the roster. The 45s poll
   // and every mutation replace this list, and a stale roll number would
-  // otherwise build a removal instruction for an account that has already
-  // gone -- which fails the whole chunk it is packed into, taking valid
-  // removals down with it.
+  // otherwise ask the contract to remove a student who has already gone
+  // -- which reverts the whole transaction it is packed into, taking
+  // valid removals down with it.
   useEffect(() => {
     setSelected((prev) => {
       if (prev.size === 0) return prev;
@@ -567,16 +542,13 @@ export default function RegisterStudents() {
     });
 
   /**
-   * Removes every ticked student under ONE wallet approval.
-   *
-   * `sendBatch` is the same packer the registration path uses: it chunks
-   * the instructions to fit a transaction, picks durable nonces when there
-   * are too many for one blockhash, and asks the wallet to sign exactly
-   * once regardless. Removing a full class was previously one approval per
-   * student.
+   * Removes every ticked student, 40 per transaction (`removeStudents`),
+   * with one wallet approval per transaction -- so a whole class is a
+   * handful of approvals rather than one per student. Each transaction is
+   * all-or-nothing.
    */
   const handleRemoveSelected = async () => {
-    if (!anchorWallet || !publicKey) {
+    if (!signer || !address) {
       log("error: connect a wallet first");
       return;
     }
@@ -596,8 +568,9 @@ export default function RegisterStudents() {
     if (
       !window.confirm(
         `Remove ${targets.length} registered student${targets.length === 1 ? "" : "s"}? ` +
-          `Each registration is deleted and its rent refunded to you. This can't be undone, ` +
-          `though you can register them again afterwards.${reuseWarning}`
+          `Each registration is deleted on-chain. The ${NATIVE_SYMBOL} already sent to fund their exam ` +
+          `wallets is not returned. This can't be undone, though you can register them again ` +
+          `afterwards.${reuseWarning}`
       )
     ) {
       return;
@@ -605,17 +578,18 @@ export default function RegisterStudents() {
 
     setBusy(true);
     try {
-      const program = programFor(anchorWallet);
-      // One chain read for the whole selection, not one per student.
-      const owners = await listSubmissionOwners(sessionPda);
-      const instructions = await Promise.all(targets.map((r) => buildRemoveInstruction(program, r, owners)));
-
-      await sendBatch(anchorWallet, instructions);
+      // Does not throw for a transaction that is refused or reverts; the
+      // roster read below is what says who went.
+      const sendResult = await removeStudents(
+        examFor(signer),
+        sessionId,
+        targets.map((r) => r.rollNumber)
+      );
 
       // The chain decides who actually went, not the send layer: a chunk
       // reported `unknown` (we stopped waiting) may still have landed. Same
       // reconcile-from-chain step the registration path does.
-      const after = await listRegistrations(sessionPda);
+      const after = await listRegistrations(sessionId);
       const stillThere = new Set(after.map((r) => r.rollNumber));
       const kept = targets.filter((r) => stillThere.has(r.rollNumber));
       const removedCount = targets.length - kept.length;
@@ -625,9 +599,11 @@ export default function RegisterStudents() {
 
       if (removedCount > 0) log(`removed ${removedCount} student${removedCount === 1 ? "" : "s"}`);
       if (kept.length > 0) {
+        const firstFailure = sendResult.chunkOutcomes.find((o) => o.status !== "landed")?.error;
         log(
           `error: ${kept.length} of ${targets.length} could not be removed and are still listed -- ` +
-            `they stay selected, press Remove selected again to retry just those`
+            `they stay selected, press Remove selected again to retry just those` +
+            (firstFailure ? ` (${describeError(firstFailure)})` : "")
         );
       }
       // Leave the failures ticked so a retry is one click, not a re-selection.
@@ -641,29 +617,24 @@ export default function RegisterStudents() {
   };
 
   const handleCloseSession = async () => {
-    if (!anchorWallet || !publicKey) {
+    if (!signer || !address) {
       log("error: connect a wallet first");
       return;
     }
     if (
       !window.confirm(
-        "Close this test permanently? This can't be undone -- the test account is deleted and its rent refunded. This only works while no student is registered, so nothing is left orphaned."
+        "Close this test permanently? This can't be undone -- the test is retired on-chain and its id can never be reused. Nothing is refunded. Before the test is unlocked this only works while no student is registered, so nothing is left orphaned."
       )
     ) {
       return;
     }
     setBusy(true);
     try {
-      const program = programFor(anchorWallet);
-      // close_session refunds the recorded rent_payer and refuses once
-      // any student is registered (or the test has opened), so it can never
-      // leave orphaned accounts behind.
-      assertBatchLanded(
-        await sendBatch(anchorWallet, [
-          await closeSession(program, { authority: publicKey!, rentPayer: session!.rentPayer, session: sessionPda }),
-        ]),
-        "closing the test"
-      );
+      // Authority only. Before results are published `closeSession`
+      // refuses once any student is registered (`SessionHasCandidates`) or
+      // the test has been unlocked (`AlreadyUnlocked`); after publication
+      // it refuses until the dispute window has passed.
+      await sendTx(() => sendCalls(examFor(signer), [closeSession(sessionId)]));
       log("test closed");
       navigate("/");
     } catch (err) {
@@ -759,20 +730,24 @@ export default function RegisterStudents() {
           <button type="button" onClick={addRow} disabled={busy || !registrationOpen}>
             + add row
           </button>
-          <button disabled={busy || !publicKey || !registrationOpen} onClick={handleRegister}>
+          <button disabled={busy || !address || !registrationOpen} onClick={handleRegister}>
             {busy ? "Registering..." : "Register"}
           </button>
           {!busy && costPreview && (
             <span className="hint" style={{ margin: 0 }}>
-              Estimated {costPreview.totalSol.toFixed(3)} SOL &middot; ~{costPreview.txCount} transaction
-              {costPreview.txCount === 1 ? "" : "s"} &middot; one wallet approval
+              Estimated {formatAvax(costPreview.totalWei)} {NATIVE_SYMBOL} ({formatAvax(costPreview.fundingWei)} to
+              fund student exam wallets + gas) &middot; {costPreview.transactions} transaction
+              {costPreview.transactions === 1 ? "" : "s"} &middot;{" "}
+              {costPreview.transactions === 1
+                ? "one wallet approval"
+                : `${costPreview.transactions} wallet approvals (${STUDENTS_PER_TX_ESTIMATE} students each)`}
             </span>
           )}
         </div>
       </section>
 
       <CopyFromPreviousTestPanel
-        sessionPda={sessionPda}
+        sessionPda={sessionId}
         destinationRoster={roster}
         registrationOpen={registrationOpen}
         busy={busy}
@@ -785,7 +760,7 @@ export default function RegisterStudents() {
         {session !== null && roster.length > 0 && (
           <p className="hint">
             Each student needs their exam code to sit this test.{" "}
-            <Link to={`/session/${sessionPda.toBase58()}/slips`}>Print exam code slips</Link>
+            <Link to={`/session/${sessionId}/slips`}>Print exam code slips</Link>
             {" "}— also where a lost slip is reprinted.
           </p>
         )}
@@ -814,12 +789,17 @@ export default function RegisterStudents() {
               <button
                 type="button"
                 className="btn-danger-ghost"
-                disabled={busy || selected.size === 0}
+                disabled={busy || selected.size === 0 || !removalOpen}
                 onClick={handleRemoveSelected}
               >
                 Remove selected{selected.size > 0 ? ` (${selected.size})` : ""}
               </button>
             </div>
+            {!removalOpen && (
+              <p className="hint">
+                Students can only be removed before the test is unlocked, so this roster can no longer shrink.
+              </p>
+            )}
             <div className="table-scroll">
             <table>
               <tbody>
@@ -837,10 +817,10 @@ export default function RegisterStudents() {
                     <td>{displayRoll(r.rollNumber, rollLabels)}</td>
                     <td>{r.name}</td>
                     <td className="mono">
-                      <Link to={`/session/${sessionPda.toBase58()}/results?roll=${r.rollNumber}`}>results</Link>
+                      <Link to={`/session/${sessionId}/results?roll=${r.rollNumber}`}>results</Link>
                     </td>
                     <td>
-                      <button type="button" disabled={busy} onClick={() => handleRemove(r)}>
+                      <button type="button" disabled={busy || !removalOpen} onClick={() => handleRemove(r)}>
                         remove
                       </button>
                     </td>
@@ -856,13 +836,14 @@ export default function RegisterStudents() {
       <section className="card">
         <h2 style={{ color: "var(--danger)" }}>Danger zone</h2>
         <p className="hint">
-          Close this test permanently if it was created by mistake or was only for testing. This deletes the
-          test account and refunds its rent to you -- it can't be undone. Any students already registered, or
-          submissions/certificates recorded against it, are left orphaned rather than deleted.
+          Close this test permanently if it was created by mistake or was only for testing. This retires the
+          test on-chain and it can't be undone; nothing is refunded (there is no rent on this chain, and gas
+          already spent is spent). It only works before the test is unlocked and while no student is
+          registered -- remove them above first -- or, once results are published, after the dispute window.
         </p>
         <button
           type="button"
-          disabled={busy || !publicKey}
+          disabled={busy || !address}
           onClick={handleCloseSession}
           style={{ borderColor: "var(--danger-border)", color: "var(--danger)" }}
         >

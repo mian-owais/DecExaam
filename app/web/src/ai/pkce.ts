@@ -75,9 +75,9 @@ export function createNonce(): string {
  * S256: the challenge is base64url(sha256(verifier)).
  *
  * Deliberately calls `crypto.subtle` directly instead of importing
- * `sha256` from solana.ts -- that module pulls in Anchor and web3.js, and
- * this runs on a callback page that is intentionally outside
- * SolanaProviders (same reasoning as errors.ts).
+ * `sha256` from chain.ts -- that module pulls in ethers and the contract
+ * bindings, and this runs on a callback page that is intentionally
+ * outside ChainProviders (same reasoning as errors.ts).
  *
  * `crypto.subtle` needs a secure context; dev is served over HTTPS by
  * vite-plugin-mkcert for exactly this reason.

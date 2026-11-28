@@ -1,7 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { PublicKey } from "@solana/web3.js";
-import { useConnection } from "@solana/wallet-adapter-react";
 import { useTestSessionState } from "../hooks";
 import Badge from "../components/Badge";
 import { KeyValueList, KeyValueRow } from "../components/KeyValue";
@@ -14,21 +12,23 @@ import { useLog } from "../log";
 import { answerKeyCommitment, bytesEqual, decodeAnswer } from "../answerKey";
 import { decryptPaper } from "../paperCrypto";
 import {
-  connection as rpcConnection,
   describeError,
-  PROGRAM_ID,
+  explorerUrl,
+  fetchSession,
+  lastBlockAtOrBefore,
+  LOG_RANGE,
+  parseAddress,
+  parseSessionId,
+  provider,
+  readExam,
+  resultLogRange,
   sha256,
   statusLabel,
-} from "../solana";
+} from "../chain";
+import { isLocalDev } from "../localDev";
 import { storage } from "../storage";
 import { downloadBlob } from "../certificateImage";
-import {
-  fetchRegistration,
-  listRegistrations,
-  listSubmissionOwners,
-  type StudentRegistrationAccount,
-} from "../rollNumber";
-import { decodeSession } from "../accountDecode";
+import { fetchRegistration, listSubmissionOwners, type StudentRegistrationAccount } from "../rollNumber";
 import type { CandidateSubmissionAccount } from "../hooks";
 import type { ResultTree } from "../resultLeaves";
 import { candidateForRoll, loadPublishedTree, rowsFromAccounts, rowsFromTree } from "../examResults";
@@ -56,7 +56,55 @@ function toHex(bytes: number[] | Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-type Provenance = { signature: string; blockTime: number | null } | null;
+type Provenance = { txHash: string; blockTime: number | null } | null;
+
+/** How many log windows `findCreation` reads at once, and how many it will read before giving up. */
+const CREATION_WINDOW_BATCH = 4;
+const CREATION_MAX_WINDOWS = 48;
+
+/**
+ * The transaction that created a session, and so fixed its commitments.
+ *
+ * Found from the `SessionInitialized` log. A session does not record the
+ * block it was created in, so the search starts at the exam's start time
+ * (one window past it, for a test created after its own start time) and
+ * walks backwards, a few windows at a time, stopping at the first hit.
+ * It is capped: on a public RPC each window is one request, and this row
+ * is context for the hash check below it, not the proof itself. A test
+ * created longer before its start time than the cap covers resolves to
+ * null and the row is simply not shown.
+ */
+async function findCreation(sessionId: string, startTime: number): Promise<Provenance> {
+  const span = LOG_RANGE.maxLogRange;
+  const [startBlock, head] = await Promise.all([lastBlockAtOrBefore(startTime), provider.getBlockNumber()]);
+  const filter = readExam.filters.SessionInitialized(sessionId);
+  let to = Math.max(LOG_RANGE.fromBlock, Math.min(head, startBlock + span));
+  for (let done = 0; done < CREATION_MAX_WINDOWS && to >= LOG_RANGE.fromBlock; ) {
+    const windows: [number, number][] = [];
+    for (let i = 0; i < CREATION_WINDOW_BATCH && to >= LOG_RANGE.fromBlock; i++) {
+      const from = Math.max(LOG_RANGE.fromBlock, to - span + 1);
+      windows.push([from, to]);
+      to = from - 1;
+    }
+    done += windows.length;
+    const logs = (await Promise.all(windows.map(([from, end]) => readExam.queryFilter(filter, from, end)))).flat();
+    if (logs.length > 0) {
+      const log = logs[0];
+      return { txHash: log.transactionHash, blockTime: Number(log.args.createdAt) || null };
+    }
+  }
+  return null;
+}
+
+/**
+ * Roll labels are off-chain (the `/api` backend). Under `isLocalDev` there
+ * is no backend, so a failed or empty read there means "no labels" rather
+ * than an error; everywhere else the call behaves as it always has.
+ */
+function loadRollLabels(sessionId: string): Promise<RollLabelMap> {
+  const labels = cached(`roll-labels:${sessionId}`, 30_000, () => fetchRollLabels(sessionId));
+  return isLocalDev ? labels.then((map) => map ?? {}).catch(() => ({})) : labels;
+}
 
 function describeRawAnswer(question: Question, answer: RawAnswer): string {
   if (answer.type === "mcq" && question.type === "mcq") {
@@ -73,12 +121,12 @@ function describeRawAnswer(question: Question, answer: RawAnswer): string {
  *
  * `accepted` is the canonical byte form revealed on-chain, the same encoding
  * a student's own answer is stored in -- so it decodes back through exactly
- * the same path their answer does. A question can accept more than one
- * variant (MAX_ACCEPTED_PER_QUESTION in state.rs), hence the join.
+ * the same path their answer does. The shape is a list (see
+ * `acceptedAnswersFor`), hence the join.
  */
 function describeAcceptedAnswers(question: Question, accepted: Uint8Array[]): string {
   const texts = accepted
-    .map((bytes) => describeRawAnswer(question, decodeAnswer(question, new Uint8Array(bytes))))
+    .map((bytes) => describeRawAnswer(question, decodeAnswer(question, bytes)))
     .filter((text) => text.length > 0);
   return texts.length > 0 ? texts.join(" or ") : "--";
 }
@@ -103,19 +151,12 @@ function resolvePassPercent(passParam: string | null, sessionKey: string | null)
  * times (identity, the marked paper, the class sheet) and the answer is a
  * single immutable root.
  */
-function loadTreeFor(sessionPda: PublicKey): Promise<ResultTree | null> {
-  return cached(`v2tree:${sessionPda.toBase58()}`, 60_000, async () => {
-    const info = await rpcConnection.getAccountInfo(sessionPda);
-    const decoded = info ? decodeSession(info.data) : null;
-    if (!decoded) return null;
-    const publishedAt = (decoded.resultsPublishedAt as { toNumber(): number }).toNumber();
-    if (publishedAt === 0) return null;
-    return loadPublishedTree(
-      rpcConnection,
-      PROGRAM_ID,
-      sessionPda,
-      new Uint8Array(decoded.resultsRoot as number[]),
-      decoded.resultsCount as number
+function loadTreeFor(sessionId: string): Promise<ResultTree | null> {
+  return cached(`v2tree:${sessionId}`, 60_000, async () => {
+    const current = await fetchSession(sessionId);
+    if (!current || current.resultsPublishedAt === 0) return null;
+    return loadPublishedTree(readExam, sessionId, current.resultsRoot, current.resultsCount, () =>
+      resultLogRange(current)
     );
   });
 }
@@ -125,84 +166,93 @@ export default function ResultsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { log } = useLog();
 
-  const sessionPda = useMemo(() => {
-    try {
-      return pda ? new PublicKey(pda) : null;
-    } catch {
-      return null;
-    }
-  }, [pda]);
+  // The route parameter is still called `:pda`; it holds the session id
+  // (`0x` + 64 hex), normalised to lowercase here.
+  const sessionId = useMemo(() => parseSessionId(pda), [pda]);
 
   const rollInput = searchParams.get("roll") ?? "";
   const candidateInput = searchParams.get("candidate") ?? "";
   const [searchMode, setSearchMode] = useState<"roll" | "pubkey">(() => (candidateInput ? "pubkey" : "roll"));
   const [resolving, setResolving] = useState(false);
-  // "live" because after `close_candidate` the registration is gone; the name
+  // "live" because after `closeCandidate` the registration is gone; the name
   // is then recovered from the verified results tree (see `registration` below).
   const [liveRegistration, setRegistration] = useState<StudentRegistrationAccount | null>(null);
-  const [derivedPubkey, setDerivedPubkey] = useState<PublicKey | null>(null);
+  const [derivedAddress, setDerivedAddress] = useState<string | null>(null);
   const [rollLabelMap, setRollLabelMap] = useState<RollLabelMap>({});
 
   useEffect(() => {
-    if (!sessionPda) return;
-    cached(`roll-labels:${sessionPda.toBase58()}`, 30_000, () => fetchRollLabels(sessionPda))
+    if (!sessionId) return;
+    loadRollLabels(sessionId)
       .then(setRollLabelMap)
       .catch(() => {});
-  }, [sessionPda]);
+  }, [sessionId]);
 
   useEffect(() => {
     setRegistration(null);
-    setDerivedPubkey(null);
+    setDerivedAddress(null);
     const roll = resolveRollInput(rollInput, rollLabelMap);
-    if (!sessionPda || roll === null) return;
+    if (!sessionId || roll === null) return;
+    let cancelled = false;
     setResolving(true);
     // The wallet derives from a secret code this page does not hold, so it
-    // is read off the chain instead -- from the submission accounts while
-    // they exist, from the verified results tree once they have been
+    // is read off the chain instead -- from the roster while the candidate
+    // records exist, from the verified results tree once they have been
     // closed.
     Promise.all([
-      candidateForRoll(sessionPda, roll, {
-        owners: (s) => cached(`owners:${s.toBase58()}`, 30_000, () => listSubmissionOwners(s)),
+      candidateForRoll(sessionId, roll, {
+        owners: (s) => cached(`owners:${s}`, 30_000, () => listSubmissionOwners(s)),
         tree: loadTreeFor,
       }),
-      fetchRegistration(sessionPda, roll),
+      fetchRegistration(sessionId, roll),
     ])
-      .then(([pk, reg]) => {
-        setDerivedPubkey(pk);
+      .then(([address, reg]) => {
+        if (cancelled) return;
+        setDerivedAddress(address);
         setRegistration(reg);
       })
       .catch((err) => log(`error: ${describeError(err)}`))
-      .finally(() => setResolving(false));
-  }, [sessionPda, rollInput, rollLabelMap, log]);
+      .finally(() => {
+        if (!cancelled) setResolving(false);
+      });
+    return () => {
+      // A superseded lookup must not leave "looking up..." on screen.
+      cancelled = true;
+      setResolving(false);
+    };
+  }, [sessionId, rollInput, rollLabelMap, log]);
 
-  const candidatePda = useMemo(() => {
-    if (derivedPubkey) return derivedPubkey;
-    try {
-      return candidateInput ? new PublicKey(candidateInput) : null;
-    } catch {
-      return null;
-    }
-  }, [derivedPubkey, candidateInput]);
+  const candidateAddress = useMemo(
+    () => derivedAddress ?? parseAddress(candidateInput.trim()),
+    [derivedAddress, candidateInput]
+  );
 
   const { session, submission: liveSubmission, loaded: sessionStateLoaded } = useTestSessionState(
-    sessionPda,
-    candidatePda
+    sessionId,
+    candidateAddress
   );
 
   // Once results are published, the verified tree is the source. See
   // examResults.ts for why it is used for the whole post-publication life and
   // not only after the submissions have been closed.
-  const publishedAt = session ? session.resultsPublishedAt.toNumber() : 0;
+  const publishedAt = session ? session.resultsPublishedAt : 0;
   const [resultTree, setResultTree] = useState<ResultTree | null>(null);
   const [resultTreeError, setResultTreeError] = useState<string | null>(null);
   useEffect(() => {
     setResultTree(null);
     setResultTreeError(null);
-    if (!sessionPda || publishedAt === 0) return;
-    loadTreeFor(sessionPda)
-      .then(setResultTree)
-      .catch((err) => setResultTreeError(describeError(err)));
-  }, [sessionPda, publishedAt]);
+    if (!sessionId || publishedAt === 0) return;
+    let cancelled = false;
+    loadTreeFor(sessionId)
+      .then((tree) => {
+        if (!cancelled) setResultTree(tree);
+      })
+      .catch((err) => {
+        if (!cancelled) setResultTreeError(describeError(err));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId, publishedAt]);
   const status = session ? statusLabel(session.status) : null;
   const [questions, setQuestions] = useState<Question[] | null>(null);
   const [paperVerified, setPaperVerified] = useState<boolean | null>(null);
@@ -213,10 +263,10 @@ export default function ResultsPage() {
     if (!session?.contentKeyRevealed) return;
     storage
       .get(session.questionsUri)
-      .then((ciphertext) => decryptPaper(ciphertext, new Uint8Array(session.questionsDecryptionKey)))
+      .then((ciphertext) => decryptPaper(ciphertext, session.questionsDecryptionKey))
       .then(async (plaintext) => {
         const computed = await sha256(plaintext);
-        setPaperVerified(bytesEqual(computed, new Uint8Array(session.questionsContentHash)));
+        setPaperVerified(bytesEqual(computed, session.questionsContentHash));
         setQuestions(JSON.parse(new TextDecoder().decode(plaintext)) as Question[]);
       })
       .catch((err) => log(`error: failed to load question paper: ${describeError(err)}`));
@@ -239,40 +289,42 @@ export default function ResultsPage() {
   const [listing, setListing] = useState<TestListing | null>(null);
   useEffect(() => {
     setListing(null);
-    if (!sessionPda) return;
+    if (!sessionId) return;
     let cancelled = false;
-    fetchTestListing(sessionPda.toBase58())
+    fetchTestListing(sessionId)
       .then((row) => {
-        if (!cancelled) setListing(row);
+        if (!cancelled) setListing(row ?? null);
       })
       .catch(() => {
         // No listing for this test -- expected, not an error worth logging.
+        // Also where a local dev server lands: it has no /api backend.
       });
     return () => {
       cancelled = true;
     };
-  }, [sessionPda]);
+  }, [sessionId]);
 
   /**
    * The test creator's white-label branding (see fetchCreatorBrand's doc
    * comment) -- best-effort and non-blocking, same shape as the listing
-   * fetch just above. Keyed on the on-chain `authority` pubkey (available
+   * fetch just above. Keyed on the on-chain `authority` address (available
    * once `session` resolves via useTestSessionState above), NOT on the
    * listing: an unlisted, direct-registration test still has a creator
    * wallet and should still show that creator's brand.
    */
   const [brand, setBrand] = useState<CreatorBrand | null>(null);
-  const authorityWallet = session?.authority.toBase58() ?? null;
+  const authorityWallet = session?.authority ?? null;
   useEffect(() => {
     setBrand(null);
     if (!authorityWallet) return;
     let cancelled = false;
     cached(`creator-brand:${authorityWallet}`, 5 * 60_000, () => fetchCreatorBrand(authorityWallet))
       .then((row) => {
-        if (!cancelled) setBrand(row);
+        if (!cancelled) setBrand(row ?? null);
       })
       .catch(() => {
-        // No brand set, or the lookup failed -- the sheet falls back to
+        // No brand set, or the lookup failed (always, on a local dev
+        // server with no /api backend) -- the sheet falls back to
         // `institution`/DecExam either way, so this isn't worth logging.
       });
     return () => {
@@ -280,37 +332,43 @@ export default function ResultsPage() {
     };
   }, [authorityWallet]);
 
-  const { connection } = useConnection();
   const [provenance, setProvenance] = useState<Provenance>(null);
+  // A primitive, so the session poll (a new `session` object every
+  // tick) does not restart the search below.
+  const sessionStartTime = session ? session.startTime : null;
   const [verified, setVerified] = useState<boolean | null>(null);
   const [computedHex, setComputedHex] = useState<string | null>(null);
 
   useEffect(() => {
     setProvenance(null);
-    if (!sessionPda) return;
-    connection
-      .getSignaturesForAddress(sessionPda, { limit: 1000 })
-      .then((sigs) => {
-        if (sigs.length === 0) return;
-        // Newest-first; the oldest entry is the account's creation transaction.
-        const oldest = sigs[sigs.length - 1];
-        setProvenance({ signature: oldest.signature, blockTime: oldest.blockTime ?? null });
+    if (!sessionId || sessionStartTime === null) return;
+    let cancelled = false;
+    cached(`creation:${sessionId}`, 10 * 60_000, () => findCreation(sessionId, sessionStartTime))
+      .then((found) => {
+        if (!cancelled) setProvenance(found);
       })
       .catch(() => {
         // Best-effort provenance -- the hash check below is the real proof.
       });
-  }, [sessionPda, connection]);
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId, sessionStartTime]);
 
   useEffect(() => {
     setVerified(null);
     setComputedHex(null);
     if (!session?.keyRevealed) return;
-    const salt = new Uint8Array(session.salt);
-    // The commitment is DOMAIN || u32le(len) || key || salt.
-    answerKeyCommitment(new Uint8Array(session.revealedAnswerKey), salt).then((computed) => {
+    let cancelled = false;
+    // The commitment is sha256(DOMAIN || u32le(len) || key || salt).
+    answerKeyCommitment(session.revealedAnswerKey, session.salt).then((computed) => {
+      if (cancelled) return;
       setComputedHex(toHex(computed));
-      setVerified(bytesEqual(computed, new Uint8Array(session.answerKeyCommitment)));
+      setVerified(bytesEqual(computed, session.answerKeyCommitment));
     });
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed off keyRevealed
     // (flips once, then stable), not `session` -- see the identical note above.
   }, [session?.keyRevealed]);
@@ -319,18 +377,16 @@ export default function ResultsPage() {
   const [classResultsLoading, setClassResultsLoading] = useState(false);
 
   const refreshClassResults = useCallback(() => {
-    if (!sessionPda || !session || status !== "completed") return;
+    if (!sessionId || !session || status !== "completed") return;
     setClassResultsLoading(true);
 
     // Published: the verified tree, complete and identical before and after
-    // the submissions are closed. Unpublished: the live submissions, which
+    // the candidate records are closed. Unpublished: the live roster, which
     // is also the only source that reflects scoring still in progress.
     const rows =
       publishedAt > 0
-        ? loadTreeFor(sessionPda).then((tree) => (tree ? rowsFromTree(tree) : []))
-        : listRegistrations(sessionPda).then((roster) =>
-            rowsFromAccounts(rpcConnection, PROGRAM_ID, sessionPda, roster, session.questionCount)
-          );
+        ? loadTreeFor(sessionId).then((tree) => (tree ? rowsFromTree(tree) : []))
+        : rowsFromAccounts(readExam, sessionId, session.questionCount);
     return rows
       .then((list) =>
         setClassResults(list.map((r) => ({ ...r, displayRoll: displayRoll(r.rollNumber, rollLabelMap) })))
@@ -340,7 +396,7 @@ export default function ResultsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed off the derived
     // `status` string (changes rarely, stable once "completed"), not `session` -- see
     // the identical note above.
-  }, [sessionPda, status, rollLabelMap, log, publishedAt]);
+  }, [sessionId, status, rollLabelMap, log, publishedAt]);
 
   useEffect(() => {
     setClassResults(null);
@@ -352,7 +408,7 @@ export default function ResultsPage() {
   /* The result sheet: derived figures, exports and sharing               */
   /* -------------------------------------------------------------------- */
 
-  const sessionKey = sessionPda?.toBase58() ?? null;
+  const sessionKey = sessionId;
 
   /**
    * The pass mark in force for this sheet, in precedence order: the
@@ -390,7 +446,7 @@ export default function ResultsPage() {
     [rankedRows, passPercent, questionCount]
   );
 
-  const startTimeSeconds = session ? session.startTime.toNumber() : null;
+  const startTimeSeconds = session ? session.startTime : null;
   const examName = session?.name?.trim() || listing?.title?.trim() || "Untitled examination";
 
   const sheetMeta = {
@@ -399,7 +455,7 @@ export default function ResultsPage() {
     className: listing?.eligibility?.trim() || null,
     examDateLabel: formatExamDate(startTimeSeconds),
     examDateTimeLabel: formatExamDateTime(startTimeSeconds),
-    durationLabel: session ? formatDuration(session.durationSeconds.toNumber()) : "--",
+    durationLabel: session ? formatDuration(session.durationSeconds) : "--",
     questionCount,
     brandName: brand?.brandName ?? null,
     brandLogoUrl: brandLogoUrl(brand?.brandLogoUri),
@@ -407,8 +463,8 @@ export default function ResultsPage() {
 
   // The pass mark rides along only when it differs from the default, so
   // the common case stays a clean, memorable link.
-  const shareUrl = sessionPda
-    ? `${window.location.origin}/session/${sessionPda.toBase58()}/results` +
+  const shareUrl = sessionId
+    ? `${window.location.origin}/session/${sessionId}/results` +
       (passPercent === DEFAULT_PASS_PERCENT ? "" : `?pass=${passPercent}`)
     : window.location.href;
 
@@ -423,6 +479,7 @@ export default function ResultsPage() {
   };
 
   const [shareOpen, setShareOpen] = useState(false);
+  const provenanceUrl = provenance ? explorerUrl(provenance.txHash) : null;
 
   const pdfFilename = useMemo(() => {
     const iso = startTimeSeconds
@@ -432,47 +489,46 @@ export default function ResultsPage() {
   }, [examName, startTimeSeconds]);
 
   const handleDownloadClassResults = () => {
-    if (!classResults || !sessionPda) return;
+    if (!classResults || !sessionId) return;
     downloadBlob(
       new Blob([buildResultCsv(rankedRows, passPercent, questionCount)], { type: "text/csv;charset=utf-8;" }),
       `${pdfFilename}.csv`
     );
   };
 
-  if (!sessionPda) {
+  if (!sessionId) {
     return (
       <section className="card">
         <h2>Results</h2>
-        <p className="hint error">that's not a valid test pubkey</p>
+        <p className="hint error">that's not a valid test ID</p>
       </section>
     );
   }
 
   const rollNumber = resolveRollInput(rollInput, rollLabelMap);
 
-  // The live account when there is one, else what the verified tree says.
+  // The live record when there is one, else what the verified tree says.
   // Defined once here so every existing render reference to `registration`
-  // and `submission` is unchanged: after `close_candidate` both accounts are
+  // and `submission` is unchanged: after `closeCandidate` the record is
   // gone, and the tree (verified against the published root) is all that
   // remains of the student's name, answers and score.
   const leaf = resultTree && rollNumber !== null ? resultTree.leaves.find((l) => l.rollNumber === rollNumber) : undefined;
   const registration: StudentRegistrationAccount | null =
     liveRegistration ??
-    (leaf && sessionPda ? { testSession: sessionPda, rollNumber: leaf.rollNumber, name: leaf.name } : null);
+    (leaf ? { sessionId, rollNumber: leaf.rollNumber, name: leaf.name, candidate: leaf.candidateAddress } : null);
   const submission: CandidateSubmissionAccount | null =
     liveSubmission ??
-    (leaf && sessionPda
+    (leaf
       ? {
-          candidate: new PublicKey(leaf.candidate),
-          testSession: sessionPda,
+          candidate: leaf.candidateAddress,
           rollNumber: leaf.rollNumber,
-          rentPayerKind: {},
-          answers: Array.from(leaf.answers),
+          name: leaf.name,
+          answers: leaf.answers,
           timestamps: leaf.timestamps,
           locked: leaf.attempted,
           score: leaf.score,
           scored: true,
-          bump: 0,
+          attempted: leaf.attempted,
         }
       : null);
 
@@ -494,7 +550,7 @@ export default function ResultsPage() {
           <h2>Individual result</h2>
           <div className="results-test-id">
             <span className="kv-key">Test</span>
-            <CopyableMono value={sessionPda.toBase58()} />
+            <CopyableMono value={sessionId} />
           </div>
         </div>
         <p className="hint">
@@ -505,7 +561,7 @@ export default function ResultsPage() {
           <Tabs
             tabs={[
               { key: "roll", label: "By roll number" },
-              { key: "pubkey", label: "By pubkey" },
+              { key: "pubkey", label: "By wallet address" },
             ]}
             active={searchMode}
             onChange={(key) => setSearchMode(key as "roll" | "pubkey")}
@@ -521,7 +577,7 @@ export default function ResultsPage() {
             <input
               value={candidateInput}
               onChange={(e) => setSearchParams(e.target.value ? { candidate: e.target.value } : {})}
-              placeholder="candidate pubkey"
+              placeholder="candidate wallet address (0x...)"
             />
           )}
         </div>
@@ -529,7 +585,7 @@ export default function ResultsPage() {
         {resultTreeError && (
           <p className="hint error">
             This exam's published results could not be recovered from the chain ({resultTreeError}). Results
-            older than the RPC node's transaction history may need a node with a longer retention.
+            older than the RPC node's event-log history may need a node with a longer retention.
           </p>
         )}
         {resolving && <p className="hint">looking up...</p>}
@@ -546,7 +602,7 @@ export default function ResultsPage() {
         )}
       </section>
 
-      {status === "completed" && candidatePda && (
+      {status === "completed" && candidateAddress && (
         <section className="card print-hide">
           <h2>Marked paper</h2>
           {!sessionStateLoaded ? (
@@ -570,7 +626,7 @@ export default function ResultsPage() {
               </div>
               {rollNumber !== null && (
                 <p>
-                  <Link to={`/session/${sessionPda.toBase58()}/certificate?roll=${rollNumber}`}>
+                  <Link to={`/session/${sessionId}/certificate?roll=${rollNumber}`}>
                     View certificate
                   </Link>
                 </p>
@@ -638,7 +694,7 @@ export default function ResultsPage() {
     status === "completed" ? (
       <ClassResultSheet
         key="class"
-        sessionPda={sessionPda}
+        sessionId={sessionId}
         rows={rankedRows}
         stats={classStats}
         loading={classResultsLoading && classResults === null}
@@ -685,7 +741,7 @@ export default function ResultsPage() {
             </span>
             <p>
               The answer key is committed as a one-way hash at test creation and only revealed after the exam window
-              closes. The program has no instruction that can change the commitment before reveal -- this lets anyone
+              closes. The contract has no function that can change the commitment before reveal -- this lets anyone
               independently confirm that what was revealed really is what was committed, with nothing swapped in
               between.
             </p>
@@ -702,7 +758,16 @@ export default function ResultsPage() {
                 <span className="mono">
                   {provenance.blockTime ? new Date(provenance.blockTime * 1000).toLocaleString() : "unknown time"}
                 </span>{" "}
-                <CopyableMono value={provenance.signature} head={6} tail={4} />
+                <CopyableMono value={provenance.txHash} head={6} tail={4} />
+                {/* No explorer on a local node: the bare hash is all there is. */}
+                {provenanceUrl && (
+                  <>
+                    {" "}
+                    <a href={provenanceUrl} target="_blank" rel="noreferrer">
+                      view transaction
+                    </a>
+                  </>
+                )}
               </KeyValueRow>
             )}
           </KeyValueList>

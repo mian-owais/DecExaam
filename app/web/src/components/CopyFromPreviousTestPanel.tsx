@@ -1,10 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { normalizeStudentName } from "../studentName";
-import { PublicKey } from "@solana/web3.js";
-import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
+import { useWallet } from "../evm/wallet";
 import { useLog } from "../log";
-import { describeError, listTestSessions, sessionRoleFor } from "../solana";
-import type { TestSessionAccount } from "../hooks";
+import { describeError, formatAvax, listTestSessions, NATIVE_SYMBOL, sessionRoleFor, type SessionEntry } from "../chain";
 import { listRegistrations, type StudentRegistrationAccount } from "../rollNumber";
 import { runRegistrationBatch, type RegisterProgress } from "../registrationBatch";
 import { useEnsureTeacherSession } from "../teacherAuth";
@@ -13,7 +11,8 @@ import BatchProgressPanel from "./BatchProgressPanel";
 import EmptyState from "./EmptyState";
 
 type Props = {
-  sessionPda: PublicKey;
+  /** The destination test's session id (`0x` + 64 hex). The prop kept its name. */
+  sessionPda: string;
   /** The page's own `roster` state -- what's already registered in THIS test, used to pre-exclude overlap from the source test's roster below. */
   destinationRoster: StudentRegistrationAccount[];
   registrationOpen: boolean;
@@ -36,7 +35,7 @@ const COPY_RESUME_HINT =
  * `(test_session, roll_number, name)`. Roll numbers are reallocated for
  * the destination session rather than copied -- `runRegistrationBatch`
  * (registrationBatch.ts) assigns them, and never reuses one, since a roll
- * number is what a candidate's exam keypair is derived from.
+ * number is part of what a candidate's exam wallet is derived from.
  *
  * This comment used to explain at length how the copy worked without a
  * plaintext ID, citing `StudentRegistration.cnic_hash` as
@@ -55,12 +54,12 @@ export default function CopyFromPreviousTestPanel({
   setBusy,
   onRegistered,
 }: Props) {
-  const { publicKey } = useWallet();
-  const anchorWallet = useAnchorWallet();
+  const { address, signer } = useWallet();
+  const sessionId = sessionPda.toLowerCase();
   const { log } = useLog();
   const ensureTeacherSession = useEnsureTeacherSession();
 
-  const [sourceSessions, setSourceSessions] = useState<{ pubkey: PublicKey; account: TestSessionAccount }[] | null>(null);
+  const [sourceSessions, setSourceSessions] = useState<SessionEntry[] | null>(null);
   const [sourcePda, setSourcePda] = useState<string>("");
   const [sourceRoster, setSourceRoster] = useState<StudentRegistrationAccount[] | null>(null);
   const [loadingRoster, setLoadingRoster] = useState(false);
@@ -69,10 +68,10 @@ export default function CopyFromPreviousTestPanel({
   const [progress, setProgress] = useState<RegisterProgress | null>(null);
 
   // Same cache key CreatorDashboard.tsx already uses for this exact
-  // program-wide scan -- landing here right after the dashboard shouldn't
+  // contract-wide list -- landing here right after the dashboard shouldn't
   // pay for a second one.
   useEffect(() => {
-    if (!publicKey) {
+    if (!address) {
       setSourceSessions(null);
       return;
     }
@@ -81,7 +80,7 @@ export default function CopyFromPreviousTestPanel({
       .then((all) => {
         if (cancelled) return;
         const mine = all.filter(
-          (s) => sessionRoleFor(s.account, publicKey) === "authority" && !s.pubkey.equals(sessionPda)
+          (s) => sessionRoleFor(s.account, address) === "authority" && s.sessionId !== sessionId
         );
         setSourceSessions(mine);
       })
@@ -91,7 +90,7 @@ export default function CopyFromPreviousTestPanel({
     return () => {
       cancelled = true;
     };
-  }, [publicKey, sessionPda, log]);
+  }, [address, sessionId, log]);
 
   useEffect(() => {
     setSourceRoster(null);
@@ -100,8 +99,7 @@ export default function CopyFromPreviousTestPanel({
     if (!sourcePda) return;
     let cancelled = false;
     setLoadingRoster(true);
-    const pda = new PublicKey(sourcePda);
-    cached(`roster:${sourcePda}`, 30_000, () => listRegistrations(pda))
+    cached(`roster:${sourcePda}`, 30_000, () => listRegistrations(sourcePda))
       .then((rows) => {
         if (!cancelled) setSourceRoster(rows);
       })
@@ -150,10 +148,10 @@ export default function CopyFromPreviousTestPanel({
 
   const clearSelection = () => setSelected(new Set());
 
-  const sourceName = sourceSessions?.find((s) => s.pubkey.toBase58() === sourcePda)?.account.name.trim() || "that test";
+  const sourceName = sourceSessions?.find((s) => s.sessionId === sourcePda)?.account.name.trim() || "that test";
 
   const handleCopyRegister = async () => {
-    if (!anchorWallet || !publicKey) {
+    if (!signer || !address) {
       log("error: connect a wallet first");
       return;
     }
@@ -168,8 +166,8 @@ export default function CopyFromPreviousTestPanel({
     try {
       const candidates = rows.map((r) => ({ name: r.name, rollNumber: r.rollNumber }));
       const outcome = await runRegistrationBatch(
-        anchorWallet,
-        sessionPda,
+        signer,
+        sessionId,
         candidates,
         (p) => setProgress(p),
         undefined,
@@ -192,12 +190,12 @@ export default function CopyFromPreviousTestPanel({
       const skippedNote = outcome.alreadyRegistered.length > 0 ? ` (${outcome.alreadyRegistered.length} already registered, skipped)` : "";
       const result = outcome.sendResult;
       if (outcome.missed.length === 0) {
-        const fundingSol = (outcome.fundedLamportsPerStudent * outcome.landed.length) / 1_000_000_000;
+        const fundingWei = outcome.fundedWeiPerStudent * BigInt(outcome.landed.length);
         log(
           `registered ${outcome.landed.length} student(s) from "${sourceName}"${skippedNote} and funded their exam ` +
-            `wallets with ${fundingSol.toFixed(4)} SOL total, in ${result.chunkCount} transaction${
+            `wallets with ${formatAvax(fundingWei)} ${NATIVE_SYMBOL} total, in ${result.chunkCount} transaction${
               result.chunkCount === 1 ? "" : "s"
-            } and one wallet approval`
+            } (one wallet approval each)`
         );
       } else {
         const unresolved = result.itemStatus.filter((s) => s === "unknown").length;
@@ -239,7 +237,7 @@ export default function CopyFromPreviousTestPanel({
             <select id="copy-source-test" value={sourcePda} onChange={(e) => setSourcePda(e.target.value)}>
               <option value="">Select a test...</option>
               {sourceSessions.map((s) => (
-                <option key={s.pubkey.toBase58()} value={s.pubkey.toBase58()}>
+                <option key={s.sessionId} value={s.sessionId}>
                   {s.account.name.trim() || "(unnamed test)"}
                 </option>
               ))}
@@ -314,7 +312,7 @@ export default function CopyFromPreviousTestPanel({
                       <div className="bulk-action-bar-actions">
                         <button
                           type="button"
-                          disabled={busy || !publicKey || !registrationOpen}
+                          disabled={busy || !address || !registrationOpen}
                           onClick={handleCopyRegister}
                         >
                           {busy ? "Registering..." : `Register ${selected.size} selected student${selected.size === 1 ? "" : "s"}`}

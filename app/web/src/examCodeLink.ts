@@ -36,7 +36,14 @@ const MAX_LINK_LEN = 512;
 /** The fragment key. Short because it is printed into a QR, where every byte costs modules. */
 const CODE_KEY = "c";
 
-export type ExamCodeLink = { sessionPda: string; roll: string; code: string };
+/**
+ * A session id: `0x` and exactly 64 hex digits. Written out rather than
+ * imported, for the same reason as in certificateLink.ts.
+ */
+const SESSION_ID_RE = /^0x[0-9a-fA-F]{64}$/;
+
+/** `sessionId` is lowercase, whatever case the link was written in. */
+export type ExamCodeLink = { sessionId: string; roll: string; code: string };
 
 /**
  * The URL a slip's QR encodes.
@@ -47,13 +54,13 @@ export type ExamCodeLink = { sessionPda: string; roll: string; code: string };
  */
 export function buildExamCodeUrl(
   origin: string,
-  sessionPda: string,
+  sessionId: string,
   displayRoll: string,
   code: string
 ): string {
   const normalized = normalizeExamCode(code);
   return (
-    `${origin}/session/${sessionPda}/take` +
+    `${origin}/session/${sessionId}/take` +
     `?roll=${encodeURIComponent(displayRoll)}` +
     `#${CODE_KEY}=${encodeURIComponent(normalized)}`
   );
@@ -84,14 +91,14 @@ export function parseExamCodeLink(raw: string): ExamCodeLink | null {
   const match = /^\/session\/([^/]+)\/take\/?$/.exec(url.pathname);
   if (!match) return null;
 
-  let sessionPda: string;
+  let sessionId: string;
   try {
-    sessionPda = decodeURIComponent(match[1]);
+    sessionId = decodeURIComponent(match[1]);
   } catch {
     // A lone "%" makes decodeURIComponent throw. That is a reject, not a crash.
     return null;
   }
-  if (!sessionPda) return null;
+  if (!SESSION_ID_RE.test(sessionId)) return null;
 
   const roll = url.searchParams.get("roll");
   if (!roll) return null;
@@ -99,7 +106,7 @@ export function parseExamCodeLink(raw: string): ExamCodeLink | null {
   const code = readCodeFromFragment(url.hash);
   if (!code) return null;
 
-  return { sessionPda, roll, code };
+  return { sessionId: sessionId.toLowerCase(), roll, code };
 }
 
 /** `#c=<code>` -> the normalized code, or null. */

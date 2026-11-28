@@ -1,4 +1,3 @@
-import type { PublicKey } from "@solana/web3.js";
 
 /**
  * Off-chain, creator-chosen display labels for on-chain roll numbers (e.g.
@@ -22,8 +21,8 @@ async function asJson<T>(res: Response): Promise<T> {
 }
 
 /** Every roll label recorded for a test, keyed by roll number -- public, no auth required (matches the on-chain roster's own exposure level). */
-export function fetchRollLabels(sessionPda: PublicKey): Promise<RollLabelMap> {
-  return fetch(`/api/tests/${sessionPda.toBase58()}/meta?resource=rollLabels`, { credentials: "include" }).then((r) =>
+export function fetchRollLabels(sessionId: string): Promise<RollLabelMap> {
+  return fetch(`/api/tests/${sessionId.toLowerCase()}/meta?resource=rollLabels`, { credentials: "include" }).then((r) =>
     asJson<RollLabelMap>(r)
   );
 }
@@ -48,10 +47,10 @@ export function searchRollLabel(label: string): Promise<RollLabelMatch[]> {
 
 /** Bulk-saves labels for a test -- the caller must be signed in as that test's on-chain authority wallet (enforced server-side). */
 export function saveRollLabels(
-  sessionPda: PublicKey,
+  sessionId: string,
   entries: { rollNumber: number; label: string }[]
 ): Promise<{ ok: true }> {
-  return fetch(`/api/tests/${sessionPda.toBase58()}/meta?resource=rollLabels`, {
+  return fetch(`/api/tests/${sessionId.toLowerCase()}/meta?resource=rollLabels`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ entries }),

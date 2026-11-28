@@ -1,18 +1,20 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 
 /**
- * A narrow JSON-RPC relay to the fallback Solana provider, so the app can
- * fail over to a paid endpoint without its API key ever reaching a browser.
+ * A narrow JSON-RPC relay to the app's EVM provider, so the app can fail
+ * over to a paid endpoint without its API key ever reaching a browser.
  *
- * The client's failover (src/rpcFailover.ts) normally points at a provider
- * URL directly, which means the key is inlined into the public bundle --
- * every `VITE_` variable is. That was measured to be genuinely unprotected:
- * the provider's "Allowed Domains" rule saved successfully but did not
- * enforce (requests with `Origin: https://evil.example`, and with no Origin
- * at all, were served), so the key was usable by anyone who read the
- * bundle. Pointing the client at `/api/rpc` instead keeps the key in
- * `SOLANA_FALLBACK_RPC_URL`, a server-only variable with no `VITE_` prefix,
- * which Vite never inlines.
+ * A client pointed at a provider URL directly (VITE_EVM_RPC_URL) has that
+ * URL, key included, inlined into the public bundle -- every `VITE_`
+ * variable is. That was measured to be genuinely unprotected on the
+ * provider this app used before: its "Allowed Domains" rule saved
+ * successfully but did not enforce (requests with
+ * `Origin: https://evil.example`, and with no Origin at all, were served),
+ * so the key was usable by anyone who read the bundle. Pointing the client
+ * at `/api/rpc` instead keeps the key in `EVM_RPC_URL`, a server-only
+ * variable with no `VITE_` prefix, which Vite never inlines. It is the same
+ * variable api/_evm.ts reads for the backend's own chain reads, so the two
+ * cannot end up on different providers.
  *
  * Be clear about what this does and does not buy. It removes a stealable
  * credential and replaces it with a relay that anyone can call. The gain is
@@ -28,76 +30,75 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
  */
 
 /**
- * The JSON-RPC methods the app can ask for, gathered from every
- * `connection.*` call in src/ plus the ones Anchor and
- * `confirmTransaction` make on their own.
+ * The JSON-RPC methods the app can ask for: what an ethers provider sends
+ * for the contract reads, event queries and transactions in src/, plus the
+ * ones it makes on its own to price, nonce and confirm a transaction.
  *
  * Deny by default. This does not stop an abuser burning credits -- the
  * rate limit is what bounds that -- but it does stop the relay being used
- * as a general-purpose gateway to the provider's other APIs, which is a
- * different and larger blast radius than "reads devnet accounts".
+ * as a general-purpose gateway to the provider's other APIs (tracing,
+ * debug, account management), which is a different and larger blast radius
+ * than "reads public chain state".
  *
- * Adding a `connection.someNewMethod()` call to the client means adding it
- * here too, or it will work normally and fail only during a failover,
- * which is the worst time to discover it.
+ * `eth_sendRawTransaction` is the one write, and it is safe to relay for
+ * the reason its name gives: the transaction arrives already signed by the
+ * caller's own key, so the relay can neither alter it nor originate one.
+ * `eth_sendTransaction`, which asks the node to sign, is not here.
+ *
+ * A client call that reaches for a method outside this list works normally
+ * against the public endpoint and fails only through the relay, which is
+ * the worst time to discover it -- so adding one there means adding it here.
  */
 const ALLOWED_RPC_METHODS = new Set([
-  "getAccountInfo",
-  "getBalance",
-  "getBlockHeight",
-  "getBlockTime",
-  "getEpochInfo",
-  "getFeeForMessage",
-  "getGenesisHash",
-  "getHealth",
-  "getLatestBlockhash",
-  "getMinimumBalanceForRentExemption",
-  "getMultipleAccounts",
-  "getProgramAccounts",
-  "getRecentPrioritizationFees",
-  "getSignatureStatuses",
-  "getSignaturesForAddress",
-  "getSlot",
-  "getTransaction",
-  "getVersion",
-  "isBlockhashValid",
-  "sendTransaction",
-  "simulateTransaction",
+  "eth_blockNumber",
+  "eth_call",
+  "eth_chainId",
+  "eth_estimateGas",
+  "eth_feeHistory",
+  "eth_gasPrice",
+  "eth_getBalance",
+  "eth_getBlockByNumber",
+  "eth_getCode",
+  "eth_getLogs",
+  "eth_getTransactionByHash",
+  "eth_getTransactionCount",
+  "eth_getTransactionReceipt",
+  "eth_maxPriorityFeePerGas",
+  "eth_sendRawTransaction",
 ]);
 
 /**
  * Methods whose answer may be served to a *different* caller from cache.
  *
  * All of them return public chain state, and the cache key includes the
- * exact parameters, so one student's account read can never be handed to
- * another -- their pubkeys differ, so their keys differ. What this does
- * capture is the read every student makes of the *same* account: during an
- * exam every candidate polls the one session account, which without this
- * costs one upstream call per student per tick and with it costs one call
- * per tick in total.
+ * exact parameters, so one student's read can never be handed to another
+ * -- their addresses differ, so their keys differ. What this does capture
+ * is the read every student makes of the *same* thing: during an exam
+ * every candidate polls the one session with an identical `eth_call`,
+ * which without this costs one upstream call per student per tick and with
+ * it costs one call per tick in total.
  *
- * Excluded on purpose: `getSignatureStatuses` and `isBlockhashValid`, where
- * the caller is polling precisely for a change and staleness defeats the
- * point; `getLatestBlockhash`, where a stale value shortens a transaction's
- * validity window for no real saving; and both write methods, which are not
- * reads at all.
+ * Excluded on purpose, each because a stale answer does harm rather than
+ * merely being old:
+ *
+ *   - `eth_getTransactionReceipt`, `eth_getTransactionByHash` and
+ *     `eth_blockNumber`, where the caller is polling precisely for a
+ *     change -- a student waiting for their own transaction to confirm
+ *     must not be told "not yet" from a 5s-old answer;
+ *   - `eth_getTransactionCount`, where a stale nonce makes the next
+ *     transaction collide with the one before it;
+ *   - `eth_estimateGas` and the three fee methods, with
+ *     `eth_getBlockByNumber` alongside them because the latest block's
+ *     base fee is what a wallet prices from -- an estimate made against
+ *     old state is how a transaction ends up underpriced or out of gas;
+ *   - `eth_sendRawTransaction`, which is not a read at all.
  */
 const CACHEABLE_RPC_METHODS = new Set([
-  "getAccountInfo",
-  "getBalance",
-  "getBlockHeight",
-  "getBlockTime",
-  "getEpochInfo",
-  "getGenesisHash",
-  "getHealth",
-  "getMinimumBalanceForRentExemption",
-  "getMultipleAccounts",
-  "getProgramAccounts",
-  "getRecentPrioritizationFees",
-  "getSignaturesForAddress",
-  "getSlot",
-  "getTransaction",
-  "getVersion",
+  "eth_call",
+  "eth_chainId",
+  "eth_getBalance",
+  "eth_getCode",
+  "eth_getLogs",
 ]);
 
 /**
@@ -134,10 +135,18 @@ function cacheKeyFor(body: unknown): string | null {
   return `${method}:${JSON.stringify(params ?? null)}`;
 }
 
-/** Generous next to a real request (a signed transaction is ~1.6KB base64) but far below Vercel's 4.5MB. */
+/**
+ * Generous next to a real request -- the largest is a signed
+ * `registerStudents` transaction for a full batch, tens of KB as hex --
+ * but far below Vercel's 4.5MB.
+ */
 const MAX_BODY_BYTES = 128 * 1024;
 
-/** web3.js batches `getMultipleAccounts` internally; this bounds one request's fan-out. */
+/**
+ * ethers coalesces calls made in the same tick into one JSON-RPC batch;
+ * this bounds one request's fan-out. A provider pointed here must be built
+ * with `batchMaxCount` at or under this, since ethers' own default is 100.
+ */
 const MAX_BATCH_SIZE = 25;
 
 /** Upstream is a paid provider -- don't hold a function open on it indefinitely. */
@@ -223,9 +232,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   // Unset means the relay is simply not configured. 503 is deliberate:
-  // the client's failover treats it as "fallback unavailable" and falls
-  // back to the primary rather than failing the user's request.
-  const upstream = process.env.SOLANA_FALLBACK_RPC_URL;
+  // a client failing over treats it as "fallback unavailable" and goes
+  // back to the public endpoint rather than failing the user's request.
+  // There is no default on purpose -- api/_evm.ts falls back to the public
+  // endpoint for its own reads, but relaying browsers to an endpoint they
+  // can already reach directly would add a hop and a rate limit for nothing.
+  const upstream = process.env.EVM_RPC_URL;
   if (!upstream) {
     res.status(503).json({ error: "fallback rpc is not configured" });
     return;

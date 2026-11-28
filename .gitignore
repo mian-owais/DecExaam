@@ -9,3 +9,11 @@ dist
 .yarn
 .surfpool
 .storage-cache
+.local-db
+
+# Secrets never go in the repo; the templates do.
+.env*
+!.env.example
+
+# Local copy of the pre-migration Solana web app (already in git history).
+app/web-solana-backup/

@@ -4,6 +4,7 @@ import StatusBadge from "./StatusBadge";
 import ActivityTimeline from "./ActivityTimeline";
 import { KeyValueList, KeyValueRow } from "./KeyValue";
 import { fetchAuditLog, type AuditEntry, type TeacherRequestRow } from "../testListingApi";
+import { isLocalDev } from "../localDev";
 
 /** Side-panel candidate profile -- opened from a row in TeacherRegistrationRequests.tsx's table. Same fields already fetched per row, plus that student's own activity on this test. */
 export default function CandidateDrawer({
@@ -20,6 +21,11 @@ export default function CandidateDrawer({
   useEffect(() => {
     if (!row) return;
     setEntries(null);
+    // The audit log lives in the API, which a local dev build does not have.
+    if (isLocalDev) {
+      setEntries([]);
+      return;
+    }
     fetchAuditLog(testPda, row.studentId)
       .then(setEntries)
       .catch(() => setEntries([]));

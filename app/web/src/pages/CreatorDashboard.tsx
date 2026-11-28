@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
-import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
+import { useWallet } from "../evm/wallet";
+import WalletConnectButton from "../components/WalletConnectButton";
+import { isLocalDev } from "../localDev";
+import { sameAddress } from "../sessionShape";
 import Badge from "../components/Badge";
 import StatusBadge from "../components/StatusBadge";
 import StatCard from "../components/StatCard";
@@ -16,20 +18,32 @@ import { useEnsureTeacherSession } from "../teacherAuth";
 import { fetchCreatorBrand, updateCreatorBrand } from "../creatorApi";
 import { uploadBrandLogo, brandLogoUrl, MAX_LOGO_BYTES } from "../brandLogo";
 import { useLog } from "../log";
-import { listRegistrations, listSubmissionOwners, type SessionRosterStats } from "../rollNumber";
-import { closeCandidate, closeSession, listSubmissions, removeStudent } from "../examInstructions";
+import type { SessionRosterStats } from "../rollNumber";
+import { closeCandidates, closeSession, listSubmissions, removeStudents, REMOVE_CHUNK, sendCalls } from "../examInstructions";
+import { CLOSE_CHUNK } from "../evm/batching";
 import { buildCreatorRosterStats } from "../history";
 import { cached, invalidate } from "../chainCache";
-import { assertBatchLanded, connection, describeError, PROGRAM_ID, listTestSessions, programFor, sendBatch, sessionRoleFor, statusLabel } from "../solana";
-import type { TestSessionAccount } from "../hooks";
-import { PublicKey } from "@solana/web3.js";
+import {
+  assertBatchLanded,
+  chainTime,
+  describeError,
+  examFor,
+  fetchSession,
+  listTestSessions,
+  parseSessionId,
+  readExam,
+  sendTx,
+  sessionRoleFor,
+  statusLabel,
+  type SessionEntry,
+} from "../chain";
 
-type Row = { pubkey: PublicKey; account: TestSessionAccount };
+type Row = SessionEntry;
 type StatSlot = SessionRosterStats | "error" | undefined;
 
 /**
  * The creator's own home base -- every session where the connected wallet
- * is the `authority`, across the whole program, with per-session and
+ * is the `authority`, across the whole contract, with per-session and
  * aggregate rollup stats. `SessionDashboard.tsx` remains the place to
  * actually *run* one session; this page only exists to find it again.
  */
@@ -101,7 +115,7 @@ function CreateTestCta({ variant }: { variant: "tile" | "text" }) {
  * status restriction.
  */
 function BrandingCard() {
-  const { publicKey } = useWallet();
+  const { address } = useWallet();
   const ensureTeacherSession = useEnsureTeacherSession();
   const { log } = useLog();
   const [brandName, setBrandName] = useState("");
@@ -113,9 +127,15 @@ function BrandingCard() {
 
   useEffect(() => {
     setLoaded(false);
-    if (!publicKey) return;
+    if (!address) return;
+    // Local development has no /api backend (localDev.ts): the form just
+    // starts blank, exactly as it does when no brand is on file.
+    if (isLocalDev) {
+      setLoaded(true);
+      return;
+    }
     let cancelled = false;
-    fetchCreatorBrand(publicKey.toBase58())
+    fetchCreatorBrand(address)
       .then((brand) => {
         if (cancelled) return;
         setBrandName(brand.brandName ?? "");
@@ -131,7 +151,7 @@ function BrandingCard() {
     return () => {
       cancelled = true;
     };
-  }, [publicKey]);
+  }, [address]);
 
   const handleLogoChange = async (file: File | null) => {
     if (!file) return;
@@ -149,6 +169,12 @@ function BrandingCard() {
   };
 
   const handleSave = async () => {
+    // Branding is stored by the API, and local development has none
+    // (localDev.ts). Said plainly rather than as a parse error.
+    if (isLocalDev) {
+      setError("Branding is saved by the DecExam API, which isn't running in local development.");
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -162,7 +188,7 @@ function BrandingCard() {
     }
   };
 
-  if (!publicKey) return null;
+  if (!address) return null;
 
   return (
     <section className="card">
@@ -234,8 +260,7 @@ function BrandingCard() {
 }
 
 export default function CreatorDashboard() {
-  const { publicKey } = useWallet();
-  const anchorWallet = useAnchorWallet();
+  const { address, signer } = useWallet();
   const { log } = useLog();
   const navigate = useNavigate();
   const [sessions, setSessions] = useState<Row[] | null>(null);
@@ -245,20 +270,20 @@ export default function CreatorDashboard() {
   const [pdaInput, setPdaInput] = useState("");
   const [pdaError, setPdaError] = useState<string | null>(null);
 
-  const openByPubkey = () => {
-    try {
-      const pda = new PublicKey(pdaInput.trim());
-      setPdaError(null);
-      navigate(`/session/${pda.toBase58()}`);
-    } catch {
-      setPdaError("that doesn't look like a valid test pubkey");
+  const openById = () => {
+    const sessionId = parseSessionId(pdaInput.trim());
+    if (!sessionId) {
+      setPdaError("that doesn't look like a valid test id (0x followed by 64 hex characters)");
+      return;
     }
+    setPdaError(null);
+    navigate(`/session/${sessionId}`);
   };
 
   useEffect(() => {
     setSessions(null);
     setStats({});
-    if (!publicKey) return;
+    if (!address) return;
 
     let cancelled = false;
     // Cached: Home fetches this same list within the same minute whenever
@@ -270,32 +295,23 @@ export default function CreatorDashboard() {
         if (cancelled) return;
         // Tests this wallet created *or* is a configured signer on -- a
         // signer needs to reach the session to approve it, and had no way
-        // in before short of being sent the pubkey by hand.
-        const mine = all.filter((s) => sessionRoleFor(s.account, publicKey) !== null);
+        // in before short of being sent the test id by hand.
+        const mine = all.filter((s) => sessionRoleFor(s.account, address) !== null);
         // Painted immediately with what the session list already carries
         // (name, status, start time); stats fill in a moment later without
         // blocking the table, exactly as before.
         setSessions(mine);
-        // One batched pass instead of a per-session loop. This used to be
-        // `runWithConcurrency(mine, 4, fetchSessionRosterStats)` -- 3 calls
-        // per session, one of them a getProgramAccounts, so 10 tests cost
-        // 31 calls and 11 scans, re-paid every 5 minutes by
-        // useAutoRefresh's reload (this route isn't in NEVER_RELOAD). Home
-        // already solved this with buildCreatorRosterStats, which is flat
-        // regardless of session count; the two pages now agree.
-        //
-        // The tradeoff is that stats land together rather than row by row.
-        // At a flat 2 calls that wait is short, and the concurrency cap
-        // that the old comment justified exists precisely because the old
-        // shape burst one scan per session and tripped RPC rate limits.
+        // The same helper Home uses (one paged roster read per test, a few
+        // at a time), so the two pages can never disagree. Stats land
+        // together rather than row by row.
         buildCreatorRosterStats(mine)
           .then((statsBySession) => {
             if (cancelled) return;
             const next: Record<string, SessionRosterStats | "error"> = {};
             for (const s of mine) {
-              const key = s.pubkey.toBase58();
-              const stat = statsBySession.get(key);
-              if (stat) next[key] = stat;
+              // A test whose roster could not be read is left out of the
+              // map; mark it rather than leave its row spinning forever.
+              next[s.sessionId] = statsBySession.get(s.sessionId) ?? "error";
             }
             setStats(next);
           })
@@ -303,7 +319,7 @@ export default function CreatorDashboard() {
             if (cancelled) return;
             // One batched call means one failure mode: mark every row
             // rather than leaving them spinning forever.
-            setStats(Object.fromEntries(mine.map((s) => [s.pubkey.toBase58(), "error" as const])));
+            setStats(Object.fromEntries(mine.map((s) => [s.sessionId, "error" as const])));
           });
       })
       .catch((err) => {
@@ -313,14 +329,14 @@ export default function CreatorDashboard() {
     return () => {
       cancelled = true;
     };
-  }, [publicKey, log, refreshTick]);
+  }, [address, log, refreshTick]);
 
   const totals = useMemo(() => {
     let registered = 0;
     let certificatesIssued = 0;
     let loaded = 0;
     for (const s of sessions ?? []) {
-      const stat = stats[s.pubkey.toBase58()];
+      const stat = stats[s.sessionId];
       if (stat && stat !== "error") {
         registered += stat.registered;
         certificatesIssued += stat.certificatesIssued;
@@ -330,122 +346,135 @@ export default function CreatorDashboard() {
     return { registered, certificatesIssued, loaded };
   }, [sessions, stats]);
 
-  // Deleting a test closes its session account and refunds the rent. The
-  // program only allows that while the test is still a draft (`created`)
-  // AND has no registered students, because once an exam has opened the
-  // session is the permanent record its results are proven against. So a
-  // draft that already has students is cleared first -- removing each
-  // registration refunds it too -- and then closed.
-  const handleDelete = async (pubkey: PublicKey, name: string, _stat: StatSlot) => {
-    if (!anchorWallet) {
+  // Deleting a test closes its session on-chain (`closeSession`). Nothing
+  // is refunded: there is no rent on this chain, and closing costs gas.
+  // The contract allows it in two situations only:
+  //
+  //   - the test is still a draft (`created`) AND has no registered
+  //     students. A draft that already has students is cleared first
+  //     (`removeStudents`) and then closed;
+  //   - results are published and the dispute window has passed. The
+  //     students' records are cleared first (`closeCandidates`), since they
+  //     cannot be reached once the session is gone.
+  //
+  // In between -- opened, results not yet published -- the session is the
+  // record its results will be proven against and cannot be closed.
+  // A closed test's id is retired for good; it can never be reused.
+  const handleDelete = async (sessionId: string, name: string) => {
+    if (!signer || !address) {
       log("error: connect a wallet first");
       return;
     }
     const label = name || "this test";
-    // The row carries the account, which names who paid the rent.
-    const target = sessions?.find((s) => s.pubkey.equals(pubkey))?.account;
-    if (!target) return;
-
-    const finished = target.resultsPublishedAt.toNumber() > 0;
-    const windowEnds = finished ? target.resultsPublishedAt.toNumber() + target.disputeWindowSeconds : 0;
-    // Explained up front rather than discovered as a wallet popup followed
-    // by an opaque on-chain failure.
-    if (!finished && statusLabel(target.status) !== "created") {
-      log(
-        `error: "${label}" can't be deleted yet -- it has been opened but its results aren't published. ` +
-          `Finish it first (end, reveal, score, publish); it can be deleted once the dispute window has passed.`
-      );
-      return;
-    }
-    if (finished && Date.now() / 1000 < windowEnds) {
-      log(
-        `error: "${label}" can be deleted after its dispute window ends, on ` +
-          `${new Date(windowEnds * 1000).toLocaleString()} -- results stay challengeable until then.`
-      );
-      return;
-    }
-    if (!target.authority.equals(anchorWallet.publicKey)) {
-      log(`error: only the wallet that created "${label}" can delete it`);
-      return;
-    }
-    const students = target.submissionsCount;
-    const confirmed = window.confirm(
-      `Delete "${label}" permanently? This can't be undone. The test account is deleted and its rent refunded.` +
-        (finished
-          ? `\n\nThis exam is finished. Deleting it removes the record its certificates are proven against, so ` +
-            `they stop verifying. ${students} student record${students === 1 ? "" : "s"} will be cleared first.`
-          : students > 0
-            ? `\n\nIt has ${students} registered student${students === 1 ? "" : "s"}; they will be removed first ` +
-              `(their rent is refunded too) and their exam codes stop working. Expect two wallet approvals.`
-            : "")
-    );
-    if (!confirmed) return;
-
-    const key = pubkey.toBase58();
+    const key = sessionId;
     setDeletingKey(key);
     try {
-      const program = programFor(anchorWallet);
-      const args = { authority: anchorWallet.publicKey, rentPayer: target.rentPayer, session: pubkey };
-
-      if (finished) {
-        // Reclaim every student's accounts while the session still exists:
-        // `close_candidate` needs it. Permissionless, refunds whoever paid.
-        const rows = await listSubmissions(connection, pubkey, PROGRAM_ID);
-        const reclaim = await Promise.all(
-          rows.map((r) =>
-            closeCandidate(program, {
-              cranker: anchorWallet.publicKey,
-              session: pubkey,
-              authority: target.authority,
-              rentPayer: target.rentPayer,
-              rollNumber: r.rollNumber,
-              candidate: r.candidate,
-              rentPayerKind: r.rentPayerKind,
-            })
-          )
-        );
-        if (reclaim.length > 0) assertBatchLanded(await sendBatch(anchorWallet, reclaim), "clearing the student records");
-      } else if (students > 0) {
-        // Step one, confirmed before step two: the close is refused while
-        // any registration remains, and separate transactions are not
-        // ordered.
-        const [roster, owners] = await Promise.all([listRegistrations(pubkey), listSubmissionOwners(pubkey)]);
-        const removals = await Promise.all(
-          roster.map((r) => {
-            const candidate = owners.get(r.rollNumber);
-            if (!candidate) throw new Error(`roll number ${r.rollNumber} has no submission account on-chain`);
-            return removeStudent(program, { ...args, rollNumber: r.rollNumber, candidate });
-          })
-        );
-        if (removals.length > 0) assertBatchLanded(await sendBatch(anchorWallet, removals), "removing the students");
+      // Read fresh rather than trusted from the row: the list is cached
+      // for a minute, and every decision below turns on the test's status.
+      const target = await fetchSession(sessionId);
+      const forgetRow = () => {
+        // Otherwise the closed test reappears the moment anything (this
+        // page's own refresh, or a Home visit within the TTL) re-reads the
+        // cached list.
+        invalidate("sessions");
+        setSessions((prev) => (prev ? prev.filter((s) => s.sessionId !== sessionId) : prev));
+        setStats((prev) => {
+          const next = { ...prev };
+          delete next[key];
+          return next;
+        });
+      };
+      if (!target) {
+        forgetRow();
+        log(`"${label}" has already been closed`);
+        return;
       }
 
-      assertBatchLanded(await sendBatch(anchorWallet, [await closeSession(program, args)]), "closing the test");
-      if (await connection.getAccountInfo(pubkey)) throw new Error("the test is still on-chain after closing it");
-      // Otherwise the closed test reappears the moment anything (this page's
-      // own refresh, or a Home visit within the TTL) re-reads the cached list.
-      invalidate("sessions");
-      setSessions((prev) => (prev ? prev.filter((s) => !s.pubkey.equals(pubkey)) : prev));
-      setStats((prev) => {
-        const next = { ...prev };
-        delete next[key];
-        return next;
-      });
-      log(`closed "${label}" and refunded its rent to your wallet`);
+      const finished = target.resultsPublishedAt > 0;
+      const windowEnds = finished ? target.resultsPublishedAt + target.disputeWindowSeconds : 0;
+      // Explained up front rather than discovered as a wallet popup followed
+      // by an opaque on-chain failure.
+      if (!finished && statusLabel(target.status) !== "created") {
+        log(
+          `error: "${label}" can't be deleted yet -- it has been opened but its results aren't published. ` +
+            `Finish it first (end, reveal, score, publish); it can be deleted once the dispute window has passed.`
+        );
+        return;
+      }
+      if (finished) {
+        // The contract judges the window by the chain's clock, not this
+        // device's; fall back to the device only if the chain won't say.
+        const now = await chainTime().catch(() => Math.floor(Date.now() / 1000));
+        if (now < windowEnds) {
+          log(
+            `error: "${label}" can be deleted after its dispute window ends, on ` +
+              `${new Date(windowEnds * 1000).toLocaleString()} -- results stay challengeable until then.`
+          );
+          return;
+        }
+      }
+      if (!sameAddress(target.authority, address)) {
+        log(`error: only the wallet that created "${label}" can delete it`);
+        return;
+      }
+
+      // Every registered student has a roster row, before and after the
+      // exam. After results it lists only the records not yet cleared,
+      // which is what has to be cleared now (`submissionsCount` is not
+      // reduced by clearing, so it cannot be used for this).
+      const rolls = (await listSubmissions(readExam, sessionId)).map((r) => r.rollNumber);
+      const students = rolls.length;
+      // One wallet approval per transaction: the clearing transactions,
+      // then the close itself.
+      const approvals = Math.ceil(students / (finished ? CLOSE_CHUNK : REMOVE_CHUNK)) + 1;
+      const confirmed = window.confirm(
+        `Delete "${label}" permanently? This can't be undone. The test is closed on-chain and its id can never ` +
+          `be reused. Closing costs a little gas; nothing is refunded.` +
+          (finished
+            ? `\n\nThis exam is finished. Deleting it removes the record its certificates are proven against, so ` +
+              `they stop verifying.` +
+              (students > 0
+                ? ` ${students} student record${students === 1 ? "" : "s"} will be cleared first. ` +
+                  `Expect ${approvals} wallet approvals.`
+                : "")
+            : students > 0
+              ? `\n\nIt has ${students} registered student${students === 1 ? "" : "s"}; they will be removed first ` +
+                `and their exam codes stop working. The gas funding already sent to their exam wallets is not ` +
+                `returned by removing them. Expect ${approvals} wallet approvals.`
+              : "")
+      );
+      if (!confirmed) return;
+
+      const exam = examFor(signer);
+
+      // Step one, confirmed before step two: the close is refused while a
+      // draft still has registrations, and a finished test's records are
+      // unreachable once the session is gone.
+      if (students > 0) {
+        if (finished) {
+          assertBatchLanded(await closeCandidates(exam, sessionId, rolls), "clearing the student records");
+        } else {
+          assertBatchLanded(await removeStudents(exam, sessionId, rolls), "removing the students");
+        }
+      }
+
+      await sendTx(() => sendCalls(exam, [closeSession(sessionId)]));
+      if (await fetchSession(sessionId)) throw new Error("the test is still on-chain after closing it");
+      forgetRow();
+      log(`closed "${label}"`);
     } catch (err) {
       log(`error: ${describeError(err)}`);
     } finally {
       setDeletingKey(null);
     }
   };
-
-  if (!publicKey) {
+  if (!address) {
     return (
       <section className="card">
         <h2>Your tests</h2>
         <p className="hint">Connect a wallet to see the tests you've created.</p>
         <div className="row wrap" style={{ margin: "14px 0" }}>
-          <WalletMultiButton />
+          <WalletConnectButton />
         </div>
       </section>
     );
@@ -458,11 +487,11 @@ export default function CreatorDashboard() {
           title="Your tests"
           // CopyableMono, not a raw <code>: it truncates the middle,
           // exposes the full value as a title, and adds the copy button --
-          // which is the only thing anyone actually does with a 44-character
-          // base58 string. Same treatment as every other pubkey in the app.
+          // which is the only thing anyone actually does with a 42-character
+          // hex address. Same treatment as every other address in the app.
           description={
             <>
-              Every test created by <CopyableMono value={publicKey.toBase58()} />.
+              Every test created by <CopyableMono value={address} />.
             </>
           }
           actions={
@@ -537,10 +566,10 @@ export default function CreatorDashboard() {
               </thead>
               <tbody>
                 {sessions.map((s) => {
-                  const key = s.pubkey.toBase58();
+                  const key = s.sessionId;
                   const stat = stats[key];
                   const status = statusLabel(s.account.status);
-                  const role = publicKey ? sessionRoleFor(s.account, publicKey) : null;
+                  const role = sessionRoleFor(s.account, address);
                   return (
                     <tr key={key}>
                       {/* The name is the row's most obvious target, so it
@@ -596,7 +625,7 @@ export default function CreatorDashboard() {
                               secondary, so it stays legible and clearly
                               dangerous without outweighing Open. The
                               border only appears on hover/focus. */}
-                          {/* `close_session` is `close = authority`
+                          {/* `closeSession` is authority-only
                               on-chain, so this can only ever succeed for
                               the creator -- offering it to a signer would
                               be a button that always fails. */}
@@ -605,7 +634,7 @@ export default function CreatorDashboard() {
                               type="button"
                               className="btn-danger-ghost"
                               disabled={deletingKey === key}
-                              onClick={() => handleDelete(s.pubkey, s.account.name, stat)}
+                              onClick={() => handleDelete(s.sessionId, s.account.name)}
                             >
                               {deletingKey === key ? "Closing…" : "Delete"}
                             </button>
@@ -627,21 +656,21 @@ export default function CreatorDashboard() {
           that case, deliberately secondary (bottom of the page, small),
           not the page's main way in. */}
       <section className="card">
-        <h3 style={{ fontSize: "0.85rem", marginBottom: 6 }}>Open a test by pubkey</h3>
+        <h3 style={{ fontSize: "0.85rem", marginBottom: 6 }}>Open a test by id</h3>
         <p className="hint">For a test you're a signer on but didn't create yourself.</p>
         <div className="row wrap">
           <input
             value={pdaInput}
             onChange={(e) => setPdaInput(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && openByPubkey()}
-            placeholder="test pubkey"
+            onKeyDown={(e) => e.key === "Enter" && openById()}
+            placeholder="test id (0x...)"
           />
           {/* `type="button"` matters twice over: it is not a submit
               control, and without it this inherits the base `button`
               gradient -- making the page's *most* secondary action (the
               comment above says so) its loudest, and a third distinct
               style for the word "Open" on one screen. */}
-          <button type="button" className="icon-button" onClick={openByPubkey}>
+          <button type="button" className="icon-button" onClick={openById}>
             Open
             <Icon name="arrowRight" size={14} />
           </button>

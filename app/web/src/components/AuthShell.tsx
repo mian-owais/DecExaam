@@ -25,8 +25,8 @@ const TRUST_BADGES: { icon: "shield" | "check" | "layers"; label: string; toolti
   },
   {
     icon: "layers",
-    label: "Powered by Solana",
-    tooltip: "DecExam's exam records live on the Solana blockchain -- fast and inexpensive to verify.",
+    label: "Powered by Avalanche",
+    tooltip: "DecExam's exam records live on the Avalanche blockchain -- fast and inexpensive to verify.",
   },
 ];
 

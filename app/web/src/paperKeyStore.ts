@@ -1,4 +1,3 @@
-import type { PublicKey } from "@solana/web3.js";
 
 /**
  * The question paper's AES-256-GCM decryption key only ever exists
@@ -8,6 +7,12 @@ import type { PublicKey } from "@solana/web3.js";
  * PDA) so navigating between pages -- or reloading -- doesn't lose it.
  */
 const STORAGE_KEY = "decexam:paper-keys";
+
+/**
+ * Entries are keyed by the test's session id in lowercase, so a link
+ * written in mixed case finds the same entry as the route parameter.
+ */
+const keyOf = (sessionId: string) => sessionId.toLowerCase();
 
 function readAll(): Record<string, string> {
   try {
@@ -27,13 +32,13 @@ function fromHex(hex: string): Uint8Array {
   return out;
 }
 
-export function savePaperKey(sessionPda: PublicKey, key: Uint8Array): void {
+export function savePaperKey(sessionId: string, key: Uint8Array): void {
   const all = readAll();
-  all[sessionPda.toBase58()] = toHex(key);
+  all[keyOf(sessionId)] = toHex(key);
   localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
 }
 
-export function loadPaperKey(sessionPda: PublicKey): Uint8Array | null {
-  const hex = readAll()[sessionPda.toBase58()];
+export function loadPaperKey(sessionId: string): Uint8Array | null {
+  const hex = readAll()[keyOf(sessionId)];
   return hex ? fromHex(hex) : null;
 }

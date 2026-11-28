@@ -1,15 +1,21 @@
-import type { PublicKey } from "@solana/web3.js";
-import { connection, getAccountsInfoChunked, PROGRAM_ID, statusLabel } from "./solana";
-import { decodeSession } from "./accountDecode";
+import { readExam, resultLogRange, statusLabel, type SessionEntry } from "./chain";
 import { attemptFor } from "./examResults";
-import { listSubmissions } from "./examInstructions";
+import { listSubmissions, type SubmissionRow } from "./examInstructions";
 import { reduceRosterStats, type SessionRosterStats } from "./rollNumber";
-import type { CertificateData, TestSessionAccount } from "./hooks";
+import type { CertificateData } from "./hooks";
+import { toSessionAccount } from "./sessionShape";
 
-/** A (session, roll number) pair -- the minimal input needed to look a student's attempt up. */
-export type AttemptRef = { sessionPda: PublicKey; rollNumber: number };
+/**
+ * Cross-test history for the two home pages: every test a student sat,
+ * and the roster numbers for every test a creator runs.
+ *
+ * Vite-only (reads through chain.ts's shared contract handle).
+ */
 
-/** Green for a strong score, amber for a middling one, red for a weak one -- the shared three-tier read used by every score badge and chart bar in the app (ResultsPage's per-question table, both Home views, ScoreHistoryChart). */
+/** A (test, roll number) pair -- the minimum needed to look up one student's attempt. */
+export type AttemptRef = { sessionId: string; rollNumber: number };
+
+/** Maps a score ratio (0..1) to the same traffic-light tone used across the app. */
 export function scoreTone(pct: number): "success" | "warning" | "danger" {
   if (pct >= 0.8) return "success";
   if (pct >= 0.5) return "warning";
@@ -17,120 +23,122 @@ export function scoreTone(pct: number): "success" | "warning" | "danger" {
 }
 
 export type TakerAttempt = {
-  sessionPda: PublicKey;
+  sessionId: string;
   rollNumber: number;
-  /** `TestSession.name`, or null if the session account couldn't be fetched (e.g. closed). Callers with a better title (a join request's or listing's) should prefer that first. */
+  /** Null when the session no longer exists (closed after the dispute window). */
   title: string | null;
   status: string | null;
   questionCount: number | null;
   score: number | null;
   hasSubmission: boolean;
   certificate: CertificateData | null;
-  /** `certificate.issuedAt`, falling back to `session.startTime` -- the ordering key for the chart and the history table, oldest first. */
+  /** Unix seconds: certificate issuance, else the test's start time. */
   sortKey: number;
 };
 
+/** How many tests' results are resolved at once. Each may walk a span of the event log. */
+const ATTEMPT_CONCURRENCY = 4;
+
+async function mapPool<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
 /**
- * The single RPC path behind Home's taker view, for both populations (an
- * account holder's approved requests, and a name+roll lookup for a
- * teacher-registered student with no account). One chunked
- * `getMultipleAccounts` pass for the sessions, then per exam the verified
- * results tree (once published) or one scan of that exam's live
- * submissions -- shared across every roll in the same exam.
+ * Resolves each (test, roll number) pair to the student's attempt there.
  *
- * Nothing is derived from a student's key: a submission records its own roll
- * number, and a published result is a leaf in the tree. A session that is
- * gone still yields a row (with no title)
- * rather than throwing, so one stale exam never blanks the history.
+ * The sessions are read together (one JSON-RPC batch). A published test's
+ * result comes from its verified tree, which is cached by root after the
+ * first load; an unpublished one from its live roster, read once per test
+ * however many of the refs point at it. A ref whose test has been closed
+ * comes back with null fields rather than being dropped, so the list
+ * still shows that it existed.
  */
 export async function buildTakerAttempts(refs: AttemptRef[]): Promise<TakerAttempt[]> {
   if (refs.length === 0) return [];
-  const sessionInfos = await getAccountsInfoChunked(refs.map((r) => r.sessionPda));
+  const views = await Promise.all(refs.map((r) => readExam.getSession(r.sessionId)));
+  const liveRows = new Map<string, SubmissionRow[]>();
 
-  // Shared across every row so a history holding several rolls in one exam
-  // reads that exam's submissions once, not once per row.
-  const liveRows = new Map<string, Awaited<ReturnType<typeof listSubmissions>>>();
-
-  return Promise.all(
-    refs.map(async (ref, i): Promise<TakerAttempt> => {
-      const decoded = sessionInfos[i] ? decodeSession(sessionInfos[i]!.data) : null;
-      const session = decoded as unknown as TestSessionAccount | null;
-
-      if (!session) {
-        return {
-          sessionPda: ref.sessionPda,
-          rollNumber: ref.rollNumber,
-          title: null,
-          status: null,
-          questionCount: null,
-          score: null,
-          hasSubmission: false,
-          certificate: null,
-          sortKey: 0,
-        };
-      }
-
-      const attempt = await attemptFor(connection, PROGRAM_ID, ref.sessionPda, session, ref.rollNumber, liveRows).catch(
-        () => ({ score: null, hasSubmission: false, certificate: null })
-      );
+  return mapPool(refs.map((ref, i) => ({ ref, view: views[i] })), ATTEMPT_CONCURRENCY, async ({ ref, view }) => {
+    const session = toSessionAccount(view);
+    if (!session) {
       return {
-        sessionPda: ref.sessionPda,
+        sessionId: ref.sessionId.toLowerCase(),
         rollNumber: ref.rollNumber,
-        title: session.name || null,
-        status: statusLabel(session.status),
-        questionCount: session.questionCount,
-        score: attempt.score,
-        hasSubmission: attempt.hasSubmission,
-        certificate: attempt.certificate,
-        sortKey: attempt.certificate?.issuedAt ?? session.startTime.toNumber(),
+        title: null,
+        status: null,
+        questionCount: null,
+        score: null,
+        hasSubmission: false,
+        certificate: null,
+        sortKey: 0,
       };
-    })
-  );
+    }
+
+    const attempt = await attemptFor(
+      readExam,
+      session.sessionId,
+      session,
+      ref.rollNumber,
+      () => resultLogRange(session),
+      liveRows
+    ).catch(() => ({ score: null, hasSubmission: false, certificate: null }));
+    return {
+      sessionId: session.sessionId,
+      rollNumber: ref.rollNumber,
+      title: session.name || null,
+      status: statusLabel(session.status),
+      questionCount: session.questionCount,
+      score: attempt.score,
+      hasSubmission: attempt.hasSubmission,
+      certificate: attempt.certificate,
+      sortKey: attempt.certificate?.issuedAt ?? session.startTime,
+    };
+  });
 }
 
+/** Roster stats keyed by lowercase session id. */
 export type CreatorRosterStatsBySession = Map<string, SessionRosterStats>;
 
+/** How many rosters are read at once. */
+const ROSTER_CONCURRENCY = 4;
+
 /**
- * Cross-session stats for every test a wallet has created, in ONE scan
- * independent of test count: all submissions are read once and grouped
- * client-side, rather than one `getProgramAccounts` per session, which is
- * the most credit-expensive call the app makes.
+ * Roster numbers for every one of a creator's tests.
  *
- * Sessions with zero registrations still get an explicit zeroed entry, so a
- * brand-new test with no students doesn't just silently disappear from the
- * map.
+ * One roster read per test, a few at a time. (The Solana version made a
+ * single scan of every submission the program held and bucketed it; a
+ * contract has no "all rows" to scan, and a per-test roster read is one
+ * cheap view call.) A test whose roster cannot be read is left out of the
+ * map rather than failing the rest: the dashboard shows its other columns
+ * without it.
  */
-export async function buildCreatorRosterStats(
-  mySessions: { pubkey: PublicKey; account: TestSessionAccount }[]
-): Promise<CreatorRosterStatsBySession> {
+export async function buildCreatorRosterStats(mySessions: SessionEntry[]): Promise<CreatorRosterStatsBySession> {
   const out: CreatorRosterStatsBySession = new Map();
-  if (mySessions.length === 0) return out;
-
-  const byKey = new Map(mySessions.map((s) => [s.pubkey.toBase58(), s.account]));
-  const rows = await listSubmissions(connection, null, PROGRAM_ID);
-  const bySession = new Map<string, typeof rows>();
-  for (const r of rows) {
-    const key = r.testSession.toBase58();
-    if (!byKey.has(key)) continue;
-    const list = bySession.get(key);
-    if (list) list.push(r);
-    else bySession.set(key, [r]);
-  }
-
-  for (const [key, account] of byKey) {
-    // Never-started rows become null: a submission exists for every
-    // registered student from registration, so existence says nothing about
-    // whether they sat the exam (see SubmissionRow.attempted).
-    const submissions = (bySession.get(key) ?? []).map((r) => (r.attempted ? r : null));
-    const publishedAt = account.resultsPublishedAt.toNumber();
-    out.set(
-      key,
-      reduceRosterStats(
-        submissions,
-        account.questionCount,
-        publishedAt > 0 ? { count: account.resultsCount, publishedAt } : null
-      )
-    );
-  }
+  await mapPool(mySessions, ROSTER_CONCURRENCY, async ({ sessionId, account }) => {
+    try {
+      const rows = await listSubmissions(readExam, sessionId);
+      const submissions = rows.map((r) => (r.attempted ? r : null));
+      const publishedAt = account.resultsPublishedAt;
+      out.set(
+        sessionId.toLowerCase(),
+        reduceRosterStats(
+          submissions,
+          account.questionCount,
+          publishedAt > 0 ? { count: account.resultsCount, publishedAt } : null
+        )
+      );
+    } catch {
+      // Left out; see above.
+    }
+  });
   return out;
 }

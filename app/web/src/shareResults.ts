@@ -68,7 +68,7 @@ export function buildClassSummary(ctx: ShareContext): string {
       stats.awaitingResult > 0 ? `Awaiting result: ${stats.awaitingResult}` : null,
     ],
     [
-      "Every mark above is recorded on the Solana blockchain and can be independently verified against the",
+      "Every mark above is recorded on the Avalanche blockchain and can be independently verified against the",
       "answer key committed before the exam began.",
       "",
       `Full result sheet: ${ctx.url}`,

@@ -1,4 +1,3 @@
-import type { PublicKey } from "@solana/web3.js";
 
 /**
  * A registration batch of a few hundred students runs for minutes. If the
@@ -18,10 +17,16 @@ import type { PublicKey } from "@solana/web3.js";
  */
 const STORAGE_KEY = "decexam:pending-registrations";
 
+/**
+ * Entries are keyed by the test's session id in lowercase, so a link
+ * written in mixed case finds the same entry as the route parameter.
+ */
+const keyOf = (sessionId: string) => sessionId.toLowerCase();
+
 export type PendingEntry = { name: string; roll: string };
 export type PendingBatch = { startedAt: number; entries: PendingEntry[] };
 
-type Stored = Record<string, PendingBatch>; // sessionPda -> batch
+type Stored = Record<string, PendingBatch>; // sessionId -> batch
 
 function readAll(): Stored {
   try {
@@ -40,23 +45,23 @@ function writeAll(all: Stored): void {
   }
 }
 
-export function savePendingBatch(sessionPda: PublicKey, entries: PendingEntry[]): void {
-  if (entries.length === 0) return clearPendingBatch(sessionPda);
+export function savePendingBatch(sessionId: string, entries: PendingEntry[]): void {
+  if (entries.length === 0) return clearPendingBatch(sessionId);
   const all = readAll();
   // Preserve the original start time across mid-batch updates, so the
   // resume prompt can say how long ago the work actually began.
-  const startedAt = all[sessionPda.toBase58()]?.startedAt ?? Date.now();
-  all[sessionPda.toBase58()] = { startedAt, entries };
+  const startedAt = all[keyOf(sessionId)]?.startedAt ?? Date.now();
+  all[keyOf(sessionId)] = { startedAt, entries };
   writeAll(all);
 }
 
-export function loadPendingBatch(sessionPda: PublicKey): PendingBatch | null {
-  const batch = readAll()[sessionPda.toBase58()];
+export function loadPendingBatch(sessionId: string): PendingBatch | null {
+  const batch = readAll()[keyOf(sessionId)];
   return batch && batch.entries?.length > 0 ? batch : null;
 }
 
-export function clearPendingBatch(sessionPda: PublicKey): void {
+export function clearPendingBatch(sessionId: string): void {
   const all = readAll();
-  delete all[sessionPda.toBase58()];
+  delete all[keyOf(sessionId)];
   writeAll(all);
 }

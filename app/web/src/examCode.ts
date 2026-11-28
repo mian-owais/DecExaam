@@ -38,7 +38,7 @@
  * ## Node-safe on purpose
  *
  * No Vite-only imports (no `import.meta.env`), for the same reason
- * `studentKeypair.ts` was split out of `rollNumber.ts`: the teacher-side
+ * `evm/studentWallet.ts` takes the session id as an argument: the teacher-side
  * scripts and the tests run under plain Node, and a second drifting copy
  * of this encoding would hand students codes that derive the wrong wallet.
  */

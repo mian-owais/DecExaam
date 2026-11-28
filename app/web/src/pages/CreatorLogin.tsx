@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { PublicKey } from "@solana/web3.js";
-import { useWallet } from "@solana/wallet-adapter-react";
-import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
+import { useWallet } from "../evm/wallet";
+import WalletConnectButton from "../components/WalletConnectButton";
+import { parseSessionId, shortenHex } from "../chain";
 import { loadRecentSession } from "../recentSession";
 import { useRole } from "../role";
 import { useCreatorAuth } from "../creatorAuth";
@@ -10,13 +10,13 @@ import { describeError } from "../errors";
 import AuthShell from "../components/AuthShell";
 import InfoTooltip from "../components/InfoTooltip";
 
-function shorten(base58: string): string {
-  return `${base58.slice(0, 4)}...${base58.slice(-4)}`;
+function shorten(hex: string): string {
+  return shortenHex(hex, 6, 4);
 }
 
 export default function CreatorLogin() {
   const navigate = useNavigate();
-  const { publicKey } = useWallet();
+  const { address } = useWallet();
   const { setRole } = useRole();
   const { status, rejectionReason, checking, checkStatus } = useCreatorAuth();
   const recent = loadRecentSession();
@@ -37,13 +37,13 @@ export default function CreatorLogin() {
   };
 
   const openSession = () => {
-    try {
-      const pda = new PublicKey(pdaInput.trim());
-      setError(null);
-      navigate(`/session/${pda.toBase58()}`);
-    } catch {
-      setError("that doesn't look like a valid test pubkey");
+    const sessionId = parseSessionId(pdaInput.trim());
+    if (!sessionId) {
+      setError("that doesn't look like a valid test id (0x followed by 64 hex characters)");
+      return;
     }
+    setError(null);
+    navigate(`/session/${sessionId}`);
   };
 
   return (
@@ -59,7 +59,7 @@ export default function CreatorLogin() {
       <h2>Welcome back</h2>
       {/* Admin/Editor accounts (studentAuth.tsx) are email+password, not
           wallet-based -- no reason to make them connect a wallet at all,
-          so this is shown immediately, independent of publicKey below.
+          so this is shown immediately, independent of the wallet below.
           A plain <Link> here would break: /student/login is nested
           behind RequireTaker (App.tsx), which checks role.tsx's
           wallet-role, not the URL alone -- landing there with role still
@@ -80,23 +80,23 @@ export default function CreatorLogin() {
         </button>{" "}
         instead -- no wallet needed.
       </p>
-      {!publicKey && (
+      {!address && (
         <>
           <p className="hint">
             Connect the same wallet you used to create your test(s).{" "}
-            <InfoTooltip label="Wallet authentication securely verifies your blockchain identity -- Phantom, Solflare, Backpack, and other Solana wallets all work. No blockchain knowledge needed to use it." />
+            <InfoTooltip label="Wallet authentication securely verifies your blockchain identity -- MetaMask, Core, and other Avalanche (EVM) browser wallets all work. No blockchain knowledge needed to use it." />
           </p>
           <div className="row wrap" style={{ margin: "14px 0" }}>
-            <WalletMultiButton />
+            <WalletConnectButton />
           </div>
         </>
       )}
-      {publicKey && (
+      {address && (
         <p className="hint">
-          Connected as <code>{publicKey.toBase58()}</code> -- see the wallet status in the top bar.
+          Connected as <code style={{ overflowWrap: "anywhere" }}>{address}</code> -- see the wallet status in the top bar.
         </p>
       )}
-      {publicKey && (
+      {address && (
         <div className="row wrap" style={{ marginBottom: 14 }}>
           <button onClick={handleContinue} disabled={checking}>
             {checking ? "Checking..." : "Continue"}
@@ -129,13 +129,13 @@ export default function CreatorLogin() {
         </p>
       )}
 
-      <h3 style={{ fontSize: "0.85rem", marginBottom: 6 }}>Open a test by pubkey</h3>
+      <h3 style={{ fontSize: "0.85rem", marginBottom: 6 }}>Open a test by id</h3>
       <div className="row wrap">
         <input
           value={pdaInput}
           onChange={(e) => setPdaInput(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && openSession()}
-          placeholder="test pubkey"
+          placeholder="test id (0x...)"
         />
         <button onClick={openSession}>Open</button>
       </div>

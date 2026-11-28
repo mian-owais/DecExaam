@@ -1,17 +1,24 @@
 import { useState } from "react";
-import { PublicKey } from "@solana/web3.js";
-import { useAnchorWallet } from "@solana/wallet-adapter-react";
 import Modal from "./Modal";
 import Badge from "./Badge";
-import { describeError, type BatchProgress } from "../solana";
-import { runRegistrationBatch } from "../registrationBatch";
+import { describeError, parseSessionId, type BatchProgress } from "../chain";
+import { useWallet } from "../evm/wallet";
+import { isLocalDev } from "../localDev";
+import { runRegistrationBatch, STUDENTS_PER_TX_ESTIMATE } from "../registrationBatch";
+import { listRegistrations } from "../rollNumber";
 import { useEnsureTeacherSession } from "../teacherAuth";
-import { batchRegister, prepareRegister, type BatchRegisterResult } from "../testListingApi";
+import {
+  batchRegister,
+  prepareRegister,
+  type BatchRegisterResult,
+  type PreparedRegistration,
+} from "../testListingApi";
 import type { TeacherRequestRow } from "../testListingApi";
 
 type Props = {
   open: boolean;
   onClose: () => void;
+  /** The test's session id (`0x` + 64 hex). The prop keeps its old name. */
   testPda: string;
   items: TeacherRequestRow[];
   onRemove: (requestId: string) => void;
@@ -21,7 +28,7 @@ type Props = {
 type Step = "review" | "working" | "done";
 
 export default function BatchRegisterModal({ open, onClose, testPda, items, onRemove, onDone }: Props) {
-  const anchorWallet = useAnchorWallet();
+  const { signer } = useWallet();
   const ensureTeacherSession = useEnsureTeacherSession();
   const [step, setStep] = useState<Step>("review");
   const [error, setError] = useState<string | null>(null);
@@ -38,27 +45,47 @@ export default function BatchRegisterModal({ open, onClose, testPda, items, onRe
   };
 
   const handleConfirm = async () => {
-    if (!anchorWallet) {
+    if (!signer) {
       setError("connect a wallet first");
+      return;
+    }
+    const sessionId = parseSessionId(testPda);
+    if (!sessionId) {
+      setError("that's not a valid test id");
       return;
     }
     setStep("working");
     setError(null);
     try {
-      const sessionPda = new PublicKey(testPda);
-      const { items: prepared } = await prepareRegister(testPda, items.map((i) => i.id));
+      let prepared: PreparedRegistration[];
+      try {
+        ({ items: prepared } = await prepareRegister(sessionId, items.map((i) => i.id)));
+      } catch (err) {
+        // A local dev build has no API to assign roll numbers, so they are
+        // taken off the end of the on-chain roster instead. Everywhere
+        // else the server's answer is required.
+        if (!isLocalDev) throw err;
+        const roster = await listRegistrations(sessionId);
+        const next = roster.length > 0 ? Math.max(...roster.map((r) => r.rollNumber)) + 1 : 1;
+        prepared = items.map((it, i) => ({
+          requestId: it.id,
+          studentId: it.studentId,
+          fullName: it.fullName,
+          rollNumber: next + i,
+        }));
+      }
 
       // The server assigns the roll numbers here (prepareRegister), so they
       // go in as explicit rolls and the shared pipeline keeps them. Routed
       // through runRegistrationBatch rather than building instructions
       // locally: this used to be a second copy of the registration logic,
-      // and a second copy is where v2 would have been forgotten -- it needs
-      // the exam code generated and stored BEFORE the chain is touched, the
-      // v2 funding amount, and the submission rent counted. One pipeline
-      // means those rules exist once.
+      // and a second copy is where a rule gets forgotten -- the exam code
+      // must be generated and stored BEFORE the chain is touched, and each
+      // student's wallet funded for this exam's size. One pipeline means
+      // those rules exist once.
       const outcome = await runRegistrationBatch(
-        anchorWallet,
-        sessionPda,
+        signer,
+        sessionId,
         prepared.map((p) => ({ name: p.fullName, rollNumber: p.rollNumber })),
         (p) => {
           // The batch reports `null` when it finishes; there is then nothing
@@ -87,16 +114,25 @@ export default function BatchRegisterModal({ open, onClose, testPda, items, onRe
         .map((p) => ({
           requestId: p.requestId,
           rollNumber: p.rollNumber,
-          txSignature: outcome.signatureByRoll.get(p.rollNumber),
+          // The server field keeps its old name; the value is the hash of
+          // the transaction that registered this student.
+          txSignature: outcome.txHashByRoll.get(p.rollNumber),
         }));
 
       if (landed.length > 0) {
-        const { results: batchResults } = await batchRegister(
-          testPda,
-          landed,
-          outcome.sendResult?.signatures[0] ?? ""
-        );
-        setResults(batchResults);
+        try {
+          const { results: batchResults } = await batchRegister(
+            sessionId,
+            landed,
+            outcome.sendResult?.txHashes[0] ?? ""
+          );
+          setResults(batchResults);
+        } catch (err) {
+          // No API locally to mark the requests Registered; the on-chain
+          // registration above is the whole of it there.
+          if (!isLocalDev) throw err;
+          setResults(landed.map((l) => ({ requestId: l.requestId, ok: true })));
+        }
       } else {
         setResults([]);
       }
@@ -125,8 +161,9 @@ export default function BatchRegisterModal({ open, onClose, testPda, items, onRe
         <>
           <p className="hint">
             Review the students below before confirming. Your connected wallet funds each student's exam wallet
-            (same as direct registration) and each request is marked Registered. Large batches are split across
-            several on-chain transactions, but they all go through in a single wallet approval.
+            (same as direct registration) and pays the gas, and each request is marked Registered. Each on-chain
+            transaction registers up to {STUDENTS_PER_TX_ESTIMATE} students and needs its own wallet approval, so a
+            large batch asks you to approve several times.
           </p>
           <div className="table-scroll">
             <table>
@@ -153,12 +190,12 @@ export default function BatchRegisterModal({ open, onClose, testPda, items, onRe
             <div className="batch-progress" role="status" aria-live="polite">
               <p style={{ margin: 0 }}>
                 {progress.phase === "signing"
-                  ? `Approve once in your wallet -- this one approval covers all ${progress.totalChunks} transaction${
-                      progress.totalChunks === 1 ? "" : "s"
-                    }.`
+                  ? progress.totalChunks === 1
+                    ? "Approve the transaction in your wallet."
+                    : `Approve transaction ${Math.min(progress.sent + 1, progress.totalChunks)} of ${progress.totalChunks} in your wallet.`
                   : `Registered ${progress.landedItems} of ${progress.totalItems} students -- ${progress.landed} of ${progress.totalChunks} transactions confirmed.`}
               </p>
-              {progress.totalChunks > 0 && progress.phase !== "signing" && (
+              {progress.totalChunks > 0 && (progress.phase !== "signing" || progress.sent > 0) && (
                 <div className="batch-progress-track" aria-hidden="true">
                   <div
                     className="batch-progress-fill"

@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
-import { PublicKey } from "@solana/web3.js";
 import { useLog } from "../log";
 import { cached } from "../chainCache";
 import {
   describeError,
+  explorerUrl,
   fetchSessionEvents,
+  parseSessionId,
+  shortenHex,
   type DecodedSessionEvent,
-} from "../solana";
+} from "../chain";
+import { isLocalDev } from "../localDev";
 import { downloadBlob } from "../certificateImage";
 import { buildCsv } from "../csv";
 import { useEnsureTeacherSession } from "../teacherAuth";
@@ -15,40 +18,30 @@ import { fetchAuditLog, type AuditEntry } from "../testListingApi";
 import Skeleton from "../components/Skeleton";
 import EmptyState from "../components/EmptyState";
 
-/** Anchor decodes event fields per the IDL type -- BN for i64/u64, arrays
- * for fixed-size byte fields, PublicKey objects, etc. This renders any of
- * those reasonably as a single string cell instead of "[object Object]". */
+/** `fetchSessionEvents` already hands back plain values: numbers, decimal
+ * strings for large integers, `0x` strings for addresses and byte fields,
+ * and arrays of those. This renders any of them as a single string cell. */
 function formatValue(value: unknown): string {
   if (value === null || value === undefined) return "";
-  if (value instanceof PublicKey) return value.toBase58();
-  if (Array.isArray(value)) {
-    // A byte array (e.g. a 32-byte hash) reads better as hex than as a
-    // giant bracketed list of small numbers.
-    if (value.every((v) => typeof v === "number" && v >= 0 && v <= 255)) {
-      return Array.from(value as number[], (b) =>
-        b.toString(16).padStart(2, "0"),
-      ).join("");
-    }
-    return value.map(formatValue).join(", ");
-  }
-  if (typeof value === "object" && "toString" in value) return String(value);
+  if (Array.isArray(value)) return value.map(formatValue).join(", ");
   return String(value);
 }
 
 function formatEventData(data: Record<string, unknown>): string {
   return Object.entries(data)
-    .filter(([key]) => key !== "testSession")
+    // Every event carries the session id; this page is already about one.
+    .filter(([key]) => key !== "sessionId")
     .map(([key, value]) => `${key}: ${formatValue(value)}`)
     .join(", ");
 }
 
 function toCsv(events: DecodedSessionEvent[]): string {
-  const header = ["Time", "Event", "Details", "Signature"];
+  const header = ["Time", "Event", "Details", "Transaction"];
   const body = events.map((e) => [
     e.blockTime ? new Date(e.blockTime * 1000).toLocaleString() : "unknown",
     e.name,
     formatEventData(e.data),
-    e.signature,
+    e.txHash,
   ]);
   return buildCsv([header, ...body]);
 }
@@ -57,13 +50,8 @@ export default function AuditLog() {
   const { pda } = useParams<{ pda: string }>();
   const { log } = useLog();
 
-  const sessionPda = useMemo(() => {
-    try {
-      return pda ? new PublicKey(pda) : null;
-    } catch {
-      return null;
-    }
-  }, [pda]);
+  // The route parameter kept its name; it holds a session id now.
+  const sessionId = useMemo(() => parseSessionId(pda), [pda]);
 
   const [events, setEvents] = useState<DecodedSessionEvent[] | null>(null);
   const [loading, setLoading] = useState(false);
@@ -74,22 +62,38 @@ export default function AuditLog() {
 
   useEffect(() => {
     setEvents(null);
-    if (!sessionPda) return;
+    if (!sessionId) return;
+    let cancelled = false;
     setLoading(true);
-    // Cached: the walk behind this is ~1 signature list + up to 100
-    // `getTransaction` calls, and a remount (or StrictMode's double
+    // Cached: the walk behind this is a windowed log search from the
+    // contract's deploy block, and a remount (or StrictMode's double
     // invoke) would otherwise re-pay all of it for data that only
     // changes when someone transacts against this session.
-    cached(`events:${sessionPda.toBase58()}`, 60_000, () => fetchSessionEvents(sessionPda))
-      .then(setEvents)
-      .catch((err) => log(`error: ${describeError(err)}`))
-      .finally(() => setLoading(false));
-  }, [sessionPda, log]);
+    cached(`events:${sessionId}`, 60_000, () => fetchSessionEvents(sessionId))
+      .then((list) => {
+        if (!cancelled) setEvents(list);
+      })
+      .catch((err) => {
+        if (!cancelled) log(`error: ${describeError(err)}`);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId, log]);
 
   useEffect(() => {
-    if (!sessionPda) return;
+    if (!sessionId) return;
+    // Local development has no /api backend (localDev.ts), so there is no
+    // registration-request activity to ask for.
+    if (isLocalDev) {
+      setRegistrationLog([]);
+      return;
+    }
     ensureTeacherSession()
-      .then(() => fetchAuditLog(sessionPda.toBase58()))
+      .then(() => fetchAuditLog(sessionId))
       .then(setRegistrationLog)
       .catch(() => setRegistrationLog([]));
     // ensureTeacherSession must stay a dependency -- its identity changes
@@ -97,21 +101,21 @@ export default function AuditLog() {
     // page's first render, and without it here this effect would freeze on
     // whatever wallet state existed at mount (often not yet connected) and
     // never retry once the wallet actually connects.
-  }, [sessionPda, ensureTeacherSession]);
+  }, [sessionId, ensureTeacherSession]);
 
   const handleDownload = () => {
-    if (!events || !sessionPda) return;
+    if (!events || !sessionId) return;
     downloadBlob(
       new Blob([toCsv(events)], { type: "text/csv;charset=utf-8;" }),
-      `decexam-audit-${sessionPda.toBase58().slice(0, 8)}.csv`,
+      `decexam-audit-${sessionId.slice(0, 10)}.csv`,
     );
   };
 
-  if (!sessionPda) {
+  if (!sessionId) {
     return (
       <section className="card">
         <h2>Audit log</h2>
-        <p className="hint error">that's not a valid test pubkey</p>
+        <p className="hint error">that's not a valid test id</p>
       </section>
     );
   }
@@ -120,11 +124,11 @@ export default function AuditLog() {
     <>
       <section className="card">
         <h2>Audit log</h2>
-        <p className="mono">{sessionPda.toBase58()}</p>
+        <p className="mono" style={{ overflowWrap: "anywhere" }}>{sessionId}</p>
         <p className="hint">
-          Every significant on-chain event this test has emitted, reconstructed
-          directly from transaction logs -- not this browser's local activity
-          log. The program's own source of truth for what happened and when.
+          Every on-chain event this test has emitted, read directly from the
+          contract's event logs -- not this browser's local activity log. The
+          contract's own source of truth for what happened and when.
         </p>
         {loading && <Skeleton height={140} />}
         {!loading && events && events.length === 0 && (
@@ -142,8 +146,8 @@ export default function AuditLog() {
             <div className="table-scroll">
               <table>
                 <tbody>
-                  {events.map((e, i) => (
-                    <tr key={`${e.signature}-${i}`}>
+                  {events.map((e) => (
+                    <tr key={`${e.txHash}-${e.logIndex}`}>
                       <td>
                         {e.blockTime
                           ? new Date(e.blockTime * 1000).toLocaleString()
@@ -151,7 +155,9 @@ export default function AuditLog() {
                       </td>
                       <td>{e.name}</td>
                       <td>{formatEventData(e.data)}</td>
-                      <td className="mono">{e.signature.slice(0, 12)}...</td>
+                      <td className="mono" title={e.txHash}>
+                        <TxLink txHash={e.txHash} />
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -166,12 +172,25 @@ export default function AuditLog() {
         <p className="hint">
           Self-service student requests, approvals, rejections, and
           cancellations for this test -- kept separately from the on-chain log
-          above since only the actual on-chain registration itself is a program
+          above since only the actual on-chain registration itself is a contract
           event.
         </p>
         <RegistrationAuditSection entries={registrationLog} />
       </section>
     </>
+  );
+}
+
+/** The hash, linked to the explorer where the network has one (a local node has none). */
+function TxLink({ txHash }: { txHash: string }) {
+  const url = explorerUrl(txHash);
+  const short = shortenHex(txHash, 10, 6);
+  return url ? (
+    <a href={url} target="_blank" rel="noreferrer">
+      {short}
+    </a>
+  ) : (
+    <>{short}</>
   );
 }
 

@@ -1,121 +1,101 @@
-import { Program } from "@coral-xyz/anchor";
-import {
-  Keypair,
-  PublicKey,
-  SystemProgram,
-  Transaction,
-  VersionedTransaction,
-  sendAndConfirmTransaction,
-} from "@solana/web3.js";
-import type { Decexam } from "./idl/decexam";
-import { airdrop, connection, programFor, PRIORITY_FLOOR_STUDENT, type SigningWallet } from "./solana";
-import { COMMITMENT, IS_LOCALNET } from "./rpcConfig";
-import { STUDENT_ALREADY_FUNDED_THRESHOLD } from "./fundingConfig";
+/**
+ * A student's signing identity, rebuilt from their exam code.
+ *
+ * Students have no wallet extension and never see an address. The key is
+ * derived from (session id, roll number, exam code) by
+ * evm/studentWallet.ts, so typing the same code on any device recovers
+ * the same wallet with nothing stored. The creator registered that
+ * wallet's address and put a little AVAX in it; the student's browser
+ * signs with it directly.
+ *
+ * Vite-only (sends through chain.ts's shared provider).
+ */
+
+import type { Signer } from "ethers";
+import { IS_LOCALHOST, balanceOf, examFor, localFaucet, provider, type DecExam } from "./chain";
+import { managedSigner } from "./evm/signers";
+import { deriveStudentWallet } from "./evm/studentWallet";
+import { TRANSFER_GAS } from "./gasEstimate";
+import { STUDENT_ALREADY_FUNDED_THRESHOLD_WEI, STUDENT_FUND_WEI_MAX } from "./fundingConfig";
+
+export type StudentIdentity = {
+  /** Checksummed address the creator registered for this student. */
+  address: string;
+  /**
+   * Signs and sends as the student, through the app's own provider. It
+   * manages its own nonce, so answers can be flushed back-to-back, and
+   * forgets its count when a send fails so one refused transaction
+   * cannot strand the rest (see ResettingNonceManager).
+   */
+  signer: Signer;
+};
 
 /**
- * Students never touch a wallet extension. Their identity is a keypair
- * deterministically derived from their exam code (see `studentKeypair.ts`),
- * funded at registration, signing silently -- no popups.
+ * The student's wallet for (test, roll number, exam code).
+ *
+ * Slow on purpose -- the derivation is 600,000 rounds of PBKDF2, roughly
+ * a second -- so derive once per login and keep the result, as TakeTest
+ * does.
+ *
+ * Does not validate the code (callers use `isValidExamCode`). A wrong
+ * code derives a different wallet that is registered nowhere; compare
+ * `address` with the registration's `candidate` to tell.
  */
-export class KeypairWallet implements SigningWallet {
-  constructor(private readonly keypair: Keypair) {}
+export async function studentIdentityFor(
+  sessionId: string,
+  rollNumber: number,
+  examCode: string
+): Promise<StudentIdentity> {
+  const wallet = await deriveStudentWallet(sessionId, rollNumber, examCode);
+  return { address: wallet.address, signer: managedSigner(wallet, provider) };
+}
 
-  get publicKey(): PublicKey {
-    return this.keypair.publicKey;
-  }
-
-  async signTransaction<T extends Transaction | VersionedTransaction>(tx: T): Promise<T> {
-    if (tx instanceof VersionedTransaction) {
-      tx.sign([this.keypair]);
-    } else {
-      tx.partialSign(this.keypair);
-    }
-    return tx;
-  }
-
-  async signAllTransactions<T extends Transaction | VersionedTransaction>(txs: T[]): Promise<T[]> {
-    return Promise.all(txs.map((tx) => this.signTransaction(tx)));
-  }
+/** The contract, bound to a student's signer. */
+export function examForStudent(identity: Pick<StudentIdentity, "signer">): DecExam {
+  return examFor(identity.signer);
 }
 
 /**
- * Dev-only convenience top-up via the local validator's own free, instant
- * faucet. Production has nothing equivalent to fall back to anymore: every
- * student is funded directly by their session's creator, atomically
- * alongside `registerStudent` (see RegisterStudents.tsx), so there's
- * nothing left for this to do outside local development. The shared
- * treasury/relay this used to fall back to (api/relay-fund/) has been
- * removed entirely now that self-registration doesn't exist and every
- * registration path funds the student directly -- a student who somehow
- * still arrives underfunded in production (e.g. a registration from before
- * this existed) will simply hit an on-chain insufficient-funds error the
- * next time they try to transact, rather than being silently topped up.
+ * LOCAL DEVELOPMENT ONLY: tops a student wallet up from the Hardhat
+ * node's faucet if it is nearly empty, so an exam can be sat locally even
+ * if registration funded it with nothing. Does nothing on any real
+ * network, where the creator's funding at registration is the only
+ * source and a wallet that runs dry stays dry.
  */
 export async function ensureStudentFunded(
-  kp: Keypair,
-  minLamports = STUDENT_ALREADY_FUNDED_THRESHOLD
+  address: string,
+  minWei: bigint = STUDENT_ALREADY_FUNDED_THRESHOLD_WEI
 ): Promise<void> {
-  // Localnet only, where the validator's faucet is free and instant.
-  // This used to test `import.meta.env.DEV`, which was a stand-in for the
-  // same thing back when an unconfigured build always meant surfpool --
-  // now that a dev build points at devnet by default, that test would top
-  // students up from the shared public faucet, which rate-limits.
-  if (!IS_LOCALNET) return;
-  const balance = await connection.getBalance(kp.publicKey);
-  if (balance < minLamports) {
-    await airdrop(kp.publicKey, 1);
-  }
+  if (!IS_LOCALHOST) return;
+  if ((await balanceOf(address)) < minWei) await localFaucet(address, STUDENT_FUND_WEI_MAX);
 }
-
-export function programForStudent(kp: Keypair): Program<Decexam> {
-  // The lower student priority floor: these fees come out of the small
-  // balance the creator funded this exam wallet with (STUDENT_FUND_LAMPORTS),
-  // not the creator's main wallet, so the bid has to stay proportionate to
-  // that budget.
-  return programFor(new KeypairWallet(kp), PRIORITY_FLOOR_STUDENT);
-}
-
-/** The signing wallet backing `programForStudent`, for callers that need to batch (see `sendInBatches` in solana.ts). */
-export function walletForStudent(kp: Keypair): SigningWallet {
-  return new KeypairWallet(kp);
-}
-
-// Base fee for the sweep transaction itself -- reserved so the transfer
-// amount never exceeds what's actually left to send.
-const SWEEP_TX_FEE_LAMPORTS = 5000;
 
 /**
- * Returns whatever's left of a student's auto-funded balance back to
- * `fundedBy` once they're done -- otherwise every leftover lamport (the
- * deliberate headroom in STUDENT_FUND_LAMPORTS, sized above the typical
- * case so a student doesn't need a mid-exam top-up) stays stranded forever
- * in a derived keypair nobody will ever sign with again.
+ * Sends whatever the student did not spend back to the wallet that
+ * funded them -- the test's `authority`. Called once the paper is
+ * submitted and locked, when the student wallet has nothing left to pay
+ * for.
  *
- * `fundedBy` should be the session's own `authority` -- the creator who
- * actually paid for this student at registration time (see
- * RegisterStudents.tsx), the only funding path that exists now.
+ * Sent as a legacy (fixed gas price) transfer so the arithmetic is
+ * exact: the wallet is charged `21000 x gasPrice` and not a wei less, so
+ * `balance - fee` leaves it at exactly zero. An EIP-1559 transfer has to
+ * reserve its fee cap up front and is refunded the difference, which
+ * would strand that difference in a wallet nobody will open again.
  *
- * Best-effort by design: a local validator has no real funder to sweep
- * back to (direct airdrop instead, free SOL anyway), and any failure
- * here must never surface as a failure of the student's actual test
- * submission, which has already succeeded by the time this runs.
+ * Best-effort: never throws. A sweep that fails costs the creator a few
+ * thousandths of an AVAX; a thrown error here would look to the student
+ * like their submission failed, which it did not.
  */
-export async function sweepUnusedFunds(kp: Keypair, fundedBy: PublicKey): Promise<void> {
-  // Nothing worth sweeping on a local validator, where SOL is free.
-  // Keyed off the cluster rather than `import.meta.env.DEV` for the same
-  // reason as `ensureStudentFunded` above -- as a DEV check this skipped
-  // the sweep for anyone running the dev server against devnet, stranding
-  // the creator's funds in the student's exam wallet.
-  if (IS_LOCALNET) return;
+export async function sweepUnusedFunds(identity: StudentIdentity, fundedBy: string): Promise<void> {
   try {
-    const balance = await connection.getBalance(kp.publicKey);
-    const sweepLamports = balance - SWEEP_TX_FEE_LAMPORTS;
-    if (sweepLamports <= 0) return;
-    const tx = new Transaction().add(
-      SystemProgram.transfer({ fromPubkey: kp.publicKey, toPubkey: fundedBy, lamports: sweepLamports })
-    );
-    await sendAndConfirmTransaction(connection, tx, [kp], { commitment: COMMITMENT });
+    const [balance, fees] = await Promise.all([balanceOf(identity.address), provider.getFeeData()]);
+    const gasPrice = fees.maxFeePerGas ?? fees.gasPrice;
+    if (!gasPrice) return;
+    const value = balance - BigInt(TRANSFER_GAS) * gasPrice;
+    if (value <= 0n) return;
+    const tx = await identity.signer.sendTransaction({ to: fundedBy, value, gasLimit: TRANSFER_GAS, gasPrice, type: 0 });
+    await tx.wait();
   } catch {
-    // Best-effort cleanup -- swallow and move on.
+    // Best-effort; see above.
   }
 }

@@ -1,4 +1,3 @@
-import type { PublicKey } from "@solana/web3.js";
 
 /**
  * Tracks a submitTest() attempt that couldn't complete because the
@@ -10,7 +9,7 @@ import type { PublicKey } from "@solana/web3.js";
  *
  * Set when a submitTest attempt's final `.rpc()` throws something that
  * ISN'T an on-chain rejection (see TakeTest.tsx's `attemptSubmit`, which
- * classifies failures via solana.ts's `anchorErrorCode`). Cleared once a
+ * classifies failures via chain.ts's `chainErrorCode`). Cleared once a
  * retry actually succeeds -- including the `AlreadyLocked` case, which
  * means an earlier attempt secretly already landed -- or once a retry
  * hits any OTHER on-chain rejection (e.g. `SessionNotUnlocked`, if a
@@ -18,6 +17,12 @@ import type { PublicKey } from "@solana/web3.js";
  * no matter how many times it's retried and is surfaced instead.
  */
 const STORAGE_KEY = "decexam:pending-submissions";
+
+/**
+ * Entries are keyed by the test's session id in lowercase, so a link
+ * written in mixed case finds the same entry as the route parameter.
+ */
+const keyOf = (sessionId: string) => sessionId.toLowerCase();
 
 export type PendingSubmissionReason = "manual" | "integrity-violation" | "deadline-reached";
 export type PendingSubmission = { requestedAt: number; reason: PendingSubmissionReason };
@@ -40,9 +45,9 @@ function writeAll(all: Stored): void {
   }
 }
 
-export function markPendingSubmission(sessionPda: PublicKey, reason: PendingSubmissionReason): void {
+export function markPendingSubmission(sessionId: string, reason: PendingSubmissionReason): void {
   const all = readAll();
-  const key = sessionPda.toBase58();
+  const key = keyOf(sessionId);
   // Preserve the earliest requestedAt across repeated attempts, same
   // reasoning as pendingBatchStore.ts's startedAt.
   const requestedAt = all[key]?.requestedAt ?? Date.now();
@@ -50,12 +55,12 @@ export function markPendingSubmission(sessionPda: PublicKey, reason: PendingSubm
   writeAll(all);
 }
 
-export function loadPendingSubmission(sessionPda: PublicKey): PendingSubmission | null {
-  return readAll()[sessionPda.toBase58()] ?? null;
+export function loadPendingSubmission(sessionId: string): PendingSubmission | null {
+  return readAll()[keyOf(sessionId)] ?? null;
 }
 
-export function clearPendingSubmission(sessionPda: PublicKey): void {
+export function clearPendingSubmission(sessionId: string): void {
   const all = readAll();
-  delete all[sessionPda.toBase58()];
+  delete all[keyOf(sessionId)];
   writeAll(all);
 }

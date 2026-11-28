@@ -7,6 +7,7 @@ import WalletControl from "./components/WalletControl";
 import DevnetFaucetButton from "./components/DevnetFaucetButton";
 import NotificationBell from "./components/NotificationBell";
 import { useValidatorHealth } from "./hooks";
+import { EVM_NETWORK } from "./evm/config";
 import { useLog } from "./log";
 import { loadRecentSession } from "./recentSession";
 import { useRole } from "./role";
@@ -303,18 +304,18 @@ export default function Layout() {
               <span
                 className={`validator-status ${healthy ? "ok" : healthy === null ? "checking" : "bad"}`}
                 role="status"
-                aria-label={healthy === null ? "Checking validator connection" : healthy ? "Validator connected" : "Validator unreachable"}
+                aria-label={healthy === null ? "Checking network connection" : healthy ? "Network connected" : "Network unreachable"}
                 title={
                   healthy === null
-                    ? "Checking the connection to the Solana RPC endpoint this app talks to..."
+                    ? `Checking the connection to ${EVM_NETWORK.label}...`
                     : healthy
-                      ? "This app has a healthy connection to its configured Solana RPC endpoint."
-                      : "Couldn't reach the configured Solana RPC endpoint -- some actions may fail until it's back."
+                      ? `This app has a healthy connection to ${EVM_NETWORK.label}.`
+                      : `Couldn't reach ${EVM_NETWORK.label} -- some actions may fail until it's back.`
                 }
               >
                 <span className="validator-status-dot" aria-hidden="true" />
                 <span className="validator-status-label" aria-hidden="true">
-                  {healthy === null ? "Checking..." : healthy ? "Validator Connected" : "Validator Unreachable"}
+                  {healthy === null ? "Checking..." : healthy ? "Network Connected" : "Network Unreachable"}
                 </span>
               </span>
             </div>

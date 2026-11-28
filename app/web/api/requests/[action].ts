@@ -5,6 +5,7 @@ import { auditLog, examCodes, joinRequests, notifications, testListings } from "
 import { requireStudent, requireTeacherWallet } from "../_auth.js";
 import { decryptExamCode, encryptExamCode } from "../_crypto.js";
 import { isValidExamCode, normalizeExamCode } from "../../src/examCode.js";
+import { firstParam, parseSessionId, sameWallet } from "../_ids.js";
 
 /**
  * Matches prepare-register.ts's MAX_BATCH. Kept in sync by hand for the
@@ -97,7 +98,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!request) return void res.status(404).json({ error: "request not found" });
 
   const [listing] = await database.select().from(testListings).where(eq(testListings.testPda, request.testPda)).limit(1);
-  if (!listing || listing.createdByWallet !== wallet) return void res.status(403).json({ error: "you are not the creator of this test" });
+  if (!listing || !sameWallet(listing.createdByWallet, wallet)) return void res.status(403).json({ error: "you are not the creator of this test" });
   if (request.status !== "pending") return void res.status(409).json({ error: "only a pending request can be rejected" });
 
   const trimmedReason = typeof reason === "string" ? reason.trim() || null : null;
@@ -132,9 +133,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
  * is enough to sit the exam as that student.
  *
  * Codes are written by the teacher's browser rather than minted here. The
- * derived candidate pubkey is an input to `register_student`, so the
+ * derived candidate address is an input to `registerStudents`, so the
  * client must know the code before it can build the registration
- * instruction; generating it server-side would mean a round trip in the
+ * transaction; generating it server-side would mean a round trip in the
  * middle of batch construction with nothing gained. The server's job is
  * durable storage and access control.
  */
@@ -142,13 +143,16 @@ async function examCodesHandler(req: VercelRequest, res: VercelResponse) {
   const wallet = requireTeacherWallet(req);
   if (!wallet) return void res.status(401).json({ error: "not signed in as a teacher" });
 
-  const testPda =
+  const rawTestPda =
     req.method === "GET"
-      ? (Array.isArray(req.query.testPda) ? req.query.testPda[0] : req.query.testPda)
-      : ((req.body ?? {}) as { testPda?: string }).testPda;
+      ? firstParam(req.query.testPda)
+      : ((req.body ?? {}) as { testPda?: unknown }).testPda;
   // DELETE carries its target in the body like POST; both are validated
   // below before anything is touched.
-  if (!testPda) return void res.status(400).json({ error: "testPda is required" });
+  if (!rawTestPda) return void res.status(400).json({ error: "testPda is required" });
+  // The session id, lowercased to match how `test_pda` is keyed.
+  const testPda = parseSessionId(rawTestPda);
+  if (!testPda) return void res.status(400).json({ error: "testPda must be a session id (0x + 64 hex characters)" });
 
   const database = db();
   const [listing] = await database
@@ -156,7 +160,7 @@ async function examCodesHandler(req: VercelRequest, res: VercelResponse) {
     .from(testListings)
     .where(eq(testListings.testPda, testPda))
     .limit(1);
-  if (!listing || listing.createdByWallet !== wallet) {
+  if (!listing || !sameWallet(listing.createdByWallet, wallet)) {
     return void res.status(403).json({ error: "you are not the creator of this test" });
   }
 

@@ -1,7 +1,25 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { formatExamCode } from "../examCode";
+import { formatExamCode, isValidExamCode, normalizeExamCode } from "../examCode";
+import { isLocalDev } from "../localDev";
 import { fetchMyExamCode } from "../studentApi";
+
+/**
+ * The signed-in student's code for one test, or null when there is none to
+ * show -- including when it cannot be fetched.
+ *
+ * Local development has no `/api` backend (an unknown path there answers
+ * 200 with the app's own HTML), and no student accounts either, so nothing
+ * is asked. Anywhere else the body is still checked before it is trusted:
+ * a code ends up in a link's fragment and on screen, and "whatever the
+ * response happened to contain" is not a code.
+ */
+async function loadMyExamCode(testPda: string): Promise<string | null> {
+  if (isLocalDev) return null;
+  const mine = await fetchMyExamCode(testPda).catch(() => null);
+  const code = typeof mine?.code === "string" ? normalizeExamCode(mine.code) : "";
+  return isValidExamCode(code) ? code : null;
+}
 
 /**
  * "Take test" for a self-service student, plus a way to see their exam code.
@@ -32,9 +50,9 @@ export default function MyExamCode({ testPda, rollNumber }: { testPda: string; r
 
   const reveal = async () => {
     setState("loading");
-    const mine = await fetchMyExamCode(testPda).catch(() => null);
+    const mine = await loadMyExamCode(testPda);
     if (mine) {
-      setCode(mine.code);
+      setCode(mine);
       setState("idle");
     } else {
       // Either an older test with no codes, or a seat whose code was never
@@ -107,9 +125,9 @@ export function TakeLinkWithCode({
 
   useEffect(() => {
     let cancelled = false;
-    fetchMyExamCode(testPda)
+    loadMyExamCode(testPda)
       .then((mine) => {
-        if (!cancelled && mine) setCode(mine.code);
+        if (!cancelled && mine) setCode(mine);
       })
       .catch(() => {
         /* no code to carry -- the plain link still works */

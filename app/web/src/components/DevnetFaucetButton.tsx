@@ -1,65 +1,78 @@
 import { useState } from "react";
-import { useWallet } from "@solana/wallet-adapter-react";
 import Icon from "./Icon";
 import { useLog } from "../log";
-import { airdrop, describeError } from "../solana";
-import { IS_LOCALNET, SUPPORTS_AIRDROP } from "../rpcConfig";
+import { IS_LOCALHOST, NATIVE_SYMBOL, PUBLIC_FAUCET_URL, describeError, localFaucet } from "../chain";
+import { useWallet } from "../evm/wallet";
+import { notifyBalanceChanged } from "../hooks";
+
+/** What one press of the local faucet adds, in whole AVAX. */
+const LOCAL_FAUCET_AVAX = 100;
 
 /**
- * The devnet/localnet SOL faucet action, split out of the old WalletCard.tsx
- * (now retired) as its own compact secondary control -- distinct from
- * WalletControl, since it's an action, not part of the wallet's own
- * identity. Same three-way cluster branch as before: a local validator's
- * faucet always succeeds so this calls it directly; the shared public
- * devnet faucet rate-limits fast, so that degrades to a link out to its
- * own site instead of surfacing a raw 429; mainnet has no faucet at all.
+ * The test-funds action, as its own compact secondary control -- distinct
+ * from WalletControl, since it's an action, not part of the wallet's own
+ * identity. Two cases, by network:
+ *
+ *   - a local Hardhat node: a button that credits the connected address
+ *     directly (`hardhat_setBalance`). It cannot fail for lack of funds
+ *     and never leaves the machine.
+ *   - Fuji: a link out to Avalanche's own testnet faucet. The app has no
+ *     faucet of its own there and does not pretend to.
+ *
+ * Renders nothing when no wallet is connected, or on a network with
+ * neither (there is none configured today; a mainnet build would be one).
+ *
+ * The file keeps its name from the Solana build so the layout that
+ * imports it does not change.
  */
 export default function DevnetFaucetButton() {
-  const { publicKey, connected } = useWallet();
+  const { address, connected } = useWallet();
   const { log } = useLog();
   const [busy, setBusy] = useState(false);
 
-  if (!connected || !publicKey || !SUPPORTS_AIRDROP) return null;
+  if (!connected || !address) return null;
 
-  const handleAirdrop = async () => {
-    setBusy(true);
-    try {
-      await airdrop(publicKey);
-      log("airdropped 5 SOL");
-    } catch (err) {
-      log(`error: ${describeError(err)}`);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  if (IS_LOCALNET) {
+  if (IS_LOCALHOST) {
+    const handleFaucet = async () => {
+      setBusy(true);
+      try {
+        await localFaucet(address);
+        notifyBalanceChanged();
+        log(`added ${LOCAL_FAUCET_AVAX} test ${NATIVE_SYMBOL} to the connected wallet`);
+      } catch (err) {
+        log(`error: ${describeError(err)}`);
+      } finally {
+        setBusy(false);
+      }
+    };
     return (
       <button
         type="button"
         className="devnet-faucet-btn"
         disabled={busy}
-        onClick={handleAirdrop}
-        title="Airdrop 5 SOL from the local validator"
-        aria-label={busy ? "Airdropping 5 SOL" : "Get Devnet SOL"}
+        onClick={handleFaucet}
+        title={`Add ${LOCAL_FAUCET_AVAX} test ${NATIVE_SYMBOL} from the local Hardhat node`}
+        aria-label={busy ? `Adding test ${NATIVE_SYMBOL}` : `Get test ${NATIVE_SYMBOL}`}
       >
         <Icon name="droplet" size={14} />
-        <span className="devnet-faucet-btn-label">{busy ? "Airdropping..." : "Get Devnet SOL"}</span>
+        <span className="devnet-faucet-btn-label">{busy ? "Adding..." : `Get test ${NATIVE_SYMBOL}`}</span>
       </button>
     );
   }
 
+  if (!PUBLIC_FAUCET_URL) return null;
+
   return (
     <a
-      href="https://faucet.solana.com"
+      href={PUBLIC_FAUCET_URL}
       target="_blank"
       rel="noreferrer"
       className="devnet-faucet-btn"
-      title="Opens Solana's devnet faucet in a new tab -- available on Devnet only"
-      aria-label="Get Devnet SOL (opens Solana's faucet in a new tab)"
+      title="Opens Avalanche's Fuji testnet faucet in a new tab"
+      aria-label={`Get test ${NATIVE_SYMBOL} (opens Avalanche's testnet faucet in a new tab)`}
     >
       <Icon name="droplet" size={14} />
-      <span className="devnet-faucet-btn-label">Get Devnet SOL</span>
+      <span className="devnet-faucet-btn-label">Get test {NATIVE_SYMBOL}</span>
     </a>
   );
 }

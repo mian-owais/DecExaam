@@ -1,13 +1,13 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
-import { PublicKey } from "@solana/web3.js";
 import { KeyValueList, KeyValueRow } from "../components/KeyValue";
 import CopyableMono from "../components/CopyableMono";
 import { DEFAULT_PASS_PERCENT, formatExamDateTime, gradeFor } from "../grading";
 import { useLog } from "../log";
-import { connection as rpcConnection, describeError, PROGRAM_ID } from "../solana";
-import { decodeSession } from "../accountDecode";
+import { describeError, fetchSession, LOG_RANGE, parseSessionId, readExam, resultLogRange } from "../chain";
+import { isLocalDev } from "../localDev";
 import { lookupCertificate } from "../examCertificates";
+import { verifyResultOnChain, type ResultProof } from "../resultLeaves";
 import { fetchRegistration, type StudentRegistrationAccount } from "../rollNumber";
 import {
   downloadBlob,
@@ -33,15 +33,65 @@ const QrScanner = lazy(() => import("../components/QrScanner"));
  * QrScanner's own local state -- folding them in here lets the panel
  * render a camera error after the scanner has already closed.
  *
- * `sessionPda` and `roll` are safe to render: they reached here only by
- * passing certificateLink.ts's base58 and roll-label alphabets. Nothing
- * else from a scanned payload is ever shown.
+ * `sessionId` and `roll` are safe to render: they reached here only by
+ * passing certificateLink.ts's session-id (hex) and roll-label alphabets.
+ * Nothing else from a scanned payload is ever shown.
  */
 /** Refused before decoding, which buffers the whole file. Matches questionImage.ts's own input cap. */
 const MAX_VERIFY_FILE_BYTES = 20 * 1024 * 1024;
 
-/** A proven result, with the identifiers a verifier compares. */
-type VerifiedCertificate = CertificateData & { testSession: PublicKey; candidate: PublicKey };
+/** A proven result, with the identifiers a verifier compares: the session id and the candidate's wallet address. */
+type VerifiedCertificate = CertificateData & { sessionId: string; candidate: string };
+
+/**
+ * The second, independent check of a proof: the contract's own
+ * `verifyResult`, which recomputes the Merkle path against the root in
+ * its storage.
+ *
+ * The first check (`lookupCertificate`) is done in this browser and is
+ * what "verified" means on this page. This one adds that the contract
+ * agrees, and is kept separate so that a node which cannot answer the
+ * call ("unavailable") is not confused with a contract that said no
+ * ("rejected").
+ */
+type ContractCheck = "checking" | "confirmed" | "rejected" | "unavailable";
+
+async function confirmOnChain(sessionId: string, proof: ResultProof): Promise<ContractCheck> {
+  try {
+    return (await verifyResultOnChain(readExam, sessionId, proof)) ? "confirmed" : "rejected";
+  } catch {
+    return "unavailable";
+  }
+}
+
+const CONTRACT_CHECK_TEXT: Record<ContractCheck, string> = {
+  checking: "asking the contract...",
+  confirmed: "Confirmed -- the DecExam contract recomputed this proof against its stored root.",
+  rejected: "NOT confirmed -- the contract rejected this proof. Do not rely on this certificate.",
+  unavailable: "Could not reach the contract to confirm (the check made in this browser still stands).",
+};
+
+/**
+ * The blocks a session's result leaves can be in, for `lookupCertificate`.
+ * Only called on a cache miss. A session that cannot be read falls back
+ * to the whole deployment; the lookup reports it as unavailable anyway.
+ */
+function resultRangeFor(sessionId: string) {
+  return async () => {
+    const session = await fetchSession(sessionId);
+    return session ? resultLogRange(session) : { ...LOG_RANGE };
+  };
+}
+
+/**
+ * Roll labels are off-chain (the `/api` backend). Under `isLocalDev` there
+ * is no backend, so a failed or empty read there means "no labels" rather
+ * than an error; everywhere else the call behaves as it always has.
+ */
+function loadRollLabels(sessionId: string): Promise<RollLabelMap> {
+  const labels = cached(`roll-labels:${sessionId}`, 30_000, () => fetchRollLabels(sessionId));
+  return isLocalDev ? labels.then((map) => map ?? {}).catch(() => ({})) : labels;
+}
 
 type VerifyState =
   | { status: "idle" }
@@ -54,6 +104,7 @@ type VerifyState =
   | {
       status: "verified";
       certificate: VerifiedCertificate;
+      contractCheck: ContractCheck;
       resolvedName: string | null;
       resolvedRoll: number | null;
       resolvedDisplayRoll: string | null;
@@ -66,23 +117,21 @@ export default function CertificatePage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { log } = useLog();
 
-  const sessionPda = useMemo(() => {
-    try {
-      return pda ? new PublicKey(pda) : null;
-    } catch {
-      return null;
-    }
-  }, [pda]);
+  // The route parameter is still called `:pda`; it holds the session id
+  // (`0x` + 64 hex), normalised to lowercase here. Absent on /verify.
+  const sessionId = useMemo(() => parseSessionId(pda), [pda]);
 
   const rollInput = searchParams.get("roll") ?? "";
   const [rollLabelMap, setRollLabelMap] = useState<RollLabelMap>({});
   const rollNumber = resolveRollInput(rollInput, rollLabelMap);
   const [resolving, setResolving] = useState(false);
   const [registration, setRegistration] = useState<StudentRegistrationAccount | null>(null);
-  const [candidatePubkey, setCandidatePubkey] = useState<PublicKey | null>(null);
-  // A "certificate" is not an account: it is a leaf proven against the root
-  // the session published (examCertificates.ts).
+  const [candidateAddress, setCandidateAddress] = useState<string | null>(null);
+  // A "certificate" is not a stored record: it is a leaf proven against the
+  // root the session published (examCertificates.ts).
   const [certificate, setCertificate] = useState<CertificateData | null>(null);
+  // The contract's own verdict on the same proof; null until there is a proof.
+  const [contractCheck, setContractCheck] = useState<ContractCheck | null>(null);
   const [testName, setTestName] = useState<string | null>(null);
   const [creatorWallet, setCreatorWallet] = useState<string | null>(null);
   const [checked, setChecked] = useState(false);
@@ -95,22 +144,25 @@ export default function CertificatePage() {
   const [scanOpen, setScanOpen] = useState(false);
 
   useEffect(() => {
-    if (!sessionPda) return;
-    cached(`roll-labels:${sessionPda.toBase58()}`, 30_000, () => fetchRollLabels(sessionPda))
+    if (!sessionId) return;
+    loadRollLabels(sessionId)
       .then(setRollLabelMap)
       .catch(() => {});
-  }, [sessionPda]);
+  }, [sessionId]);
 
   useEffect(() => {
     setRegistration(null);
-    setCandidatePubkey(null);
+    setCandidateAddress(null);
     setCertificate(null);
+    setContractCheck(null);
     setChecked(false);
-    if (!sessionPda || rollNumber === null) return;
+    if (!sessionId || rollNumber === null) return;
+    let cancelled = false;
     setResolving(true);
 
-    lookupCertificate(rpcConnection, PROGRAM_ID, sessionPda, rollNumber)
+    lookupCertificate(readExam, sessionId, rollNumber, resultRangeFor(sessionId))
       .then(async (found) => {
+        if (cancelled) return;
         if (found.kind === "unavailable") {
           // The exam can't be read at all: neither "no such certificate"
           // nor "not registered".
@@ -118,45 +170,56 @@ export default function CertificatePage() {
           // Rendered from the PROVEN leaf. `issuedAt` is when the root was
           // published, the only wall-clock moment a session records for
           // its results.
-          setCandidatePubkey(found.candidate);
-          setRegistration({ testSession: sessionPda, rollNumber: found.rollNumber, name: found.name });
+          setCandidateAddress(found.candidate);
+          setRegistration({ sessionId, rollNumber: found.rollNumber, name: found.name, candidate: found.candidate });
           setCertificate({ score: found.score, questionCount: found.questionCount, issuedAt: found.issuedAt });
+          // Shown as soon as it has verified here; the contract's answer
+          // to the same proof follows and never blocks the certificate.
+          setContractCheck("checking");
+          void confirmOnChain(sessionId, found.proof).then((verdict) => {
+            if (!cancelled) setContractCheck(verdict);
+          });
         } else if (found.kind === "not-published") {
           // Nothing to certify yet, but the student may well be registered.
-          setRegistration(await fetchRegistration(sessionPda, rollNumber));
+          const reg = await fetchRegistration(sessionId, rollNumber);
+          if (cancelled) return;
+          setRegistration(reg);
         }
         // "no-such-roll": no registration and no certificate, which the page
         // already renders as "not registered".
         setChecked(true);
       })
       .catch((err) => log(`error: ${describeError(err)}`))
-      .finally(() => setResolving(false));
-  }, [sessionPda, rollNumber, log]);
+      .finally(() => {
+        if (!cancelled) setResolving(false);
+      });
+    return () => {
+      // A superseded lookup must not leave "looking up..." on screen.
+      cancelled = true;
+      setResolving(false);
+    };
+  }, [sessionId, rollNumber, log]);
 
   /**
    * The exam's name, for the certificate to say what it certifies.
    *
-   * Read from the session account. Keyed on the session alone, not the
+   * Read from the session itself. Keyed on the session alone, not the
    * roll number, so switching candidates doesn't re-fetch it, and failure
    * is silent: the certificate renders without it.
    */
   useEffect(() => {
     setTestName(null);
     setCreatorWallet(null);
-    if (!sessionPda) return;
+    if (!sessionId) return;
     let cancelled = false;
-    rpcConnection
-      .getAccountInfo(sessionPda)
-      .then((info) => {
-        const acc = info ? decodeSession(info.data) : null;
-        if (!acc) throw new Error("session unreadable");
-        const typed = acc as unknown as { name?: string; authority?: PublicKey };
-        const name = typed.name?.trim();
-        if (!cancelled && name) setTestName(name);
+    fetchSession(sessionId)
+      .then((session) => {
+        if (cancelled || !session) return;
+        const name = session.name.trim();
+        if (name) setTestName(name);
         // The creator's wallet -- what handleDownload looks the brand up
-        // by (fetchCreatorBrand keys on it). Previously discarded here
-        // entirely; now captured the same best-effort way testName is.
-        if (!cancelled && typed.authority) setCreatorWallet(typed.authority.toBase58());
+        // by (fetchCreatorBrand keys on it).
+        setCreatorWallet(session.authority);
       })
       .catch(() => {
         // Closed or unreadable session -- the certificate renders without it.
@@ -164,7 +227,7 @@ export default function CertificatePage() {
     return () => {
       cancelled = true;
     };
-  }, [sessionPda]);
+  }, [sessionId]);
 
   useEffect(() => {
     setBrand(null);
@@ -172,10 +235,11 @@ export default function CertificatePage() {
     let cancelled = false;
     cached(`creator-brand:${creatorWallet}`, 5 * 60_000, () => fetchCreatorBrand(creatorWallet))
       .then((b) => {
-        if (!cancelled) setBrand(b);
+        if (!cancelled) setBrand(b ?? null);
       })
       .catch(() => {
-        // An unbranded certificate is the correct fallback, not an error.
+        // An unbranded certificate is the correct fallback, not an error
+        // (and the only outcome on a local dev server, which has no /api).
       });
     return () => {
       cancelled = true;
@@ -208,18 +272,14 @@ export default function CertificatePage() {
    * stays free of `window`.
    */
   const verifyUrl =
-    sessionPda && registration
-      ? buildCertificateVerifyUrl(
-          window.location.origin,
-          sessionPda.toBase58(),
-          displayRoll(registration.rollNumber, rollLabelMap)
-        )
+    sessionId && registration
+      ? buildCertificateVerifyUrl(window.location.origin, sessionId, displayRoll(registration.rollNumber, rollLabelMap))
       : null;
 
   const qr = useMemo(() => (verifyUrl ? qrMatrix(verifyUrl) : null), [verifyUrl]);
 
   const handleDownload = async (format: "png" | "jpeg") => {
-    if (!certificate || !registration || !candidatePubkey || !sessionPda) return;
+    if (!certificate || !registration || !candidateAddress || !sessionId) return;
     setDownloading(format);
     try {
       // Still awaited rather than read straight off `brand` state:
@@ -237,8 +297,8 @@ export default function CertificatePage() {
         displayRoll: displayRoll(registration.rollNumber, rollLabelMap),
         score: certificate.score,
         questionCount: certificate.questionCount,
-        sessionPda: sessionPda.toBase58(),
-        candidatePda: candidatePubkey.toBase58(),
+        sessionId,
+        candidateAddress,
         issuedAt: new Date(certificate.issuedAt * 1000),
         brandName: resolvedBrand?.brandName,
         brandLogoUrl: brandLogoUrl(resolvedBrand?.brandLogoUri),
@@ -274,13 +334,8 @@ export default function CertificatePage() {
       return;
     }
 
-    let linkSession: PublicKey;
-    try {
-      linkSession = new PublicKey(link.sessionPda);
-    } catch {
-      setVerify({ status: "qr-not-decexam" });
-      return;
-    }
+    // Already shape-checked and lowercased by parseCertificateLink.
+    const linkSession = link.sessionId;
 
     try {
       // The QR carries the *display* roll, which may be a creator-assigned
@@ -291,7 +346,7 @@ export default function CertificatePage() {
       // certificate costs nothing extra.
       let roll = resolveRollInput(link.roll, null);
       if (roll === null) {
-        const labels = await cached(`roll-labels:${link.sessionPda}`, 30_000, () => fetchRollLabels(linkSession));
+        const labels = await loadRollLabels(linkSession);
         roll = resolveRollInput(link.roll, labels);
       }
       if (roll === null) {
@@ -301,7 +356,7 @@ export default function CertificatePage() {
 
       // A printed certificate's QR is the ONLY way back to its proof
       // (nothing is embedded in the file).
-      const v2 = await lookupCertificate(rpcConnection, PROGRAM_ID, linkSession, roll);
+      const v2 = await lookupCertificate(readExam, linkSession, roll, resultRangeFor(linkSession));
       if (v2.kind === "unavailable") {
         setVerify({ status: "resolve-failed" });
         return;
@@ -319,24 +374,29 @@ export default function CertificatePage() {
         // A roll label and the creator's brand are a bonus, never a precondition, so a
         // failure in either must not downgrade a certificate that has
         // genuinely verified against the chain.
-        const labels = await fetchRollLabels(linkSession).catch(() => ({}) as RollLabelMap);
+        const labels = await loadRollLabels(linkSession).catch(() => ({}) as RollLabelMap);
         let resolvedBrandName: string | null = null;
         try {
-          const wallet = v2.authority.toBase58();
+          const wallet = v2.authority;
           const brand = await cached(`creator-brand:${wallet}`, 5 * 60_000, () => fetchCreatorBrand(wallet));
-          resolvedBrandName = brand.brandName;
+          resolvedBrandName = brand?.brandName ?? null;
         } catch {
           // No brand, or the lookup failed -- verification still stands.
         }
+        // The same proof, put to the contract. Awaited so the panel
+        // appears once, complete; it cannot fail the verification above,
+        // only report its own outcome.
+        const contractCheck = await confirmOnChain(v2.sessionId, v2.proof);
         setVerify({
           status: "verified",
           certificate: {
-            testSession: linkSession,
+            sessionId: v2.sessionId,
             candidate: v2.candidate,
             score: v2.score,
             questionCount: v2.questionCount,
             issuedAt: v2.issuedAt,
           },
+          contractCheck,
           resolvedName: v2.name,
           resolvedRoll: v2.rollNumber,
           resolvedDisplayRoll: displayRoll(v2.rollNumber, labels),
@@ -382,22 +442,22 @@ export default function CertificatePage() {
           specific certificate in mind still wants to verify one they were
           handed. An actual malformed :pda in the URL still needs saying,
           since that one really is a mistake (a bad link, a typo). */}
-      {pda && !sessionPda && (
+      {pda && !sessionId && (
         <section className="card">
           <h2>Certificate</h2>
-          <p className="hint error">that's not a valid test pubkey</p>
+          <p className="hint error">that's not a valid test ID</p>
         </section>
       )}
 
-      {sessionPda && (
+      {sessionId && (
         <>
       <section className="card">
         <h2>Certificate</h2>
-        {/* Truncated + copyable, like every other pubkey in the app --
-            a bare 44-character base58 run was the least readable thing
+        {/* Truncated + copyable, like every other id in the app -- a
+            bare 66-character hex run would be the least readable thing
             in this card. */}
         <p className="hint">
-          Test <CopyableMono value={sessionPda.toBase58()} />
+          Test <CopyableMono value={sessionId} />
         </p>
         {/* `field-inline`: the global `label` rule is
             `justify-content: space-between`, built for a full-width form
@@ -432,7 +492,7 @@ export default function CertificatePage() {
         </section>
       )}
 
-      {certificate && registration && candidatePubkey && (
+      {certificate && registration && candidateAddress && (
         <section className="card certificate">
           {/* Mirrors certificateImage.ts's canvas layout zone for zone --
               letterhead, title, recipient, exam, result, verification,
@@ -461,8 +521,8 @@ export default function CertificatePage() {
             <p className="certificate-roll">Roll No. {displayRoll(registration.rollNumber, rollLabelMap)}</p>
 
             {/* What the certificate actually certifies. Rendered only when
-                the session account is still readable -- see the effect
-                above -- since a certificate outlives its session. */}
+                the session is still readable and named -- see the effect
+                above. */}
             {testName && (
               <>
                 <p className="certificate-context">has successfully completed</p>
@@ -494,8 +554,8 @@ export default function CertificatePage() {
               <div className="certificate-verify-ids">
                 <KeyValueList>
                   {/* Truncated with a copy button. These are identifiers to
-                      compare and paste, never to read: at 43 and 44 characters
-                      they were the widest thing on the certificate and pushed
+                      compare and paste, never to read: at 66 and 42 characters
+                      they would be the widest thing on the certificate and push
                       the whole row to the edge of the card.
 
                       The *downloaded* certificate is unaffected -- it is drawn
@@ -503,10 +563,10 @@ export default function CertificatePage() {
                       DOM, so the PNG/JPEG still carries both IDs in full, which
                       is what makes the file independently verifiable. */}
                   <KeyValueRow label="Test ID">
-                    <CopyableMono value={sessionPda.toBase58()} />
+                    <CopyableMono value={sessionId} />
                   </KeyValueRow>
                   <KeyValueRow label="Candidate">
-                    <CopyableMono value={candidatePubkey.toBase58()} />
+                    <CopyableMono value={candidateAddress} />
                   </KeyValueRow>
                   {/* toLocaleString() gave "9/4/2026, 12:19:15 PM": ambiguous
                       day/month outside the US, and second-precision nobody
@@ -517,7 +577,7 @@ export default function CertificatePage() {
               {qr && verifyUrl && (
                 <figure className="certificate-qr">
                   {/* One path for the whole code rather than a rect per
-                      module -- a version-6 code is 41x41, so this would
+                      module -- a version-7 code is 45x45, so this would
                       otherwise be ~800 DOM nodes. */}
                   <svg viewBox={`0 0 ${qrViewBoxSize(qr)} ${qrViewBoxSize(qr)}`} role="img" aria-label="QR code linking to this certificate">
                     <rect width={qrViewBoxSize(qr)} height={qrViewBoxSize(qr)} fill="#fff" />
@@ -547,7 +607,7 @@ export default function CertificatePage() {
               </div>
             </div>
 
-            <p className="certificate-footer">Issued and verified on the Solana blockchain &middot; DecExam</p>
+            <p className="certificate-footer">Issued and verified on the Avalanche blockchain &middot; DecExam</p>
           </div>
 
           <div className="row wrap certificate-actions">
@@ -558,6 +618,20 @@ export default function CertificatePage() {
               {downloading === "jpeg" ? "Rendering..." : "Download certificate (JPEG)"}
             </button>
           </div>
+
+          {/* Outside the sheet on purpose: the sheet mirrors the downloaded
+              image, and this is a live check, not part of the document. */}
+          <p className="hint" style={{ marginBottom: 0 }}>
+            Proof check (in this browser): Verified -- this result is part of the root published on-chain.
+            {contractCheck && (
+              <>
+                <br />
+                <span className={contractCheck === "rejected" ? "hint error" : undefined}>
+                  Contract check (on-chain): {CONTRACT_CHECK_TEXT[contractCheck]}
+                </span>
+              </>
+            )}
+          </p>
         </section>
       )}
         </>
@@ -640,7 +714,7 @@ export default function CertificatePage() {
               <div>
                 <p className="verify-hero-title">Verified</p>
                 <p className="hint" style={{ margin: 0 }}>
-                  This result is part of the root published on-chain, and is exactly this data.
+                  Proof check: this result is part of the root published on-chain, and is exactly this data.
                 </p>
               </div>
             </div>
@@ -658,13 +732,21 @@ export default function CertificatePage() {
                 {Math.round((verify.certificate.score / verify.certificate.questionCount) * 100)}%)
               </KeyValueRow>
               <KeyValueRow label="Test ID">
-                <CopyableMono value={verify.certificate.testSession.toBase58()} />
+                <CopyableMono value={verify.certificate.sessionId} />
               </KeyValueRow>
               <KeyValueRow label="Candidate">
-                <CopyableMono value={verify.certificate.candidate.toBase58()} />
+                <CopyableMono value={verify.certificate.candidate} />
               </KeyValueRow>
               <KeyValueRow label="Issued">
                 {formatExamDateTime(verify.certificate.issuedAt)}
+              </KeyValueRow>
+              {/* The second, independent check: the first (the hero above)
+                  was computed in this browser from the event log; this is
+                  the contract recomputing the same proof itself. */}
+              <KeyValueRow label="Contract check">
+                <span className={verify.contractCheck === "rejected" ? "hint error" : undefined}>
+                  {CONTRACT_CHECK_TEXT[verify.contractCheck]}
+                </span>
               </KeyValueRow>
             </KeyValueList>
           </div>

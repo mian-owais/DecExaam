@@ -1,5 +1,5 @@
 import { useLog } from "../log";
-import { describeError } from "../solana";
+import { describeError } from "../chain";
 import { MAX_QUESTIONS } from "../questionTypes";
 import { MAX_CSV_OPTIONS, buildQuestionCsvTemplate, questionsFromCsv } from "../questionCsv";
 import { downloadBlob } from "../certificateImage";

@@ -42,7 +42,7 @@ export type ExamCodeSlip = {
 };
 
 type Props = {
-  sessionPda: string;
+  sessionId: string;
   sessionName: string;
   slips: ExamCodeSlip[];
   /** Overridable so a test can render without `window`. */
@@ -68,7 +68,7 @@ function SlipQr({ url }: { url: string }) {
   );
 }
 
-export default function ExamCodeSlips({ sessionPda, sessionName, slips, origin }: Props) {
+export default function ExamCodeSlips({ sessionId, sessionName, slips, origin }: Props) {
   const base = origin ?? (typeof window !== "undefined" ? window.location.origin : "");
 
   if (slips.length === 0) return null;
@@ -98,7 +98,7 @@ export default function ExamCodeSlips({ sessionPda, sessionName, slips, origin }
                   <div className="slip-name">{slip.name}</div>
                   <div className="slip-roll">Roll No. {shownRoll}</div>
                 </div>
-                <SlipQr url={buildExamCodeUrl(base, sessionPda, shownRoll, slip.code)} />
+                <SlipQr url={buildExamCodeUrl(base, sessionId, shownRoll, slip.code)} />
               </div>
               <div className="slip-code">
                 <span className="slip-code-label">Exam code</span>

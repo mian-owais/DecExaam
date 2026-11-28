@@ -3,7 +3,7 @@ import Badge from "./Badge";
 /**
  * One canonical status -> {label, tone} map for every status string that
  * appears anywhere in the app -- the on-chain TestStatus enum (created /
- * unlocked / ended / completed, via solana.ts's statusLabel()), the
+ * unlocked / ended / completed, via chain.ts's statusLabel()), the
  * database's join-request status (pending / approved / rejected /
  * registration_closed / cancelled, see db/schema.ts's RequestStatus), and
  * blog_posts.status (draft / published / unpublished, BlogPostStatus).

@@ -112,10 +112,10 @@ export function idLookupHash(normalizedId: string): string {
  * Stores a student's exam code so it can be re-read, not just checked.
  *
  * Encrypted rather than hashed, and that is forced by the design rather
- * than chosen: the code determines the candidate pubkey recorded at
- * registration (studentKeypair.ts's `deriveStudentKeypair`), so it
+ * than chosen: the code determines the candidate address recorded at
+ * registration (src/evm/studentWallet.ts's `deriveStudentWallet`), so it
  * cannot be rotated afterwards without orphaning the student's existing
- * submission account. A hash would make a lost slip unrecoverable and the
+ * on-chain paper. A hash would make a lost slip unrecoverable and the
  * student unable to sit the exam.
  *
  * The consequence is explicit: a database leak combined with a leak of

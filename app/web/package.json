@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:http": "vite --mode http",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "test": "tsx --test \"src/**/*.property.test.ts\"",
@@ -17,7 +18,8 @@
     "db:verify-chain": "tsx scripts/verifyAccountDecode.ts",
     "verify:exam-code": "tsx scripts/verifyExamCodeFlow.ts",
     "verify:lifecycle": "tsx scripts/verifyLifecycle.ts",
-    "verify:result-leaves": "tsx scripts/verifyResultLeaves.ts"
+    "verify:result-leaves": "tsx scripts/verifyResultLeaves.ts",
+    "verify:evm": "tsx scripts/verifyEvmLifecycle.ts"
   },
   "dependencies": {
     "@coral-xyz/anchor": "^0.32.1",
@@ -32,6 +34,7 @@
     "bs58": "^6.0.0",
     "dompurify": "^3.4.14",
     "drizzle-orm": "^0.45.2",
+    "ethers": "^6.17.0",
     "jsonwebtoken": "^9.0.3",
     "jsqr": "^1.4.0",
     "marked": "^18.0.11",
@@ -43,6 +46,7 @@
     "tweetnacl": "^1.0.3"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1",
     "@types/bcryptjs": "^2.4.6",
     "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^24.0.0",

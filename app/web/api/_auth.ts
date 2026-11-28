@@ -4,6 +4,7 @@ import jwt from "jsonwebtoken";
 import { eq } from "drizzle-orm";
 import { db } from "./_db.js";
 import { students, type AccountRole } from "../src/db/schema.js";
+import { parseWallet } from "./_ids.js";
 
 const STUDENT_COOKIE = "decexam_student";
 const TEACHER_COOKIE = "decexam_teacher";
@@ -47,7 +48,10 @@ export function clearStudentSession(res: VercelResponse): void {
 }
 
 export function setTeacherSession(res: VercelResponse, wallet: string): void {
-  const token = jwt.sign({ wallet }, secret(), { expiresIn: SESSION_TTL_SECONDS });
+  // Lowercase, like every wallet this API stores (see api/_ids.ts): the
+  // value in this token is what gets compared with `created_by_wallet` and
+  // with the on-chain authority on every teacher request.
+  const token = jwt.sign({ wallet: wallet.toLowerCase() }, secret(), { expiresIn: SESSION_TTL_SECONDS });
   res.setHeader("Set-Cookie", cookieHeader(TEACHER_COOKIE, token, SESSION_TTL_SECONDS));
 }
 
@@ -75,13 +79,23 @@ export function requireStudent(req: VercelRequest): string | null {
   }
 }
 
-/** Returns the signed-in teacher's wallet pubkey (base58), or null. Set by wallet-session.ts after a Sign-In-with-Solana challenge. */
+/**
+ * Returns the signed-in teacher's wallet address (lowercase `0x` + 40 hex),
+ * or null. Set by api/auth/[action].ts's `wallet-session` action after a
+ * signed wallet challenge (api/_walletAuth.ts).
+ *
+ * A token whose wallet is not an EVM address is treated as no session at
+ * all. That is what a cookie issued before the move off Solana looks like
+ * -- still correctly signed, still inside its seven days, but naming a
+ * base58 key that can own nothing on this chain -- and "sign in again" is a
+ * better answer for it than a 403 on every ownership check.
+ */
 export function requireTeacherWallet(req: VercelRequest): string | null {
   const token = readCookie(req, TEACHER_COOKIE);
   if (!token) return null;
   try {
-    const payload = jwt.verify(token, secret(), { algorithms: ["HS256"] }) as { wallet: string };
-    return payload.wallet;
+    const payload = jwt.verify(token, secret(), { algorithms: ["HS256"] }) as { wallet?: unknown };
+    return parseWallet(payload.wallet);
   } catch {
     return null;
   }

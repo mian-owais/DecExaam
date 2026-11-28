@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
-import { useWallet } from "@solana/wallet-adapter-react";
-import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
+import { useWallet } from "./evm/walletContext";
+import WalletConnectButton from "./components/WalletConnectButton";
 import RouteFallback from "./components/RouteFallback";
 import { useRole } from "./role";
 import { useStudentAuth } from "./studentAuth";
@@ -20,14 +20,14 @@ import { CreatorAuthProvider, useCreatorAuth } from "./creatorAuth";
  * below, so splitting them would only add a second waterfall step in
  * front of a chunk that is needed on literally every page.
  */
-// The app shell -- Solana providers plus the two layouts -- as one lazy
+// The app shell -- the wallet provider plus the two layouts -- as one lazy
 // chunk. Lazy for the same reason the pages are: the wallet stack is the
 // single biggest dependency in the app, and the two routes that sit
 // outside it (/login, /guide) are exactly the ones a first-time visitor
 // lands on. Routed through one barrel module so all three arrive in a
 // single request; see chainShell.ts.
 const chainShell = () => import("./chainShell");
-const SolanaProviders = lazy(() => chainShell().then((m) => ({ default: m.SolanaProviders })));
+const ChainProviders = lazy(() => chainShell().then((m) => ({ default: m.ChainProviders })));
 const Layout = lazy(() => chainShell().then((m) => ({ default: m.Layout })));
 const PublicLayout = lazy(() => chainShell().then((m) => ({ default: m.PublicLayout })));
 
@@ -100,10 +100,10 @@ function RequireCreator({ children }: { children: ReactNode }) {
  * specific button click.
  */
 function RequireApprovedCreator({ children }: { children: ReactNode }) {
-  const { publicKey } = useWallet();
+  const { address, connecting } = useWallet();
   const { status, checking, error, checkStatus } = useCreatorAuth();
 
-  // Gated on publicKey, not just status/checking: checkStatus() ->
+  // Gated on address, not just status/checking: checkStatus() ->
   // ensureTeacherSession() throws synchronously ("connect a wallet
   // first") when no wallet is connected yet, which used to fire on
   // every mount/re-render regardless -- since checkStatus is a fresh
@@ -114,16 +114,21 @@ function RequireApprovedCreator({ children }: { children: ReactNode }) {
   // failed for any reason, wait for the explicit retry on /login/creator
   // (CreatorLogin.tsx's "Continue" button) instead of auto-retrying.
   useEffect(() => {
-    if (publicKey && status === null && !checking && !error) checkStatus().catch(() => {});
-  }, [publicKey, status, checking, error, checkStatus]);
+    if (address && status === null && !checking && !error) checkStatus().catch(() => {});
+  }, [address, status, checking, error, checkStatus]);
 
-  if (!publicKey) {
+  // The wallet provider restores the last wallet on load without a
+  // prompt. Until that has settled, "no address" means "not known yet",
+  // and showing the connect card for a few frames to someone who is about
+  // to be connected reads as having been signed out.
+  if (!address && connecting) return <RouteFallback />;
+  if (!address) {
     return (
       <section className="card">
         <h2>Connect your wallet</h2>
         <p className="hint">Connect the wallet you use to create tests to continue.</p>
         <div className="row wrap" style={{ margin: "14px 0" }}>
-          <WalletMultiButton />
+          <WalletConnectButton />
         </div>
       </section>
     );
@@ -212,7 +217,7 @@ export default function App() {
     <Suspense fallback={<RouteFallback />}>
       <Routes>
       {/* The routes that need no chain access, and so sit outside
-          SolanaProviders: the landing page, the guide, pricing, and the
+          ChainProviders: the landing page, the guide, pricing, and the
           public blog -- all standalone pages with their own landing-nav
           header (see BlogIndex.tsx/BlogPostDetail.tsx), not the app
           shell's sidebar/topbar or PublicLayout's minimal header. Blog
@@ -231,7 +236,7 @@ export default function App() {
       {/* OpenRouter's OAuth popup lands here. Must stay in this group:
           inside RequireRole a role-less visitor would be bounced to
           /login and the ?code= param lost. It needs no wallet either, so
-          keeping it outside SolanaProviders keeps Anchor/web3.js out of
+          keeping it outside ChainProviders keeps ethers out of
           the chunk. vercel.json's SPA rewrite already serves the path. */}
       {/* The nonce is a path segment because OpenRouter appends "?code="
           to whatever callback URL it is given -- a query of our own would
@@ -241,7 +246,7 @@ export default function App() {
       <Route path="/auth/callback/:nonce" element={<AuthCallback />} />
       <Route path="/auth/callback" element={<AuthCallback />} />
 
-      <Route element={<SolanaProviders />}>
+      <Route element={<ChainProviders />}>
       <Route
         element={
           <CreatorAuthProvider>
@@ -382,7 +387,7 @@ export default function App() {
           account property, and requiring a wallet-role pick first (as
           RequireRole does) would needlessly gate pages that never touch
           the wallet-role split at all. Layout itself still needs to stay
-          inside SolanaProviders -- it unconditionally calls
+          inside ChainProviders -- it unconditionally calls
           useValidatorHealth(), which calls useConnection() and throws
           without a ConnectionProvider ancestor -- so this can't be lifted
           all the way out to sit beside /login and /guide. Still wrapped in
@@ -483,7 +488,7 @@ export default function App() {
 
       {/* Results and certificates are independently verifiable by anyone
           with the link -- no role, no sidebar, see PublicLayout.tsx. They
-          still read account data, so they stay inside SolanaProviders.
+          still read account data, so they stay inside ChainProviders.
           The blog index/post pages moved out to the top-level route group
           above -- they need no chain data, and get their own landing-nav
           header there instead of this shell's.

@@ -1,6 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { PublicKey } from "@solana/web3.js";
 import PageHeader from "../components/PageHeader";
 import StatCard from "../components/StatCard";
 import EmptyState from "../components/EmptyState";
@@ -11,13 +10,13 @@ import { useStudentAuth } from "../studentAuth";
 import { fetchMyRequests, type MyRequest } from "../testListingApi";
 import { findStudentSessions } from "../rollNumber";
 import { buildTakerAttempts, scoreTone, type TakerAttempt } from "../history";
-import { describeError } from "../solana";
+import { describeError, parseSessionId, shortenHex } from "../chain";
 import type { ScorePoint } from "../components/ScoreHistoryChart";
 
 const ScoreHistoryChart = lazy(() => import("../components/ScoreHistoryChart"));
 
-function shorten(base58: string): string {
-  return `${base58.slice(0, 6)}...${base58.slice(-6)}`;
+function shorten(sessionId: string): string {
+  return shortenHex(sessionId, 8, 6);
 }
 
 function formatDate(unixSeconds: number): string {
@@ -124,7 +123,7 @@ function HistoryTable({ attempts, titleFor }: HistoryPanelProps) {
             .sort((a, b) => b.sortKey - a.sortKey)
             .map((a) => {
               const pct = a.score !== null && a.questionCount ? a.score / a.questionCount : null;
-              const pda = a.sessionPda.toBase58();
+              const pda = a.sessionId;
               return (
                 <tr key={`${pda}-${a.rollNumber}`}>
                   <td data-label="Test">{titleFor(a)}</td>
@@ -188,15 +187,16 @@ function LookupForm({ onResults }: { onResults: (attempts: TakerAttempt[]) => vo
     try {
       const outcome = await findStudentSessions(name, typedRoll);
       if (!outcome.ok) {
+        // Two ways to miss. The lookup starts from the roll number, so it
+        // can say "nobody holds that roll number" or "somebody does, under
+        // another name" -- and deliberately never which name, or which
+        // other roll numbers a name is registered under.
         setError(
-          outcome.reason === "no-such-name"
-            ? `No one is registered as "${name}" for any test. Check the spelling of your name, or ask your ` +
-              `teacher to register you.`
-            : `"${name}" is registered, but not under roll number "${typedRoll}". ` +
-              (outcome.registeredRolls.length > 0
-                ? `Registered under ${outcome.registeredRolls.length === 1 ? "roll number" : "roll numbers"} ` +
-                  `${outcome.registeredRolls.join(", ")} -- try one of those, or the label your teacher gave you.`
-                : `Check the roll number your teacher gave you.`)
+          outcome.reason === "no-such-roll"
+            ? `Roll number "${typedRoll}" isn't registered for any open test. Check the roll number your ` +
+              `teacher gave you, or ask them to register you.`
+            : `Roll number "${typedRoll}" is registered, but not under the name "${name}". Check the spelling ` +
+              `of your name -- it has to match what your teacher registered -- or check that the roll number is yours.`
         );
         return;
       }
@@ -267,16 +267,22 @@ export default function TakerHome() {
     fetchMyRequests()
       .then(async (requests: MyRequest[]) => {
         if (cancelled) return;
+        // Keyed by lowercase session id, which is what a TakerAttempt
+        // carries, whatever case the server happened to store.
         const titles = new Map<string, string>();
-        for (const r of requests) if (r.title) titles.set(r.testPda, r.title);
+        for (const r of requests) if (r.title) titles.set(r.testPda.toLowerCase(), r.title);
         setAccountTitles(titles);
 
         const approved = requests.filter(
           (r): r is MyRequest & { rollNumber: number } => r.status === "approved" && r.rollNumber !== null
         );
-        // testPda is a base58 string here (from Postgres), not a PublicKey --
-        // buildTakerAttempts/derivePdasFor need the real class, not the string.
-        const refs = approved.map((r) => ({ sessionPda: new PublicKey(r.testPda), rollNumber: r.rollNumber }));
+        // testPda comes from Postgres. A row that is not a session id on
+        // this chain (anything recorded before the move) is dropped rather
+        // than handed to the contract, which would reject the whole batch.
+        const refs = approved.flatMap((r) => {
+          const sessionId = parseSessionId(r.testPda);
+          return sessionId ? [{ sessionId, rollNumber: r.rollNumber }] : [];
+        });
         const attempts = await buildTakerAttempts(refs);
         if (!cancelled) setAccountAttempts(attempts);
       })
@@ -290,7 +296,7 @@ export default function TakerHome() {
 
   const attempts = lookupAttempts ?? accountAttempts;
   const titleFor = (a: TakerAttempt) =>
-    accountTitles.get(a.sessionPda.toBase58()) || a.title || shorten(a.sessionPda.toBase58());
+    accountTitles.get(a.sessionId) || a.title || shorten(a.sessionId);
 
   if (loading) {
     return (

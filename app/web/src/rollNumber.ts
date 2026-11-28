@@ -1,118 +1,96 @@
-import { PublicKey } from "@solana/web3.js";
-import { rosterPdaFor } from "./studentKeypair";
-import { searchRollLabel } from "./rollLabels";
-import { normalizeStudentName } from "./studentName";
-import {
-  parseSubmissionOwner,
-  submissionMemcmp,
-  SUBMISSION_OWNER_SLICE,
-  SUBMISSION_SESSION_OFFSET,
-} from "./accountDecode";
-import { connection, getAccountsInfoChunked, PROGRAM_ID, readOnlyProgram } from "./solana";
-import { listSubmissions } from "./examInstructions";
+/**
+ * Who is registered for a test, and under which roll number.
+ *
+ * Every lookup here was a `getProgramAccounts` scan or a PDA fetch on
+ * Solana. On the contract they are views:
+ *
+ *   one student by roll     getCandidateByRoll(sessionId, roll)
+ *   a whole class           getRoster(sessionId, offset, limit), paged
+ *   "which tests am I in?"  findRegistrations(roll, offset, limit), paged
+ *
+ * A registration and a paper are one record now, so a roster row also
+ * says whether the student has submitted and what they scored.
+ *
+ * Vite-only (reads through chain.ts's shared contract handle).
+ */
 
-// Mirrors MAX_STUDENT_NAME_LEN in programs/decexam/src/state.rs.
+import { readExam } from "./chain";
+import { fetchRoster } from "./evm/batching";
+import { isSessionId } from "./evm/encoding";
+import { listSubmissions } from "./examInstructions";
+import { isLocalDev } from "./localDev";
+import { searchRollLabel, type RollLabelMatch } from "./rollLabels";
+import { toCandidateAccount, toRosterRow } from "./sessionShape";
+import { normalizeStudentName } from "./studentName";
+
+/** Mirrors `MAX_STUDENT_NAME_LEN` in the contract: a longer name reverts with `NameTooLong`. Counted in UTF-8 bytes. */
 export const MAX_STUDENT_NAME_LEN = 64;
 
-/** Lowercase hex, for showing raw bytes (commitments, hashes) to a human. */
-export function toHex(bytes: Uint8Array): string {
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
+/** A student's place on a test's roster. */
 export type StudentRegistrationAccount = {
-  testSession: PublicKey;
+  /** Lowercase session id of the test. */
+  sessionId: string;
   rollNumber: number;
   name: string;
+  /** Checksummed address of the wallet derived from the student's exam code. */
+  candidate: string;
 };
-
-export function rosterPda(sessionPda: PublicKey, rollNumber: number): PublicKey {
-  return rosterPdaFor(sessionPda, rollNumber, PROGRAM_ID);
-}
-
-
 
 export type RollRegistrationLookup = {
   rollNumber: number;
-  /** Whether this roll number is already taken in this session. */
   registered: boolean;
-  /** The name it's registered under, when it is. */
+  /** The registered name, or null when nobody holds the roll number. */
   name: string | null;
 };
 
+/** Above this many roll numbers it is cheaper to read the whole roster once than to ask for each. */
+const ROSTER_READ_THRESHOLD = 20;
+
 /**
- * For each roll number, whether it is already registered in this session.
- *
- * This is what makes registration idempotent. The registration PDA is
- * seeded on `(session, roll_number)` and created with `init`, so a second
- * attempt at a roll number already taken fails the whole transaction it
- * is batched into -- taking the innocent students batched alongside it
- * down too. Checking first is what lets a partly-failed batch be retried
- * safely, and what makes "register again" skip whoever already landed.
- *
- * Existence is the answer, not the decoded contents: an account being
- * there is precisely what makes `init` fail, whether or not its bytes
- * decode. Replaces a version of this keyed on a hashed government ID,
- * which no longer exists on-chain.
+ * For each roll number given, whether it is registered and under what
+ * name. This is how a registration batch learns what actually landed,
+ * rather than trusting what it believes it sent.
  */
 export async function lookupRegistrationsByRoll(
-  sessionPda: PublicKey,
+  sessionId: string,
   rollNumbers: number[]
 ): Promise<RollRegistrationLookup[]> {
   if (rollNumbers.length === 0) return [];
-  const infos = await getAccountsInfoChunked(rollNumbers.map((roll) => rosterPda(sessionPda, roll)));
-  return rollNumbers.map((rollNumber, i) => {
-    const info = infos[i];
-    if (!info) return { rollNumber, registered: false, name: null };
-    try {
-      const decoded = readOnlyProgram.coder.accounts.decode("studentRegistration", info.data) as unknown as {
-        name: string;
-      };
-      return { rollNumber, registered: true, name: decoded.name };
-    } catch {
-      return { rollNumber, registered: true, name: null };
-    }
-  });
+  if (rollNumbers.length > ROSTER_READ_THRESHOLD) {
+    const byRoll = new Map((await listRegistrations(sessionId)).map((r) => [r.rollNumber, r.name]));
+    return rollNumbers.map((rollNumber) => ({
+      rollNumber,
+      registered: byRoll.has(rollNumber),
+      name: byRoll.get(rollNumber) ?? null,
+    }));
+  }
+  // Issued together, so ethers sends them as one JSON-RPC batch.
+  const views = await Promise.all(rollNumbers.map((roll) => readExam.getCandidateByRoll(sessionId, roll)));
+  return rollNumbers.map((rollNumber, i) => ({
+    rollNumber,
+    registered: views[i].exists,
+    name: views[i].exists ? views[i].name : null,
+  }));
 }
 
-/**
- * Confirms a candidate's identity for one session from the name and roll
- * number they log in with.
- *
- * The roll number names the registration directly -- it is the PDA seed --
- * so this is a single account read, and the name on that registration is
- * checked against what was typed as a second factor. Returns the roll
- * Says *which* half failed rather than collapsing both into one answer.
- * That used to be deliberate -- a single "no match" stopped a stranger
- * probing which government IDs were registered. With identity now being a
- * name and a sequential roll number, both already printed on the class
- * result sheet, there is nothing left to protect, and "roll 1 is
- * registered to someone else" is the difference between a candidate
- * fixing their own typo and filing a bug.
- *
- * Be clear about what this is and isn't: a roll number is sequential and
- * printed on the class result sheet, and a name is public, so this
- * identifies a candidate rather than authenticating them. It is the
- * invigilator in the room who establishes that the person sitting at the
- * desk is the person named. An earlier version asked for a government ID
- * instead, which was a weak shared secret at best and locked students out
- * constantly when it didn't match what the teacher had typed.
- */
 export type StudentLoginResult =
   | { ok: true; rollNumber: number }
-  /** Nothing is registered at that roll number in this session. */
   | { ok: false; reason: "no-such-roll" }
-  /** That roll number exists, but under a different name. */
   | { ok: false; reason: "name-mismatch"; registeredName: string };
 
+/**
+ * Checks a student's name against the roll number they typed for one
+ * test. Names are compared after `normalizeStudentName`, so case and
+ * spacing do not lock anyone out. Throws only if the chain cannot be
+ * read.
+ */
 export async function resolveStudentLogin(
-  sessionPda: PublicKey,
+  sessionId: string,
   name: string,
   rollNumber: number
 ): Promise<StudentLoginResult> {
   if (!Number.isInteger(rollNumber) || rollNumber <= 0) return { ok: false, reason: "no-such-roll" };
-  // OrThrow: a failed read must not be reported to the candidate as a
-  // wrong name -- see fetchRegistrationOrThrow's own doc comment.
-  const reg = await fetchRegistrationOrThrow(sessionPda, rollNumber);
+  const reg = await fetchRegistrationOrThrow(sessionId, rollNumber);
   if (!reg) return { ok: false, reason: "no-such-roll" };
   if (normalizeStudentName(reg.name) !== normalizeStudentName(name)) {
     return { ok: false, reason: "name-mismatch", registeredName: reg.name };
@@ -120,253 +98,166 @@ export async function resolveStudentLogin(
   return { ok: true, rollNumber };
 }
 
-/** Fetches a roll number's registration, or null if that roll number isn't registered for this session. */
+/** One student's registration, or null if nobody holds that roll number -- or the read failed. */
 export async function fetchRegistration(
-  sessionPda: PublicKey,
+  sessionId: string,
   rollNumber: number
 ): Promise<StudentRegistrationAccount | null> {
   try {
-    const acc = await readOnlyProgram.account.studentRegistration.fetch(rosterPda(sessionPda, rollNumber));
-    return acc as unknown as StudentRegistrationAccount;
+    return await fetchRegistrationOrThrow(sessionId, rollNumber);
   } catch {
     return null;
   }
 }
 
 /**
- * Same fetch as `fetchRegistration`, but tells "genuinely not registered"
- * apart from "the fetch itself failed" instead of collapsing both into
- * `null` -- Anchor's own `.fetch()` throws a plain `Error("Account does
- * not exist or has no data ...")` for a real absence, which is a
- * different failure than an RPC/network error (a different message, and
- * typically a different Error subclass entirely, e.g. a fetch-level
- * TypeError). Used only by TakeTest.tsx, whose reload/offline handling
- * needs to distinguish "you aren't registered" (a real, actionable
- * message) from "we can't tell right now, you might be offline" (retry
- * once reconnected) -- `fetchRegistration`'s existing null-always
- * contract is left untouched since ResultsPage.tsx/CertificatePage.tsx/
- * resolveStudentLogin above all depend on it never rejecting.
+ * As `fetchRegistration`, but a failed read throws instead of looking
+ * like "not registered". Use this wherever the difference matters: an
+ * exam page must not tell a registered student they are not on the list
+ * because an RPC call timed out.
  */
 export async function fetchRegistrationOrThrow(
-  sessionPda: PublicKey,
+  sessionId: string,
   rollNumber: number
 ): Promise<StudentRegistrationAccount | null> {
-  try {
-    const acc = await readOnlyProgram.account.studentRegistration.fetch(rosterPda(sessionPda, rollNumber));
-    return acc as unknown as StudentRegistrationAccount;
-  } catch (err) {
-    if (err instanceof Error && /does not exist/i.test(err.message)) return null;
-    throw err;
-  }
+  const view = toCandidateAccount(await readExam.getCandidateByRoll(sessionId, rollNumber));
+  if (!view) return null;
+  return { sessionId: sessionId.toLowerCase(), rollNumber: view.rollNumber, name: view.name, candidate: view.candidate };
 }
 
-/** Lists every student registered for a session, ordered by roll number. */
-export async function listRegistrations(sessionPda: PublicKey): Promise<StudentRegistrationAccount[]> {
-  const accounts = await readOnlyProgram.account.studentRegistration.all([
-    { memcmp: { offset: 8, bytes: sessionPda.toBase58() } },
-  ]);
-  return (accounts.map((a) => a.account) as unknown as StudentRegistrationAccount[]).sort(
-    (a, b) => a.rollNumber - b.rollNumber
-  );
+/** A test's whole roster, sorted by roll number. */
+export async function listRegistrations(sessionId: string): Promise<StudentRegistrationAccount[]> {
+  const rows = await fetchRoster(readExam, sessionId);
+  const normalized = sessionId.toLowerCase();
+  return rows.map((r) => {
+    const row = toRosterRow(r);
+    return { sessionId: normalized, rollNumber: row.rollNumber, name: row.name, candidate: row.candidate };
+  });
 }
 
 /**
- * Maps roll number -> candidate pubkey for a **v2** session, read straight
- * off the submission accounts.
- *
- * This is the roster fan-out that the exam code makes necessary. A v1
- * student's pubkey could be recomputed from public data, which is exactly
- * the weakness; a v2 pubkey derives from a secret code the caller does not
- * (and for most call sites cannot) hold. `CandidateSubmission` records
- * both `candidate` and `roll_number`, and is created at registration, so
- * the mapping is simply on chain -- no derivation, no codes, and no
- * 600k-iteration PBKDF2 per student.
- *
- * Reads only the 68 bytes that matter via `dataSlice` rather than pulling
- * whole accounts: at 120 questions each submission is ~450 bytes, and a
- * 150-student roster would otherwise move ~70 KB to learn 150 pubkeys.
- *
- * Layout (state.rs `CandidateSubmission`), after the 8-byte discriminator:
- * `layout_version` u8 @8, `candidate` @9..41, `test_session` @41..73,
- * `roll_number` u32 @73..77. The filter is on `test_session`, so the slice
- * starts at 9 and runs 68 bytes to take all three.
+ * Roll number -> the address of the wallet registered under it, for a
+ * whole test. The same roster read as `listRegistrations`; kept as its
+ * own function because the results page wants exactly this map.
  */
-export async function listSubmissionOwners(sessionPda: PublicKey): Promise<Map<number, PublicKey>> {
-  const filter = submissionMemcmp();
-  const accounts = await connection.getProgramAccounts(PROGRAM_ID, {
-    dataSlice: SUBMISSION_OWNER_SLICE,
-    filters: [
-      // Discriminator AND session: a memcmp on the session alone could
-      // also match any other account type that happens to hold these 32
-      // bytes at offset 41.
-      { memcmp: { offset: filter.offset, bytes: filter.bytes as string } },
-      { memcmp: { offset: SUBMISSION_SESSION_OFFSET, bytes: sessionPda.toBase58() } },
-    ],
-  });
-
-  const owners = new Map<number, PublicKey>();
-  for (const { account } of accounts) {
-    const owner = parseSubmissionOwner(account.data);
-    if (owner) owners.set(owner.rollNumber, owner.candidate);
-  }
+export async function listSubmissionOwners(sessionId: string): Promise<Map<number, string>> {
+  const owners = new Map<number, string>();
+  for (const reg of await listRegistrations(sessionId)) owners.set(reg.rollNumber, reg.candidate);
   return owners;
 }
 
-export type StudentSessionMatch = { sessionPda: PublicKey; rollNumber: number };
+export type StudentSessionMatch = { sessionId: string; rollNumber: number };
 
-/**
- * Finds every session a given name + roll number is registered under,
- * with no session known in advance -- what the cross-session login needs,
- * where `resolveStudentLogin` handles the case where the session is
- * already known.
- *
- * Scans every `StudentRegistration` the program owns and filters
- * client-side. A roll number is only unique *within* a session, so this
- * can legitimately return several sessions, and the caller then asks
- * which test the candidate means. There is no index to narrow it: the
- * registration PDA is seeded on `(session, roll_number)`, and a PDA can't
- * be reversed back to the session that produced it.
- *
- * `rollInput` is whatever the candidate typed, which may be a label
- * ("BC1") rather than the on-chain integer -- labels are per-session and
- * off-chain, so they can only be resolved after the name has narrowed
- * things down to a few sessions.
- */
 export type StudentSessionLookup =
   | { ok: true; matches: StudentSessionMatch[] }
-  /**
-   * Nobody is registered under that name anywhere. Distinct from an empty
-   * `matches`, which means the name exists but not at that roll number.
-   */
-  | { ok: false; reason: "no-such-name" }
-  /** The name is registered, but not under the roll number/label typed. */
-  | { ok: false; reason: "no-such-roll"; registeredRolls: string[] };
+  /** Nobody is registered under that roll number or label in any open test. */
+  | { ok: false; reason: "no-such-roll" }
+  /** The roll number is registered somewhere, but not under this name. */
+  | { ok: false; reason: "name-mismatch" };
+
+/** How many tests one `findRegistrations` call scans. */
+const FIND_PAGE = 200;
 
 /**
- * Drops matches whose TestSession account no longer exists.
+ * Every open test a student is registered for, given the name and roll
+ * number they type on the login page.
  *
- * Closing a test deletes its session account and refunds that rent, but
- * deliberately leaves every StudentRegistration behind -- see
- * close_session's own doc comment, and the warning the UI shows before
- * running it. Those orphans still match a name and roll number forever,
- * so without this a candidate is offered a list of tests they cannot
- * possibly sit, one per test their teacher has ever closed, each one
- * unnamed because the account holding the name is gone.
+ * A numeric roll goes to the contract's `findRegistrations`, which walks
+ * the tests in pages and returns the ones holding that roll number with
+ * the name registered there; the name is then matched here. Anything
+ * else is a teacher-assigned label ("CS-14"), resolved to (test, roll)
+ * pairs by the label search API and confirmed against the chain, which
+ * stays the authority on who is registered.
  *
- * One batched read, and it distinguishes properly: a `null` entry means
- * the account is genuinely gone, while a failure of the call itself
- * throws and propagates, so a bad connection can never silently empty
- * this list the way it would if the check were per-session and caught.
+ * The failure reasons changed with the chain. The Solana version scanned
+ * every registration by name, so it could say "that name exists under
+ * these other roll numbers". There is no by-name scan here -- and
+ * listing someone's roll numbers to anyone who types their name was not
+ * a kindness -- so a miss is either "no such roll" or "that roll belongs
+ * to another name".
  */
-async function dropClosedSessions(matches: StudentSessionMatch[]): Promise<StudentSessionMatch[]> {
-  if (matches.length === 0) return matches;
-  const unique = [...new Map(matches.map((m) => [m.sessionPda.toBase58(), m.sessionPda])).values()];
-  const infos = await getAccountsInfoChunked(unique);
-  const live = new Set(unique.filter((_, i) => infos[i] !== null).map((p) => p.toBase58()));
-  return matches.filter((m) => live.has(m.sessionPda.toBase58()));
-}
-
 export async function findStudentSessions(name: string, rollInput: string): Promise<StudentSessionLookup> {
   const typed = rollInput.trim();
-  if (!typed) return { ok: false, reason: "no-such-name" };
+  if (!typed) return { ok: false, reason: "no-such-roll" };
   const normalizedName = normalizeStudentName(name);
 
-  const all = await readOnlyProgram.account.studentRegistration.all();
-  const byName = all
-    .map(({ account }) => account as unknown as StudentRegistrationAccount)
-    .filter((reg) => normalizeStudentName(reg.name) === normalizedName);
-  if (byName.length === 0) return { ok: false, reason: "no-such-name" };
+  let rollSeen = false;
+  const matches: StudentSessionMatch[] = [];
+  const add = (sessionId: string, rollNumber: number) => {
+    const key = sessionId.toLowerCase();
+    if (!matches.some((m) => m.sessionId === key && m.rollNumber === rollNumber)) {
+      matches.push({ sessionId: key, rollNumber });
+    }
+  };
 
+  // A typed "7" could be the numeric roll 7 in one test and a label for a
+  // different roll in another, so both paths always run.
   const asNumber = /^\d+$/.test(typed) ? Number(typed) : null;
-  const numericMatches = asNumber === null ? [] : byName.filter((reg) => reg.rollNumber === asNumber);
-  if (numericMatches.length > 0) {
-    const live = await dropClosedSessions(
-      numericMatches.map((reg) => ({ sessionPda: reg.testSession, rollNumber: reg.rollNumber }))
-    );
-    if (live.length > 0) return { ok: true, matches: live };
-    // Everything that matched belongs to a closed test, so fall through
-    // and report it the same way as no match at all.
+  if (asNumber !== null && Number.isSafeInteger(asNumber) && asNumber > 0 && asNumber <= 0xffff_ffff) {
+    const total = Number(await readExam.sessionCount());
+    for (let offset = 0; offset < total; offset += FIND_PAGE) {
+      const [sessionIds, names] = await readExam.findRegistrations(asNumber, offset, FIND_PAGE);
+      sessionIds.forEach((sessionId, i) => {
+        rollSeen = true;
+        if (normalizeStudentName(names[i]) === normalizedName) add(sessionId, asNumber);
+      });
+    }
   }
 
-  // Not a roll number they hold, so try what they typed as a label. ONE
-  // request for the label across every test, then intersect with the
-  // name-matched registrations already in hand. This used to fetch each
-  // candidate session's label map separately -- 22 parallel requests for
-  // one real student -- with every failure swallowed into "no labels",
-  // which is how a correctly-registered candidate got told no
-  // registration existed. A failure here now propagates: the caller's
-  // catch reports a connection problem rather than a wrong roll number.
-  const labelled = await searchRollLabel(typed);
-  const byTestAndRoll = new Set(labelled.map((m) => `${m.testPda}:${m.rollNumber}`));
-  const matches = byName
-    .filter((reg) => byTestAndRoll.has(`${reg.testSession.toBase58()}:${reg.rollNumber}`))
-    .map((reg) => ({ sessionPda: reg.testSession, rollNumber: reg.rollNumber }));
+  let labelled: RollLabelMatch[];
+  try {
+    const found: unknown = await searchRollLabel(typed);
+    // A response that is not JSON (the dev server answers an unknown
+    // /api path with index.html) comes back as undefined, not as a throw.
+    if (!Array.isArray(found)) throw new Error("the roll-label search did not return a list");
+    labelled = found as RollLabelMatch[];
+  } catch (err) {
+    // Local development has no API to ask. Anywhere else a failed search
+    // must surface: "not found" would be a wrong answer, not a missing one.
+    if (!isLocalDev) throw err;
+    labelled = [];
+  }
+  const candidates = labelled.filter((m) => isSessionId(m.testPda));
+  const views = await Promise.all(candidates.map((m) => readExam.getCandidateByRoll(m.testPda, m.rollNumber)));
+  candidates.forEach((m, i) => {
+    if (!views[i].exists) return;
+    rollSeen = true;
+    if (normalizeStudentName(views[i].name) === normalizedName) add(m.testPda, m.rollNumber);
+  });
 
-  const live = await dropClosedSessions(matches);
-  if (live.length > 0) return { ok: true, matches: live };
-
-  // The name is registered somewhere, just not under what they typed.
-  // Naming the roll numbers they DO hold is safe -- a roll number and a
-  // name are both already printed on the class result sheet -- and it is
-  // the difference between fixing a typo and filing a bug.
-  const registeredRolls = [...new Set(byName.map((reg) => String(reg.rollNumber)))].sort(
-    (a, b) => Number(a) - Number(b)
-  );
-  return { ok: false, reason: "no-such-roll", registeredRolls };
+  if (matches.length > 0) return { ok: true, matches };
+  return { ok: false, reason: rollSeen ? "name-mismatch" : "no-such-roll" };
 }
 
-/**
- * The slice of a submission the roster rollup reads. Satisfied by both a
- * decoded `CandidateSubmissionAccount` and a `SubmissionRow` from
- * examInstructions.ts.
- */
+/* ------------------------------------------------------------------ */
+/* Roster stats                                                        */
+/* ------------------------------------------------------------------ */
+
 export type SubmissionProgress = { locked: boolean; scored: boolean; score: number };
 
-/** The published results root, as far as the rollup is concerned. */
+/** A session's published result set: how many students are in the tree, and when it was published. */
 export type PublishedResults = { count: number; publishedAt: number };
 
 export type SessionRosterStats = {
   registered: number;
-  /**
-   * Students who actually finished -- `locked === true`, set by
-   * `submit_test`. NOT the same as "has a submission account": the sponsor
-   * creates every student's submission at registration, so existence says
-   * nothing about whether they sat the exam.
-   */
   submitted: number;
-  /** Started (saved at least one answer) but hasn't locked it in yet -- mid-exam, still free to change answers. */
   inProgress: number;
-  /**
-   * Results published for this exam: the size of the published tree, or 0
-   * before `publish_results`. There are no per-student certificate
-   * accounts; a "certificate" is a proof against that root. The name is
-   * kept because "Certified" is what the dashboards label it.
-   */
+  /** Students with a provable certificate: the published leaf count, or 0 before publication. */
   certificatesIssued: number;
-  /** Submissions with `scored === true`. */
   scored: number;
-  /** Sum of `score` over scored submissions -- raw, not a percentage. */
   scoreSum: number;
-  /** Mean fraction correct (0..1) over scored submissions; null when none are scored yet. */
   averagePct: number | null;
   bestPct: number | null;
   lowestPct: number | null;
-  /** When the results were published (unix seconds), or null before that. */
+  /** When results were published (Unix seconds), or null. */
   lastIssuedAt: number | null;
 };
 
 /**
- * Pure reduction over already-fetched submissions -- no RPC of its own, so
- * both the single-session path below and Home's cross-session batched path
- * share it without paying for the same accounts twice.
+ * Folds a roster's papers into the dashboard's headline numbers. Pure.
  *
- * `submissions` holds one entry per registered student; `null` means
- * registered but never started, which keeps them counted as registered
- * (`registered` is the length) without inflating `inProgress`.
- *
- * `questionCount` is the percentage denominator
- * (`TestSession.question_count` -- a submission doesn't carry its own).
- * When it is unknown, no percentages are reported.
+ * `submissions[i]` is a student's paper, or null for a registered student
+ * who has not started. `registered` is therefore the array's length.
  */
 export function reduceRosterStats(
   submissions: (SubmissionProgress | null)[],
@@ -378,7 +269,6 @@ export function reduceRosterStats(
   let scored = 0;
   let scoreSum = 0;
   const pcts: number[] = [];
-
   for (const sub of submissions) {
     if (!sub) continue;
     if (sub.locked) submitted++;
@@ -389,7 +279,6 @@ export function reduceRosterStats(
       if (questionCount && questionCount > 0) pcts.push(sub.score / questionCount);
     }
   }
-
   return {
     registered: submissions.length,
     submitted,
@@ -405,24 +294,16 @@ export function reduceRosterStats(
 }
 
 /**
- * Registered/submitted/published counts (plus score aggregates) for one
- * session -- the rollup the creator dashboard and session dashboard hero
- * both need.
- *
- * Submissions record their own candidate and roll number, so there is
- * nothing to derive and no roster scan to do. Reads whole accounts, unlike
- * `listSubmissionOwners` above, because the stats need `locked`, `scored`
- * and `score` and not just who owns each submission.
+ * The headline numbers for one test, from a single roster read. A student
+ * who has not answered anything counts as registered but neither
+ * submitted nor in progress.
  */
 export async function fetchSessionRosterStats(
-  sessionPda: PublicKey,
+  sessionId: string,
   questionCount?: number,
   published: PublishedResults | null = null
 ): Promise<SessionRosterStats> {
-  const rows = await listSubmissions(connection, sessionPda, PROGRAM_ID);
-  // A submission exists for every registered student from the moment they
-  // are registered. Never-started rows become `null` -- "registered,
-  // nothing yet".
+  const rows = await listSubmissions(readExam, sessionId);
   const submissions = rows.map((r) => (r.attempted ? r : null));
   return reduceRosterStats(submissions, questionCount ?? null, published);
 }

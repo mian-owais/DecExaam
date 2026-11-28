@@ -1,38 +1,55 @@
-import { PublicKey, type Connection } from "@solana/web3.js";
+import type { DecExam } from "./evm/generated/typechain";
+import { addressFromWord } from "./evm/encoding";
 import {
   assembleResultTree,
   fetchResultLeafEvents,
   type LeafEvent,
+  type LogRange,
   type ResultTree,
 } from "./resultLeaves";
-import { listSubmissions } from "./examInstructions";
+import { listSubmissions, type SubmissionRow } from "./examInstructions";
 
 /**
- * How a v2 session's results are found, before and after its submissions
- * are gone.
+ * How a session's results are found, before and after its candidate
+ * records are gone.
  *
  * Two sources, chosen by one fact: whether results have been published.
  *
- *  - **Before publication** the submissions exist, so they are read
+ *  - **Before publication** the records exist, so the roster is read
  *    directly (cheap, and the only source that reflects scoring in
  *    progress).
  *  - **After publication** the verified Merkle tree is the source, rebuilt
- *    from transaction history. The submissions are not used even while they
- *    still exist, because they stop existing -- `close_candidate` is
+ *    from the event log. The records are not used even while they still
+ *    exist, because they stop existing -- `closeCandidate` is
  *    permissionless once the dispute window passes -- and a page that works
  *    on day 3 and breaks on day 8 is worse than one that behaves the same
  *    throughout. Using one source for the whole post-publication life also
  *    means the path that matters is the one that is exercised.
  *
  * Node-safe apart from an optional `localStorage` cache, guarded so scripts
- * and tests run without it.
+ * and tests run without it. The contract handle and the block range are
+ * arguments: pages pass `readExam` and `() => resultLogRange(session)`
+ * from chain.ts.
  */
 
 /* ------------------------------------------------------------------ */
 /* Persistent cache of the verified tree                               */
 /* ------------------------------------------------------------------ */
 
-const CACHE_PREFIX = "decexam:result-tree:v1:";
+/**
+ * Keyed by the published root, which is what makes caching safe at all.
+ *
+ * A published root is immutable -- results cannot be republished -- so the
+ * set of leaves that hash to it never changes. And nothing is trusted on
+ * the way back out: a cached entry is re-assembled and re-verified against
+ * the root exactly as a fresh fetch would be, so a tampered or truncated
+ * entry is not served, it is discarded and refetched. A poisoned cache can
+ * cost a refetch; it cannot produce a wrong result.
+ *
+ * The prefix carries the chain family: a leaf cached by the Solana build
+ * has a different candidate encoding and must never be read by this one.
+ */
+const CACHE_PREFIX = "decexam:result-tree:evm-v1:";
 
 type StoredEvent = Omit<LeafEvent, "testSession" | "candidate" | "answers"> & {
   testSession: string;
@@ -48,12 +65,18 @@ function readCache(rootHex: string): LeafEvent[] | null {
     if (typeof localStorage === "undefined") return null;
     const raw = localStorage.getItem(CACHE_PREFIX + rootHex);
     if (!raw) return null;
-    return (JSON.parse(raw) as StoredEvent[]).map((e) => ({
-      ...e,
-      testSession: fromHex(e.testSession),
-      candidate: fromHex(e.candidate),
-      answers: fromHex(e.answers),
-    }));
+    return (JSON.parse(raw) as StoredEvent[]).map((e) => {
+      const candidate = fromHex(e.candidate);
+      return {
+        ...e,
+        testSession: fromHex(e.testSession),
+        candidate,
+        // Recomputed from the hashed field rather than trusted from the
+        // entry: the address shown must be the one the proof covers.
+        candidateAddress: addressFromWord(candidate),
+        answers: fromHex(e.answers),
+      };
+    });
   } catch {
     return null;
   }
@@ -70,152 +93,143 @@ function writeCache(rootHex: string, events: LeafEvent[]): void {
     }));
     localStorage.setItem(CACHE_PREFIX + rootHex, JSON.stringify(stored));
   } catch {
-    // Quota, private mode, or no storage: the tree is just rebuilt next time.
+    // Quota or a disabled store: the cache is an optimisation, never a
+    // requirement.
   }
 }
 
+/** A block range, or a way to work one out. The function form is only called on a cache miss. */
+export type LogRangeSource = LogRange | (() => Promise<LogRange>);
+
 /**
- * The verified results tree for a published session.
+ * In-flight loads, keyed by published root.
  *
- * Keyed by the published root, which is the right key: the root commits to
- * every leaf, so a cached tree for a root can never be stale, and a
- * different root is by definition a different set of results.
+ * The localStorage cache above only helps once a load has *finished*. Two
+ * callers that both miss it at the same moment would each walk the log
+ * for the same answer. The results page mounts several consumers of one
+ * tree at once (the class sheet, a student's own row, the certificate
+ * check), and the history view asks once per test -- on a public RPC that
+ * multiplication is the difference between a page that loads and one
+ * that is rate-limited.
  *
- * **The cache is never trusted.** A cached entry goes through the same
- * `assembleResultTree` check as a freshly fetched one, so a corrupted or
- * hand-edited cache entry fails verification and is refetched rather than
- * served. That is what lets it be a plain localStorage blob with no
- * integrity machinery of its own.
- */
-/**
- * Fetches currently in flight, by root.
- *
- * The persistent cache only helps AFTER the first fetch finishes. A single
- * page can ask for the same tree several times at once (identity
- * resolution, the marked paper, the class sheet, the history view), and a
- * second page may be opened while the first is still loading -- each of
- * those would otherwise start its own scan of the whole transaction
- * history. On a rate-limited RPC that is the difference between one burst
- * of requests and several, and it showed up as `429 Too Many Requests`
- * the first time two pages were loaded together. Sharing the in-flight
- * promise makes concurrent callers cost one fetch.
- *
- * Removed when it settles, success or failure: a failure must not be
- * remembered, or one rate-limited attempt would pin every later caller to
- * the same rejection.
+ * A rejected load is removed, so a transient failure is not remembered.
  */
 const inFlight = new Map<string, Promise<ResultTree>>();
 
+/**
+ * The verified tree for a published session.
+ *
+ * Reads the cache first; a hit costs no network at all. The published
+ * root and count come from the caller's session read, so one `getSession`
+ * call already tells the caller everything needed to check the cache.
+ * Simultaneous callers for the same root share one load.
+ *
+ * Throws `ResultTreeError` if the leaves found do not make up the
+ * published tree: a partial or mismatched tree is never returned.
+ */
 export function loadPublishedTree(
-  connection: Connection,
-  programId: PublicKey,
-  sessionPda: PublicKey,
+  exam: DecExam,
+  sessionId: string,
   publishedRoot: Uint8Array,
-  resultsCount: number
+  resultsCount: number,
+  range: LogRangeSource
 ): Promise<ResultTree> {
   const key = toHex(publishedRoot);
   const existing = inFlight.get(key);
   if (existing) return existing;
-
-  const pending = loadPublishedTreeUncoalesced(connection, programId, sessionPda, publishedRoot, resultsCount).finally(
-    () => inFlight.delete(key)
+  const pending = loadPublishedTreeUncoalesced(exam, sessionId, publishedRoot, resultsCount, range).finally(() =>
+    inFlight.delete(key)
   );
   inFlight.set(key, pending);
   return pending;
 }
 
 async function loadPublishedTreeUncoalesced(
-  connection: Connection,
-  programId: PublicKey,
-  sessionPda: PublicKey,
+  exam: DecExam,
+  sessionId: string,
   publishedRoot: Uint8Array,
-  resultsCount: number
+  resultsCount: number,
+  range: LogRangeSource
 ): Promise<ResultTree> {
   const rootHex = toHex(publishedRoot);
-
   const cached = readCache(rootHex);
   if (cached) {
     try {
+      // Verified on the way out, never trusted.
       return assembleResultTree(cached, resultsCount, publishedRoot);
     } catch {
-      // Fails verification: fall through and refetch rather than serve it.
+      // Stale, truncated or tampered. Fall through and refetch.
     }
   }
-
-  const events = await fetchResultLeafEvents(connection, programId, sessionPda);
+  const events = await fetchResultLeafEvents(exam, sessionId, typeof range === "function" ? await range() : range);
   const tree = assembleResultTree(events, resultsCount, publishedRoot);
   writeCache(rootHex, events);
   return tree;
 }
 
 /* ------------------------------------------------------------------ */
-/* Resolving a roll number to a wallet                                 */
+/* Who a roll number belongs to                                        */
 /* ------------------------------------------------------------------ */
 
 /**
- * Which wallet is roll `rollNumber`'s.
+ * The address of the wallet registered under a roll number.
  *
- * The wallet derives from a secret exam code the caller does not hold, so
- * it is read off the chain instead: from the submission accounts while
- * they exist, or from the verified tree once they have been closed.
- *
- * Returns null when it cannot be found, which means "no such roll".
+ * The roster answers while the candidate records exist. After they are
+ * closed the only remaining record is the leaf, which carries the
+ * candidate, so the tree answers instead. Both sources are injected:
+ * `owners` is rollNumber.ts's `listSubmissionOwners`, `tree` loads the
+ * published tree or resolves null if there is none.
  */
 export async function candidateForRoll(
-  sessionPda: PublicKey,
+  sessionId: string,
   rollNumber: number,
   deps: {
-    owners: (session: PublicKey) => Promise<Map<number, PublicKey>>;
-    tree: (session: PublicKey) => Promise<ResultTree | null>;
+    owners: (sessionId: string) => Promise<Map<number, string>>;
+    tree: (sessionId: string) => Promise<ResultTree | null>;
   }
-): Promise<PublicKey | null> {
-  const owners = await deps.owners(sessionPda);
+): Promise<string | null> {
+  const owners = await deps.owners(sessionId);
   const live = owners.get(rollNumber);
   if (live) return live;
-
-  const tree = await deps.tree(sessionPda);
+  const tree = await deps.tree(sessionId);
   const leaf = tree?.leaves.find((l) => l.rollNumber === rollNumber);
-  return leaf ? new PublicKey(leaf.candidate) : null;
+  return leaf ? leaf.candidateAddress : null;
 }
 
 /* ------------------------------------------------------------------ */
-/* One student's attempt, for the cross-session history                */
+/* One student's result                                                */
 /* ------------------------------------------------------------------ */
 
 export type Attempt = {
+  /** Null until scored. */
   score: number | null;
+  /** Whether the student sat the paper at all (as opposed to a registered no-show). */
   hasSubmission: boolean;
+  /** Present once results are published and the student's leaf verifies. */
   certificate: { score: number; questionCount: number; issuedAt: number } | null;
 };
 
+/** What `attemptFor` needs of a session: the three published-results fields. */
+export type PublishedFields = { resultsPublishedAt: number; resultsRoot: Uint8Array; resultsCount: number };
+
 /**
- * What a taker's history row shows for a v2 session.
+ * One student's attempt at a test.
  *
- * Published sessions use the verified tree, for the same reason the results
- * page does: it is identical before and after the submissions are closed,
- * where a live read would work on day 3 and quietly show "no submission" on
- * day 8. If the tree cannot be rebuilt (a pruned RPC history) this falls
- * back to the live submission rather than failing the whole history -- one
- * unrecoverable exam must not blank every other row.
- *
- * The "certificate" is the proven leaf, since v2 has no certificate account.
+ * `liveRows` is an optional per-call cache so resolving many attempts in
+ * the same test reads its roster once, not once per student.
  */
 export async function attemptFor(
-  connection: Connection,
-  programId: PublicKey,
-  sessionPda: PublicKey,
-  session: { resultsPublishedAt: { toNumber(): number }; resultsRoot: number[]; resultsCount: number },
+  exam: DecExam,
+  sessionId: string,
+  session: PublishedFields,
   rollNumber: number,
-  /** Shared across calls for the same session, so a history with several rolls in one exam reads it once. */
-  liveRows?: Map<string, Awaited<ReturnType<typeof listSubmissions>>>
+  range: LogRangeSource,
+  liveRows?: Map<string, SubmissionRow[]>
 ): Promise<Attempt> {
-  const publishedAt = session.resultsPublishedAt.toNumber();
-
+  const publishedAt = session.resultsPublishedAt;
   if (publishedAt > 0) {
     try {
-      const tree = await loadPublishedTree(
-        connection, programId, sessionPda, new Uint8Array(session.resultsRoot), session.resultsCount
-      );
+      const tree = await loadPublishedTree(exam, sessionId, session.resultsRoot, session.resultsCount, range);
       const leaf = tree.leaves.find((l) => l.rollNumber === rollNumber);
       if (!leaf) return { score: null, hasSubmission: false, certificate: null };
       return {
@@ -224,14 +238,15 @@ export async function attemptFor(
         certificate: { score: leaf.score, questionCount: leaf.questionCount, issuedAt: publishedAt },
       };
     } catch {
-      // Fall through to the live read below.
+      // The log could not be read or did not verify. Fall back to the
+      // live roster, which still answers until the records are closed.
     }
   }
 
-  const key = sessionPda.toBase58();
+  const key = sessionId.toLowerCase();
   let rows = liveRows?.get(key);
   if (!rows) {
-    rows = await listSubmissions(connection, sessionPda, programId);
+    rows = await listSubmissions(exam, sessionId);
     liveRows?.set(key, rows);
   }
   const row = rows.find((r) => r.rollNumber === rollNumber);
@@ -239,20 +254,24 @@ export async function attemptFor(
 }
 
 /* ------------------------------------------------------------------ */
-/* The class sheet                                                     */
+/* The whole class                                                     */
 /* ------------------------------------------------------------------ */
 
+/** One student's line on the class result sheet. */
 export type ResultClassRow = {
   rollNumber: number;
   name: string;
+  /** Null until scored. */
   score: number | null;
   questionCount: number;
   scored: boolean;
+  /** Whether the student sat the paper at all. */
   hasSubmission: boolean;
+  /** Seconds from the exam's start to the student's last answer; null before publication or for a no-show. */
   timeTakenSeconds: number | null;
 };
 
-/** Rows from a verified tree: complete, and the same before and after the submissions are closed. */
+/** The class sheet from a verified tree. Complete by construction: the tree has every registered student. */
 export function rowsFromTree(tree: ResultTree): ResultClassRow[] {
   return tree.leaves
     .map((l) => ({
@@ -261,9 +280,6 @@ export function rowsFromTree(tree: ResultTree): ResultClassRow[] {
       score: l.score,
       questionCount: l.questionCount,
       scored: true,
-      // A leaf exists for every registered student; `attempted` is whether
-      // they answered anything or locked, which is what "hasSubmission"
-      // means to the sheet (it greys out a no-show).
       hasSubmission: l.attempted,
       timeTakenSeconds: l.timeTaken > 0 ? l.timeTaken : null,
     }))
@@ -271,32 +287,19 @@ export function rowsFromTree(tree: ResultTree): ResultClassRow[] {
 }
 
 /**
- * Rows from the live submissions, for a session whose results are not
- * published yet. Names come from the roster, which exists alongside them.
+ * The class sheet before publication, from the live roster. One roster
+ * read supplies names and scores alike, where the Solana version needed
+ * the registrations and the submissions separately.
  */
-export async function rowsFromAccounts(
-  connection: Connection,
-  programId: PublicKey,
-  sessionPda: PublicKey,
-  roster: { rollNumber: number; name: string }[],
-  questionCount: number
-): Promise<ResultClassRow[]> {
-  const subs = await listSubmissions(connection, sessionPda, programId);
-  const byRoll = new Map(subs.map((s) => [s.rollNumber, s]));
-  return roster
-    .map((r) => {
-      const sub = byRoll.get(r.rollNumber);
-      return {
-        rollNumber: r.rollNumber,
-        name: r.name,
-        score: sub?.scored ? sub.score : null,
-        questionCount,
-        scored: !!sub?.scored,
-        // `attempted`, not existence: every registered v2 student has a
-        // submission account from registration, no-shows included.
-        hasSubmission: !!sub?.attempted,
-        timeTakenSeconds: null,
-      };
-    })
-    .sort((a, b) => a.rollNumber - b.rollNumber);
+export async function rowsFromAccounts(exam: DecExam, sessionId: string, questionCount: number): Promise<ResultClassRow[]> {
+  const rows = await listSubmissions(exam, sessionId);
+  return rows.map((r) => ({
+    rollNumber: r.rollNumber,
+    name: r.name,
+    score: r.scored ? r.score : null,
+    questionCount,
+    scored: r.scored,
+    hasSubmission: r.attempted,
+    timeTakenSeconds: null,
+  }));
 }

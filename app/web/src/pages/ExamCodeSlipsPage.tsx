@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { PublicKey } from "@solana/web3.js";
 import ExamCodeSlips, { type ExamCodeSlip } from "../components/ExamCodeSlips";
-import { fetchExamCodes } from "../testListingApi";
+import { fetchIssuedExamCodes } from "../examCodeStore";
 import { listRegistrations } from "../rollNumber";
 import { displayRoll, fetchRollLabels } from "../rollLabels";
 import { useEnsureTeacherSession } from "../teacherAuth";
-import { connection, describeError } from "../solana";
-import { decodeSession } from "../accountDecode";
+import { describeError, fetchSession, parseSessionId } from "../chain";
+import { isLocalDev } from "../localDev";
 
 /**
  * Prints the per-student exam code slips for one of the caller's own tests.
@@ -20,20 +19,16 @@ import { decodeSession } from "../accountDecode";
  *
  * Creator-only (RequireCreator in App.tsx) and double-checked server-side:
  * `GET /api/requests/exam-codes` requires a teacher-wallet session AND
- * ownership of the listing. A code is enough to sit the exam as that
+ * ownership of the listing (examCodeStore.ts; a local dev build with no
+ * API keeps the codes in this browser instead). A code is enough to sit the exam as that
  * student, so this page is a page full of credentials and is treated as one.
  */
 export default function ExamCodeSlipsPage() {
   const { pda } = useParams<{ pda: string }>();
   const ensureTeacherSession = useEnsureTeacherSession();
 
-  const sessionPda = useMemo(() => {
-    try {
-      return pda ? new PublicKey(pda) : null;
-    } catch {
-      return null;
-    }
-  }, [pda]);
+  // The route param is still called `pda`; it holds the test's session id.
+  const sessionId = useMemo(() => parseSessionId(pda), [pda]);
 
   const [slips, setSlips] = useState<ExamCodeSlip[] | null>(null);
   const [sessionName, setSessionName] = useState("");
@@ -41,7 +36,7 @@ export default function ExamCodeSlipsPage() {
   const [loading, setLoading] = useState(false);
 
   const load = useCallback(async () => {
-    if (!sessionPda) return;
+    if (!sessionId) return;
     setLoading(true);
     setError(null);
     try {
@@ -49,11 +44,13 @@ export default function ExamCodeSlipsPage() {
 
       // Codes, names and labels are three independent reads; none depends
       // on another, so they run together.
-      const [{ items }, roster, labels, sessionInfo] = await Promise.all([
-        fetchExamCodes(sessionPda.toBase58()),
-        listRegistrations(sessionPda),
-        fetchRollLabels(sessionPda).catch(() => null),
-        connection.getAccountInfo(sessionPda),
+      const [items, roster, labels, session] = await Promise.all([
+        fetchIssuedExamCodes(sessionId),
+        listRegistrations(sessionId),
+        // Labels are cosmetic, and a local dev build has no API to ask.
+        isLocalDev ? null : fetchRollLabels(sessionId).catch(() => null),
+        // The name is only a heading on the slips; never worth failing the page for.
+        fetchSession(sessionId).catch(() => null),
       ]);
 
       const nameByRoll = new Map(roster.map((r) => [r.rollNumber, r.name]));
@@ -73,25 +70,24 @@ export default function ExamCodeSlipsPage() {
       );
       // The real exam name, printed on every slip -- a stack of slips for
       // several exams is easy to mix up without it.
-      const decoded = sessionInfo ? decodeSession(sessionInfo.data) : null;
-      setSessionName(typeof decoded?.name === "string" ? decoded.name : "");
+      setSessionName(session?.name ?? "");
     } catch (err) {
       setError(describeError(err));
     } finally {
       setLoading(false);
     }
-  }, [sessionPda, ensureTeacherSession]);
+  }, [sessionId, ensureTeacherSession]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  if (!sessionPda) return <p className="hint error">That isn't a valid test address.</p>;
+  if (!sessionId) return <p className="hint error">That isn't a valid test address.</p>;
 
   return (
     <div className="page">
       <div className="no-print">
-        <Link to={`/session/${pda}/register`}>← back to students</Link>
+        <Link to={`/session/${sessionId}/register`}>← back to students</Link>
         <h1>Exam code slips</h1>
         <p className="hint">
           Each slip carries one student's exam code as text and as a QR. Print this page and hand each
@@ -116,7 +112,7 @@ export default function ExamCodeSlipsPage() {
 
       {slips && slips.length > 0 && (
         <ExamCodeSlips
-          sessionPda={sessionPda.toBase58()}
+          sessionId={sessionId}
           sessionName={sessionName || "Exam"}
           slips={slips}
         />

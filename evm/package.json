@@ -1,0 +1,32 @@
+{
+  "name": "decexam-evm",
+  "version": "0.1.0",
+  "private": true,
+  "description": "DecExam on-chain logic for EVM chains (Avalanche Fuji), ported from the Solana/Anchor program",
+  "scripts": {
+    "clean": "hardhat clean",
+    "compile": "hardhat compile",
+    "test": "hardhat test",
+    "test:gas": "cross-env REPORT_GAS=true hardhat test",
+    "coverage": "hardhat coverage",
+    "node": "hardhat node",
+    "export": "hardhat run scripts/export-frontend.ts",
+    "deploy:local": "hardhat run scripts/deploy.ts --network localhost",
+    "deploy:fuji": "hardhat run scripts/deploy.ts --network fuji",
+    "verify:fuji": "hardhat run scripts/verify.ts --network fuji",
+    "smoke:local": "hardhat run scripts/smoke.ts --network localhost",
+    "smoke:fuji": "hardhat run scripts/smoke.ts --network fuji"
+  },
+  "devDependencies": {
+    "@noble/hashes": "^2.4.0",
+    "@nomicfoundation/hardhat-toolbox": "^6.1.2",
+    "@types/chai": "^4.3.20",
+    "@types/mocha": "^10.0.10",
+    "@types/node": "^22.20.7",
+    "cross-env": "^7.0.3",
+    "dotenv": "^16.4.5",
+    "hardhat": "^2.30.0",
+    "ts-node": "^10.9.2",
+    "typescript": "~5.9.0"
+  }
+}

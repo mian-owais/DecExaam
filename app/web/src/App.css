@@ -493,8 +493,8 @@ h1 a {
 }
 
 /* Desktop only. `.topbar`'s own z-index (25) creates a stacking context
-   for everything inside it, including the wallet-adapter dropdown
-   (library CSS gives it z-index: 99) -- that 99 only wins comparisons
+   for everything inside it, including the wallet dropdown -- its own
+   z-index only wins comparisons
    against the topbar's own children, not against .sidebar (z-index: 30,
    a sibling of .topbar's ancestor .shell-main, not of .topbar itself).
    Wherever the dropdown's left edge reaches into the sidebar's column,
@@ -562,7 +562,7 @@ h1 a {
    the used value of overflow-y to `auto` as well (the CSS overflow spec:
    a non-visible value on one axis makes `visible` on the other compute
    to `auto`) -- there is no such thing as "clip horizontally, overflow
-   freely downward" on one element. That clipped the wallet-adapter
+   freely downward" on one element. That clipped the wallet
    dropdown, which is a `position: absolute` child of this row and hangs
    ~160px below a ~60px-tall bar: it opened correctly and reported a
    perfectly healthy bounding rect, but everything past this row's bottom
@@ -607,15 +607,12 @@ h1 a {
   position: relative;
 }
 
+/* The topbar's wallet control and the connect-wallet gate's button
+   (WalletConnectButton.tsx) -- /create before connecting shows both at
+   once -- so they share one declaration block rather than two copies
+   that can drift apart. */
 .wallet-control-connect,
-.wallet-control-trigger,
-/* wallet-adapter-react-ui's own button, in the same rule rather than a
-   copy of it. The topbar renders ours and the connect-wallet gate renders
-   the library's -- /create before connecting shows both at once -- so
-   they have to be the same control, and sharing one declaration block is
-   what stops them drifting apart again. The doubled class beats the
-   library's own single-class rules. */
-.wallet-adapter-button.wallet-adapter-button-trigger {
+.wallet-control-trigger {
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -624,9 +621,7 @@ h1 a {
   border-radius: var(--radius-sm);
   /* --surface-2, not --surface: this is the app's secondary-button
      surface, the same one .sidebar-switch-role and .log-drawer-close
-     render. Stated explicitly because the library's button resolved
-     --surface to plain white and came out a different colour from ours
-     while nominally sharing this rule. */
+     render. */
   background: var(--surface-2);
   border: 1px solid var(--border);
   color: var(--text);
@@ -674,11 +669,6 @@ h1 a {
 /* Secondary to the wallet identity beside it, per the address/balance
    weighting the design calls for -- muted color, tabular figures so the
    number doesn't visibly shift width as it refreshes. */
-.wallet-control-sol-icon {
-  color: var(--text-faint);
-  flex-shrink: 0;
-}
-
 .wallet-control-balance {
   color: var(--text-muted);
   font-weight: 600;
@@ -719,6 +709,19 @@ h1 a {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+/* WalletConnectButton inside a card sits at the card's left edge, where
+   the default right-anchored panel would hang off the left of the
+   viewport. `inline-block` so the panel is anchored to the button, not to
+   the full-width row the button sits in. */
+.wallet-control-start {
+  display: inline-block;
+}
+
+.wallet-control-start .wallet-control-panel {
+  left: 0;
+  right: auto;
 }
 
 .wallet-control-panel-row {
@@ -1933,7 +1936,6 @@ td a:hover {
   .plan-badge-label,
   .validator-status-label,
   .wallet-control-divider,
-  .wallet-control-sol-icon,
   .wallet-control-balance,
   .devnet-faucet-btn-label {
     display: none;
@@ -3238,28 +3240,12 @@ ul.log li:first-child {
   /* Horizontal scroll for the status row, scoped here rather than at
      every width: this is the only range where the row genuinely can't
      fit a validator pill plus the wallet cluster, and it's also the only
-     range where clipping the dropdown is harmless, since the rule right
-     below lifts it out to `position: fixed`. See the base
-     .topbar-status-row rule for why this must not be global. */
+     range where the wallet panel escapes the clipping by going
+     `position: fixed` (see .wallet-control-panel's own <=640px rule).
+     See the base .topbar-status-row rule for why this must not be
+     global. */
   .topbar-status-row {
     overflow-x: auto;
-  }
-
-  /* wallet-adapter-react-ui's dropdown is `position: absolute; right: 0`
-     relative to the button itself -- on a narrow phone screen that can
-     push part (often the last item, "Disconnect") past the viewport edge
-     with no way to scroll to it. Anchoring it to the viewport instead of
-     the button guarantees it always fits, regardless of where the button
-     ends up sitting. */
-  .wallet-adapter-dropdown-list {
-    position: fixed;
-    top: 72px !important;
-    right: 12px;
-    left: 12px;
-    width: auto;
-    max-height: calc(100vh - 96px);
-    max-height: calc(100dvh - 96px);
-    overflow-y: auto;
   }
 
   .log-fab {

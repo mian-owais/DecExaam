@@ -1,99 +1,105 @@
-import { PublicKey, type Connection } from "@solana/web3.js";
-import { decodeSession } from "./accountDecode";
-import { proofForRoll, verifyResultProof, type ResultTree } from "./resultLeaves";
-import { loadPublishedTree } from "./examResults";
+import type { DecExam } from "./evm/generated/typechain";
+import { proofForRoll, verifyResultProof, type ResultProof, type ResultTree } from "./resultLeaves";
+import { loadPublishedTree, type LogRangeSource } from "./examResults";
+import { toSessionAccount } from "./sessionShape";
 
 /**
- * Looks up a student's certificate -- which is not an account at all.
+ * Certificate lookup.
  *
- * There is deliberately no per-student `Certificate` PDA: it would be rent
- * nothing can ever close. A certificate is a **proof**,
- * a leaf plus its siblings checked against the root the session published.
- * That is what removes the ~0.11 SOL per hundred students of permanently
- * unrecoverable rent, and what lets a result stay provable after the
- * submissions are closed (see merkle.rs and resultLeaves.ts).
+ * There is no certificate record. A certificate is a Merkle proof that a
+ * leaf -- (session, candidate, roll, name, score, answers, timestamps) --
+ * is in the tree whose root the session published. This resolves a roll
+ * number to that proof and verifies it against the root stored in the
+ * contract.
  *
- * So "does this student have a certificate" becomes "is this student in the
- * verified results tree", and the data a certificate displays -- score,
- * question count, candidate -- comes from the proven leaf rather than from
- * an account. `issuedAt` is when the root was published, the only
- * wall-clock moment a v2 session records for its results.
+ * The verification is the point. Scores and names come from the event
+ * log, which is served by an RPC node, and an RPC node can lie; the root
+ * comes from contract state. Checking one against the other means a
+ * dishonest or broken node can make a certificate *unavailable*, but
+ * cannot make a false one verify. (The page can go one step further and
+ * have the contract recompute the proof itself: `verifyResultOnChain`
+ * with the `proof` returned here.)
  *
- * Node-safe, like the rest of the v2 read path, so the same lookup is
- * exercised by tests and by scripts/verifyResultLeaves.ts against a real
- * session rather than only through a page.
+ * Node-safe: the contract handle and block range are arguments.
  */
 
 export type CertificateLookup =
-  /**
-   * The session can't be read (it is gone, or not a session at all), so
-   * nothing can be proven either way.
-   */
+  /** The session does not exist, or has been closed. */
   | { kind: "unavailable" }
-  /** A session whose results have not been published, so nothing can be certified yet. */
+  /** The session exists but has not published results. */
   | { kind: "not-published" }
-  /** Published, but no student with this roll number is in the tree. */
+  /** Results are published, and this roll number is not in them. */
   | { kind: "no-such-roll" }
+  /** A certificate that verifies against the published root. */
   | {
       kind: "ok";
-      sessionPda: PublicKey;
-      authority: PublicKey;
+      /** Lowercase session id. */
+      sessionId: string;
+      /** Checksummed address of the test's creator. */
+      authority: string;
       testName: string | null;
-      candidate: PublicKey;
+      /** Checksummed address of the student's wallet, as committed in the leaf. */
+      candidate: string;
       name: string;
       rollNumber: number;
       score: number;
       questionCount: number;
-      /** Unix seconds the results root was published. */
+      /** Unix seconds: when results were published. */
       issuedAt: number;
+      /** The verified proof, for `verifyResultOnChain` or for export. */
+      proof: ResultProof;
     };
 
+/**
+ * Looks up and verifies one student's certificate.
+ *
+ * `range` bounds the log search and is only consulted when the tree is
+ * not already cached; pass `() => resultLogRange(session)` or `LOG_RANGE`
+ * from chain.ts. `loadTree` exists so tests can supply a tree directly.
+ *
+ * Throws only for a certificate that *should* exist and cannot be
+ * verified (an RPC that returned inconsistent leaves) -- never for the
+ * ordinary "nothing here" cases, which are distinct `kind`s so the UI can
+ * say something specific.
+ */
 export async function lookupCertificate(
-  connection: Connection,
-  programId: PublicKey,
-  sessionPda: PublicKey,
+  exam: DecExam,
+  sessionId: string,
   rollNumber: number,
-  /** Injectable so a page can share its cached loader and tests can supply a tree. */
-  loadTree: (
-    root: Uint8Array,
-    resultsCount: number
-  ) => Promise<ResultTree> = (root, count) => loadPublishedTree(connection, programId, sessionPda, root, count)
+  range: LogRangeSource,
+  loadTree: (root: Uint8Array, resultsCount: number) => Promise<ResultTree> = (root, count) =>
+    loadPublishedTree(exam, sessionId, root, count, range)
 ): Promise<CertificateLookup> {
-  const info = await connection.getAccountInfo(sessionPda);
-  const session = info ? decodeSession(info.data) : null;
-
-  // Reported as unavailable, never as "no such certificate": an unreadable
-  // session says nothing about whether the student has a result.
+  const session = toSessionAccount(await exam.getSession(sessionId));
   if (!session) return { kind: "unavailable" };
 
-  const publishedAt = (session.resultsPublishedAt as { toNumber(): number }).toNumber();
-  if (publishedAt === 0) return { kind: "not-published" };
+  if (session.resultsPublishedAt === 0) return { kind: "not-published" };
 
-  const root = new Uint8Array(session.resultsRoot as number[]);
-  const tree = await loadTree(root, session.resultsCount as number);
-
+  const root = session.resultsRoot;
+  const tree = await loadTree(root, session.resultsCount);
   const proof = proofForRoll(tree, rollNumber);
   if (!proof) return { kind: "no-such-roll" };
 
-  // The tree was already checked against the root as a whole, so this is
-  // not where tampering is caught. It is here because "a certificate" is
-  // exactly "a leaf that verifies", and a lookup that returned `ok` without
-  // actually verifying one would be vouching for something it never checked.
+  // `loadPublishedTree` already refused a tree that does not rebuild the
+  // root. This re-checks the single proof that is about to be shown, so
+  // the claim "this verifies" is literally true of the thing displayed,
+  // and stays true if `loadTree` is ever swapped for a cached source.
   if (!verifyResultProof(proof, root)) {
     throw new Error("the recovered result does not verify against the published root");
   }
 
-  const name = typeof session.name === "string" ? session.name.trim() : "";
+  const name = session.name.trim();
   return {
     kind: "ok",
-    sessionPda,
-    authority: session.authority as PublicKey,
+    sessionId: session.sessionId,
+    authority: session.authority,
     testName: name || null,
-    candidate: new PublicKey(proof.leaf.candidate),
+    candidate: proof.leaf.candidateAddress,
     name: proof.leaf.name,
     rollNumber: proof.leaf.rollNumber,
     score: proof.leaf.score,
     questionCount: proof.leaf.questionCount,
-    issuedAt: publishedAt,
+    issuedAt: session.resultsPublishedAt,
+    proof,
   };
 }

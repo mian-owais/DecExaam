@@ -3,16 +3,18 @@
 DecExam's primary aim is to replace the centralized, opaque exam pipeline
 run by testing agencies like Pakistan's NTS (National Testing Service) and
 ETEA (Educational Testing and Evaluation Agency) with one that anyone can
-independently audit — a decentralized exam platform on Solana. An exam
+independently audit — a decentralized exam platform on Avalanche (an EVM
+contract, ported from the project's original Solana program). An exam
 authority (a testing agency, a university admissions office, or just a
 teacher) authors a multiple-choice / true-false test with an answer key
 that's hash-committed on-chain *before* the exam opens; candidates take
-the exam with nothing but a roll number — no wallet, no popups, no gas to
-manage; scoring is immediate, deterministic, and fully on-chain once the
-answer key is revealed. Anyone can independently verify the revealed
-answer key against its pre-exam commitment, and scored candidates get a
-lightweight on-chain completion certificate that can be verified without
-ever trusting the issuing authority's own servers.
+the exam with nothing but a roll number and the exam code on their admit
+slip — no wallet, no popups, no gas to manage; scoring is immediate,
+deterministic, and fully on-chain once the answer key is revealed. Anyone
+can independently verify the revealed answer key against its pre-exam
+commitment, and every scored candidate's result is a leaf of a Merkle tree
+whose root the contract stores — a completion certificate that can be
+verified without ever trusting the issuing authority's own servers.
 
 ## Why
 
@@ -37,15 +39,16 @@ vague promise:
   and a post-exam "correction" cryptographically detectable, not just
   procedurally forbidden.
 - **Scoring isn't something you take the agency's word for.** Once the key
-  is revealed, scoring runs as a deterministic on-chain program
-  instruction — the same rules apply to every candidate, and the logic is
-  public, not a black box inside someone's backend.
+  is revealed, scoring runs as a deterministic contract function — the
+  same rules apply to every candidate, and the logic is public, not a
+  black box inside someone's backend.
 - **Results and certificates verify independently of the issuer.** Anyone
   can recompute the commitment hash themselves and confirm it matches, or
-  fetch a certificate's on-chain account directly — no need to trust that
-  the agency's own portal is still up, unaltered, or honest.
+  check a certificate's Merkle proof against the results root the contract
+  stores (or have the contract check it, `verifyResult`) — no need to
+  trust that the agency's own portal is still up, unaltered, or honest.
 - **No single database to lose, tamper with, or play favorites in.** The
-  system of record is a program anyone can audit, not one administrator's
+  system of record is a contract anyone can audit, not one administrator's
   private records.
 
 This repo is a working reference implementation of that model at
@@ -53,9 +56,8 @@ classroom scale — the same primitives (commit-reveal answer keys, on-chain
 deterministic scoring, independently verifiable certificates) are exactly
 what a larger, multi-institution testing body would need too. What's out
 of scope *here* is the operational scale-up — a real storage backend
-instead of the local mock standing in for IPFS/Arweave, a funded relayer
-for candidate identities instead of auto-airdrop, a production security
-review — not the core trust model itself.
+instead of the local mock standing in for IPFS/Arweave, a production
+security review — not the core trust model itself.
 
 ## How it works
 
@@ -77,14 +79,17 @@ national exam — nothing here is classroom-specific except the labels.
    Neither the plaintext paper's decryption key nor the plaintext answer
    key ever touch the chain until their respective reveal.
 2. **Register** — the teacher registers students by **name and roll
-   number**, and nothing else. Roll numbers are PDA-seeded, so duplicates
-   are impossible by construction rather than by a uniqueness check. A
-   student is identified on-chain by `(test_session, roll_number)` and
-   nothing else — no government ID, no ID hash (see
+   number**, and nothing else. A roll number can be registered once per
+   session: the contract refuses a duplicate (`RollNumberTaken`). A
+   student is identified on-chain by `(session id, roll number)` and the
+   address of their derived exam wallet, and nothing else — no government
+   ID, no ID hash (see
    [No government ID on-chain](#no-government-id-on-chain)). Registering a
-   whole class takes **one wallet approval**, not one per student —
-   instructions are batched into as few transactions as Solana's size
-   limit allows. For larger classes, a downloadable CSV template
+   class takes **one wallet approval per batch**, not one per student —
+   `registerStudents` takes many students in one transaction (the app
+   sends 30 at a time), and the same transaction forwards a small, capped
+   amount of AVAX to each student's exam wallet to pay for their gas. Each
+   student is issued an exam code. For larger classes, a downloadable CSV template
    (name + roll number) can be filled in offline in any spreadsheet app
    and re-uploaded, into that same review list.
 
@@ -92,7 +97,7 @@ national exam — nothing here is classroom-specific except the labels.
    step: create their own DecExam account (email + password), browse
    currently open tests, and send a join request. The teacher reviews
    incoming requests and batch-approves them the same way — approving
-   still ends in the exact same `register_student` instruction as manual
+   still ends in the exact same `registerStudents` call as manual
    entry, so there's no separate, weaker on-chain path for self-service
    students. See [Self-service student accounts](#self-service-student-accounts)
    below for how this stays additive to, not a replacement for, the
@@ -104,13 +109,13 @@ national exam — nothing here is classroom-specific except the labels.
    question paper's decryption key from the dashboard, verified on-chain
    against its commitment from step 1 — only after this can students
    actually decrypt and read the paper.
-4. **Take the test** — a student enters their name and roll number (their
-   *only* credentials — see the security note in
+4. **Take the test** — a student enters their name, roll number and exam
+   code (their *only* credentials — see the security note in
    [app/web/README.md](app/web/README.md)) and gets every question at
    once: free navigation, revisit and change answers, no wallet friction.
-   Their identity is derived deterministically from
-   `sha256(session_pda || roll_number)`, so the same roll number always
-   reconstructs the same signer, on any device, with nothing stored
+   Their signing key is derived deterministically from the session id,
+   the roll number and the exam code, so the same code always
+   reconstructs the same wallet, on any device, with nothing stored
    client-side. A submission locks the instant the student clicks
    **Submit test** or the exam window closes, whichever comes first. A
    student who registered via a DecExam account and was approved doesn't
@@ -118,13 +123,15 @@ national exam — nothing here is classroom-specific except the labels.
 5. **Score** — after the window closes, the teacher ends the test; enough
    configured signers approve the reveal (a separate multi-sig threshold
    from unlock's, since this is the single most sensitive action in the
-   program); the teacher then reveals the answer key (verified on-chain
+   contract); the teacher then reveals the answer key (verified on-chain
    against the commitment from step 1) and scores students — again batched
-   into as few wallet approvals as possible, skipping anyone who never
-   submitted.
+   into as few wallet approvals as possible. Each scored result is
+   appended to a Merkle tree, and once every registered student has been
+   scored the tree's root is published on the session.
 6. **Results** — the results page shows the pre-test commitment to anyone
-   (no wallet, no lookup needed), then, once revealed, recomputes
-   `sha256(revealed key || salt)` client-side and confirms it matches —
+   (no wallet, no lookup needed), then, once revealed, recomputes the
+   commitment from the revealed key and salt client-side and confirms it
+   matches —
    proof the key wasn't swapped after the exam. Below that, a student
    looks up their own per-question breakdown and total score with their
    name and roll number. Further down, a "Class results" table lists every
@@ -132,125 +139,146 @@ national exam — nothing here is classroom-specific except the labels.
    anyone with the link, and downloadable as a single CSV file for
    publishing or archiving, the same way a testing agency would post a
    results gazette.
-7. **Certificate** — once a student is scored, the teacher can issue a
-   completion certificate (batched across the whole class, same as
-   scoring). It's a lightweight on-chain record, not a tradeable
-   token — see the design note below. The downloadable file (PNG or JPEG)
-   embeds its own on-chain certificate address, so anyone can later upload
-   that same file back into the certificate page to re-verify it against
-   the chain — no need to know the session or roll number. Both the
-   certificate and the class result sheet carry the creator's own brand
-   name and logo where one is configured.
+7. **Certificate** — there is nothing to issue. Once results are
+   published, every student in them has a certificate: a Merkle proof
+   that their result is in the tree whose root the contract stores (see
+   the design note below). The certificate page rebuilds that proof from
+   the contract's event log, checks it in the browser, and separately asks
+   the contract to check it (`verifyResult`). The downloadable file (PNG
+   or JPEG) prints the session id and the candidate's address in full and
+   carries a QR code that leads back to the same proof, so anyone can
+   later upload that file — or scan a printout — on the certificate page
+   to re-verify it against the chain. Both the certificate and the class
+   result sheet carry the creator's own brand name and logo where one is
+   configured.
 
 ## Repo layout
 
 ```
-programs/decexam/         Anchor program (Rust) — all on-chain logic
-  src/instructions/       one file per instruction (15)
+evm/                      the DecExam contract (Solidity, Hardhat) — all on-chain
+                          logic for the deployed app (see evm/README.md)
+  contracts/DecExam.sol   one function per instruction of the original program
+  contracts/interfaces/   types, events, errors (IDecExam.sol)
+  test/                   contract tests, plus cross-language hash vectors
+
+programs/decexam/         the original Anchor program (Rust), kept as the
+                          reference implementation the contract was ported from
+  src/instructions/       one file per instruction
   src/state.rs            account definitions, size-bounding constants
   src/errors.rs           program error codes
   tests/                  litesvm-based integration tests
 
-app/                      local surfpool validator launcher (`npm run validator`)
-app/web/                  React + wallet-adapter browser app (see app/web/README.md)
+app/web/                  React + ethers browser app (see app/web/README.md)
   api/                    Vercel serverless functions — student accounts,
                           discovery/join-requests, teacher approval, blog,
                           storage, and the RPC relay (Postgres via Drizzle;
                           all additive to the on-chain flow)
   src/db/schema.ts        Drizzle schema for the above
-  src/rpcConfig.ts        cluster, endpoint and commitment resolution
-  src/rpcFailover.ts      transport-level RPC failover (see design notes)
+  src/chain.ts            the app's chain layer: provider, contract handle,
+                          session reads, sending transactions
+  src/evm/                network table, generated ABI + deployment addresses,
+                          wallets, batching, result proofs
+app/web-solana-backup/    the original Solana web app, preserved unchanged
+app/                      local surfpool validator launcher for the Solana
+                          program (`npm run validator`); not used by app/web
 ```
 
 ## On-chain instructions
 
-| Instruction | Signer | Purpose |
-|---|---|---|
-| `initialize_test_session` | authority | Create a session: signer set, threshold, schedule, content hash, answer-key commitment |
-| `approve_unlock` | any configured signer | Cast one multi-sig approval |
-| `unlock_session` | anyone (permissionless) | Opens the exam window once threshold + start time are both met |
-| `reveal_content_key` | authority | Publish the question paper's decryption key, verified against its on-chain commitment, once unlocked |
-| `register_student` | authority | Allot a unique roll number to a student — `(roll_number, name, fund_lamports)` |
-| `self_register_student` | student (derived key) | Permissionless self-registration with the same uniqueness guarantees. Present in the program and IDL; the browser app does not currently call it |
-| `remove_student` | authority | Remove a registration, freeing that roll number to be used again |
-| `submit_answer` | student (derived key) | Upsert an answer for any question, any order, until locked |
-| `submit_test` | student (derived key) | Lock a submission early |
-| `end_test` | anyone (permissionless) | Close the session once the exam window has elapsed |
-| `approve_reveal` | any configured signer | Cast one multi-sig approval to reveal the answer key — independent from `approve_unlock` |
-| `reveal_answer_key` | authority | Publish the answer-key table, once threshold `approve_reveal` approvals are in, verified against the on-chain commitment |
-| `score_submission` | anyone (permissionless) | Compare a submission against the revealed key and record the score |
-| `issue_certificate` | authority | Issue a completion certificate for a scored candidate |
-| `close_session` | authority | Reclaim the rent of a mistaken or abandoned session. Cleanup only — does **not** cascade to registrations, submissions or certificates that reference it |
+The functions of `evm/contracts/DecExam.sol`. Each corresponds to an
+instruction of the original Solana program; `evm/README.md` has the
+mapping and the deliberate differences.
 
-Every instruction that changes a session's state also emits an on-chain
-event (`SessionInitialized`, `SessionUnlocked`, `ContentKeyRevealed`,
+| Function | Caller | Purpose |
+|---|---|---|
+| `initializeTestSession` | authority | Create a session: signer set, thresholds, schedule, dispute window, content hash, answer-key commitment |
+| `approveUnlock` | any configured signer | Cast one multi-sig approval |
+| `unlockSession` | anyone (permissionless) | Opens the exam window once threshold + start time are both met |
+| `revealContentKey` | authority | Publish the question paper's decryption key, verified against its on-chain commitment, once unlocked |
+| `registerStudent` / `registerStudents` | authority | Allot a unique roll number to a student's exam wallet — `(roll number, name, candidate address)` — and forward `msg.value` to that wallet for gas, capped per student |
+| `removeStudent` | authority | Remove a registration before the session is unlocked |
+| `submitAnswers` | student (derived key) | Upsert answers for any questions, any order, until locked |
+| `submitTest` | student (derived key) | Lock a submission early |
+| `endTest` | anyone (permissionless) | Close the session once the exam window has elapsed |
+| `approveReveal` | any configured signer | Cast one multi-sig approval to reveal the answer key — independent from `approveUnlock` |
+| `revealAnswerKey` | authority | Publish the answer key, once threshold `approveReveal` approvals are in, verified against the on-chain commitment |
+| `openResults` | authority | Open the session's results tree; must land before any scoring |
+| `scoreSubmission` / `scoreSubmissions` | anyone (permissionless) | Compare a submission against the revealed key, record the score, and append the result to the results tree |
+| `publishResults` | anyone (permissionless) | Write the results root onto the session once every registered candidate has been scored |
+| `extendDisputeWindow` | authority | Lengthen the dispute window (increase only) |
+| `closeCandidate` / `closeCandidates` | anyone (permissionless) | Delete a candidate's registration and paper after the dispute window; the `ResultLeafAppended` event remains as the record |
+| `closeSession` | authority | Close an unused draft, or a finished exam whose dispute window is over. The session id can never be used again |
+| `multicall` | — | Run several of the above in one atomic transaction, as the same caller |
+| `verifyResult` | view | Check a result's Merkle proof against the session's published root |
+
+Every function that changes a session's state also emits an event
+(`SessionInitialized`, `SessionUnlocked`, `ContentKeyRevealed`,
 `AnswerKeyRevealed`, `StudentRegistered`, `StudentRemoved`,
-`CertificateIssued`, `SessionClosed`) — the creator-only **Audit log** page
-reconstructs a session's full history straight from these, independent of
-this browser's own local activity log.
+`ResultLeafAppended`, `ResultsPublished`, `CandidateClosed`,
+`SessionClosed`) — the creator-only **Audit log** page reconstructs a
+session's full history straight from these, independent of this browser's
+own local activity log.
 
 ## Getting started
 
-Requires the Solana CLI + Anchor toolchain (see [rust-toolchain.toml](rust-toolchain.toml)
-and [Anchor.toml](Anchor.toml) for pinned versions), [surfpool](https://surfpool.run)
-(used in place of `solana-test-validator` for local runs), and Node.js.
+Requires Node.js (20 or newer for `evm/`). No wallet extension is needed
+for a local run: on a local node the app offers a built-in development
+wallet.
 
 ```bash
-# Build the program and run the on-chain test suite
-anchor build
-cargo test --tests
+# Terminal 1 — a local Hardhat node (chain id 31337), leave running
+cd evm
+npm install
+npm run node
 
-# Terminal 1 — local surfpool surfnet preloaded with the program, leave running
-cd app
-npm run validator
+# Terminal 2 — deploy the contract; writes its address and ABI into app/web
+cd evm
+npm run deploy:local
 
-# Terminal 2 — the browser app
+# Terminal 3 — the browser app
 cd app/web
 npm install
 npm run dev
 ```
 
 Then open the printed local URL and follow the flow above. See
-[app/web/README.md](app/web/README.md) for wallet setup (your extension
-needs to be pointed at the local surfnet) and a full walkthrough of each
-page.
+[app/web/README.md](app/web/README.md) for wallet setup and a full
+walkthrough of each page, and [evm/README.md](evm/README.md) for the
+contract itself and for deploying to Avalanche Fuji (chain id 43113).
 
-> Surfpool deploys the program via a real transaction, so it needs a funded
-> payer keypair at `~/.config/solana/id.json` (`solana-keygen new` if you
-> don't have one yet) — it airdrops that key SOL automatically at startup.
+> A local node starts from an empty chain each time, so rerun
+> `npm run deploy:local` after restarting it.
 
 ### Tests
 
 ```bash
-cargo test --tests        # on-chain: 47 tests (litesvm), all passing
-cd app/web && npm test    # browser app: 82 tests, 77 passing
+cd evm && npm test        # the contract's tests (see evm/README.md)
+cd app/web && npm test    # browser app: 295 tests, all passing
 ```
 
-The five failing browser tests are deliberate and named `KNOWN BUG` — they
-are property tests documenting pre-existing limitations of the shared CSV
-parser (boundary whitespace, CR/LF handling), kept failing so the
-limitation stays visible rather than being quietly encoded as expected
-behaviour. Anything else failing is a real regression.
+`cd app/web && npm run verify:evm` additionally drives a complete exam
+against the local node through the browser's own client code.
 
-The Rust integration tests `include_bytes!` a prebuilt program binary, so
-run `anchor build` before `cargo test` after changing the program —
-otherwise the tests silently exercise the previous build.
+The original Solana program and its litesvm tests remain in `programs/`
+(`anchor build`, then `cargo test --tests`); they are the reference the
+contract was ported from and are not needed to run the app.
 
 ### Configuration
 
-The browser app runs against a local surfnet with no configuration. Two
-groups of environment variables matter beyond that.
+The browser app runs against a local Hardhat node with no configuration.
+Two groups of environment variables matter beyond that.
 
-**Cluster and RPC** (build-time, `VITE_`-prefixed — these reach the public
-bundle, so none of them may hold a secret):
+**Chain and RPC** (build-time, `VITE_`-prefixed — these reach the public
+bundle, so none of them may hold a secret; see `app/web/.env.example`):
 
 | Variable | Purpose |
 |---|---|
-| `VITE_SOLANA_CLUSTER` | `localnet` \| `devnet` \| `mainnet` |
-| `VITE_SOLANA_RPC_URL` | Primary RPC endpoint. Set to `/api/rpc` to route through this app's own relay rather than exposing a provider key |
-| `VITE_SOLANA_FALLBACK_RPC_URL` | Second endpoint, used only when the primary refuses or hangs |
-| `VITE_SOLANA_WS_URL` | WebSocket endpoint for subscriptions |
-| `VITE_SOLANA_COMMITMENT` | `finalized` (default) or `confirmed` — see the commitment note below |
+| `VITE_EVM_NETWORK` | `localhost` (the default: a Hardhat node at `http://127.0.0.1:8545`, chain id 31337) \| `fuji` (Avalanche Fuji C-Chain, chain id 43113) |
+| `VITE_EVM_RPC_URL` | Optional RPC URL for that chain, replacing the public endpoint. Public, so not a keyed provider URL |
+
+The contract address is not configuration: it is read from
+`app/web/src/evm/generated/deployments.json`, which the deploy script in
+`evm/` writes.
 
 **Server-side** (never exposed to the browser), set on the Vercel project
 `app/web` deploys to:
@@ -260,9 +288,8 @@ bundle, so none of them may hold a secret):
 | `DATABASE_URL` | Postgres, e.g. [Neon](https://neon.tech) — student accounts, join requests, listings, blog |
 | `AUTH_JWT_SECRET` | Signs session tokens |
 | `ID_ENCRYPTION_KEY` | Encrypts the ID number a student supplies **to their own DecExam account** at rest. Nothing on-chain uses it |
-| `SOLANA_RPC_URL` | Upstream the `/api/rpc` relay forwards to; holds the provider key |
-| `SOLANA_FALLBACK_RPC_URL` | The relay's second upstream |
-| `SOLANA_COMMITMENT` | Commitment for server-side on-chain reads |
+| `EVM_NETWORK` | The chain the backend reads for its own contract checks: `localhost` or `fuji` (anything else is treated as `fuji`). Must name the same chain as `VITE_EVM_NETWORK` |
+| `EVM_RPC_URL` | Optional. The backend's RPC URL for that chain and the upstream the `/api/rpc` relay forwards to; may hold a provider key |
 | `BLOB_BASE_URL` | [Vercel Blob](https://vercel.com/docs/storage/vercel-blob) store for encrypted question papers, in place of the local dev mock (`api/storage/[key].ts`) |
 
 The self-service student-account system is entirely optional and
@@ -276,7 +303,7 @@ need.
 > (`api/auth/[action].ts`, `api/tests/meta.ts?resource=…`) rather than
 > taking a file each. Adding a new endpoint means extending an existing
 > handler, or raising the plan. Files prefixed `_` (`_db.ts`, `_auth.ts`,
-> `_crypto.ts`, `_solana.ts`, `_walletAuth.ts`) are shared modules, not
+> `_crypto.ts`, `_evm.ts`, `_ids.ts`, `_walletAuth.ts`) are shared modules, not
 > functions, and don't count against the cap.
 >
 > This is also why OpenRouter sign-in uses OAuth **PKCE** rather than a
@@ -292,7 +319,7 @@ need.
   upload, so the storage layer only ever holds ciphertext — safe to serve
   to anyone at any time. The decryption key is committed on-chain
   (`sha256(key)`) at creation and withheld until the teacher explicitly
-  calls `reveal_content_key` post-unlock, the same commit-reveal shape
+  calls `revealContentKey` post-unlock, the same commit-reveal shape
   already used for the answer key; the plaintext hash committed alongside
   it is then checked client-side once the key is revealed (results/take
   pages recompute `sha256` of the decrypted paper and compare), so a
@@ -303,24 +330,31 @@ need.
   the answer itself. Only the answer key as a whole is commitment-hashed
   at creation.
 - **No wallet for students.** A classroom of students shouldn't need a
-  browser extension or SOL to sit an exam. The tradeoff — a roll number is
-  a bearer credential, not a password — is deliberate and documented in
-  [app/web/README.md](app/web/README.md).
-- **Certificates are a lightweight on-chain record, not an SPL/NFT
-  token.** `issue_certificate` writes a small PDA (score, question count,
-  timestamp) — no mint, no token account, no Metaplex metadata. It won't
-  show up in a wallet's NFT tab or trade on a marketplace, but it costs a
-  fraction of the rent, needs zero new dependencies, and anyone can verify
-  it the same way as everything else here: fetch the account and check
-  the bytes. A real transferable NFT was considered and explicitly
-  deferred — this project's Anchor/Solana versions are new enough that
-  Metaplex compatibility isn't verified, and student identities (derived,
-  not wallet-held) aren't a secure enough "owner" for something meant to
-  be tradeable anyway.
+  browser extension or AVAX to sit an exam. Each student's key is derived
+  from their exam code, and the creator funds that wallet's gas at
+  registration (capped per student by the contract). The tradeoff — a
+  roll number plus exam code is a bearer credential — is deliberate and
+  documented in [app/web/README.md](app/web/README.md).
+- **No rent, so nothing to refund.** The Solana program charged rent for
+  every account and recorded who had paid it so it could be returned.
+  Contract storage has no rent: registration costs gas once, and closing
+  a candidate or a session deletes storage without a refund to route.
+- **A certificate is a Merkle proof, not a token and not a stored
+  record.** Scoring appends each result — session, candidate, roll
+  number, name, score, answers, timestamps — as a leaf of the session's
+  results tree, and `publishResults` stores the root. A certificate is a
+  proof that one leaf is in that tree. No mint, no per-student
+  certificate storage; it won't show up in a wallet's NFT tab or trade
+  on a marketplace, but anyone can verify it the same way as everything
+  else here: rebuild the leaf from the `ResultLeafAppended` event, hash
+  up to the root, and compare with what the contract holds — or call
+  `verifyResult` and let the contract do it. The events are what make
+  this durable: candidate records can be closed after the dispute
+  window, and the root alone proves nothing without the leaves.
 - **Answer-key verification reuses the existing commit-reveal, it doesn't
   add new cryptography.** The salt used in
-  `sha256(borsh(revealed_answer_key) || salt)` is persisted on
-  `TestSession` once reveal succeeds, so the results page can fetch the
+  `sha256("DECEXAM_KEY_V2" || u32le(question_count) || key || salt)` is
+  stored on the session once reveal succeeds, so the results page can fetch the
   revealed key + salt + commitment and recompute the same hash
   client-side with the same `answerKeyCommitment()` helper the teacher's
   browser used to create it — no server, no trusted third party.
@@ -333,9 +367,9 @@ government ID), storing `sha256(normalized CNIC)` on-chain and using a
 `init`-constraint violation.
 
 **That is gone — both the field and the marker account.** A registration
-is now `(test_session, roll_number)` plus a display name, and the roll
-number's own PDA seeding still makes duplicates impossible by
-construction. The reasons:
+is now `(session id, roll number)` plus a display name and the exam
+wallet's address, and the contract refuses a second registration under
+the same roll number. The reasons:
 
 - A hash is not anonymity. The space of valid national ID numbers is small
   and structured enough to enumerate, so `sha256(CNIC)` on a public,
@@ -343,7 +377,7 @@ construction. The reasons:
 - It bought one property — "the same person can't register twice under two
   roll numbers in one session" — at the cost of putting a nationally
   unique identifier for every candidate on-chain forever. Roll-number
-  uniqueness, which the PDA already guarantees, covers the failure that
+  uniqueness, which the contract already enforces, covers the failure that
   actually matters operationally.
 - A teacher checking physical ID at the exam hall was always the real
   control. The chain was duplicating it, not providing it.
@@ -354,50 +388,33 @@ hashed onto the chain.
 
 ### RPC access
 
-The app talks to Solana through two layers that exist for different
-reasons, both in `app/web/src/`.
+The app talks to the chain through one shared ethers provider, set up in
+`app/web/src/chain.ts`; every page reads through it, and student and
+development wallets send through it. (A browser wallet sends through its
+own provider, and is switched to the same chain on connect.)
 
-- **`rpcConfig.ts` — where the endpoint comes from.** A `VITE_`-prefixed
-  variable is compiled into the public bundle, so it can never hold a
-  provider key. Setting `VITE_SOLANA_RPC_URL=/api/rpc` points the browser
-  at this app's own relay (`api/rpc.ts`) instead; the relay holds the real
-  provider URL and key in server-only environment variables and forwards
-  to it. The relay allows a fixed list of read methods, rate-limits per
-  IP, checks `Origin`, caps body size and batch length, and never echoes
-  an upstream error that could leak the URL.
-- **`rpcFailover.ts` — what happens when an endpoint stops serving.**
-  Installed as web3.js's `ConnectionConfig.fetch`, so it covers every call
-  the app makes including those inside Anchor and `confirmTransaction`.
-  A 429/5xx or a network failure on the primary is retried on the fallback
-  and returned as a success, which keeps web3.js out of its own
-  five-attempt ~7.5s backoff. It also imposes a per-endpoint deadline:
-  `fetch` has no default timeout, and an endpoint that accepts a request
-  and never answers is neither a response nor a throw — that case used to
-  hang a registration on one progress message indefinitely. After a
-  failure, the next minute of traffic goes straight to the fallback, and
-  the primary is probed again when that window expires, so traffic returns
-  to the free endpoint without anyone intervening. WebSocket subscriptions
-  are **not** covered — `wsEndpoint` is a single URL with no per-request
-  hook — and stay on the primary.
+- **Where the endpoint comes from.** `VITE_EVM_NETWORK` picks the chain
+  and its public endpoint (`src/evm/network.ts`); `VITE_EVM_RPC_URL`
+  replaces the endpoint. A `VITE_`-prefixed variable is compiled into the
+  public bundle, so it can never hold a provider key.
+- **The relay.** `api/rpc.ts` is a JSON-RPC relay that keeps a provider
+  URL and its key in the server-only `EVM_RPC_URL`. It is pinned to that
+  one upstream, allows a fixed list of methods, and is rate limited; with
+  `EVM_RPC_URL` unset it answers 503. The backend's own contract reads
+  (`api/_evm.ts`) use the same variable, falling back to the public
+  endpoint.
+- **Log queries are windowed.** Public endpoints cap the block span of
+  one `eth_getLogs` call (2048 blocks is the limit configured for Fuji),
+  so result leaves and the audit log are fetched in windows, and the
+  results pages narrow the search to the blocks between an exam's start
+  and the publication of its results.
 
-### Commitment level
+### Confirmation
 
-The app reads and writes at `finalized`, via one `COMMITMENT` constant in
-`rpcConfig.ts`.
-
-That used to be an expensive choice. Under Alpenglow — active on devnet —
-`confirmed` and `finalized` collapse: measured on devnet, `getSlot` at
-either level returns the identical slot, so the stronger guarantee is now
-free. For an exam system a saved answer being *final* rather than merely
-confirmed is worth having on its own merits, and Anza has said `confirmed`
-will be deprecated in a later release.
-
-**On a cluster where Alpenglow is not yet active, override it.** There
-`finalized` still costs roughly 12.8 seconds, which would sit in front of
-every answer a candidate saves — set `VITE_SOLANA_COMMITMENT=confirmed`
-for that case. The type is `Finality`, which admits only `confirmed` and
-`finalized`: `processed` is ruled out deliberately, since a
-processed-but-dropped answer would look saved and not be.
+A write is reported as done once its transaction has a receipt (one
+confirmation). ethers estimates gas before a transaction is signed, so a
+call the contract would refuse fails with the contract's own error before
+the wallet is ever asked to approve it.
 
 ### Authoring questions
 
@@ -441,7 +458,7 @@ request a test themselves rather than waiting to be handed a roll number.
   browse open tests and track a student's own join requests — it never
   substitutes for the derived, wallet-less roll-number identity
   `TakeTest.tsx`/`ResultsPage.tsx` actually use on-chain. Approving a
-  request still calls the program's real `register_student` instruction,
+  request still calls the contract's real `registerStudents` function,
   so a self-service registration is indistinguishable on-chain from a
   teacher-entered one.
 - **ID numbers are encrypted at rest and never reach the chain.** A
@@ -451,13 +468,13 @@ request a test themselves rather than waiting to be handed a roll number.
   check at the exam hall — it is not part of on-chain registration (see
   [No government ID on-chain](#no-government-id-on-chain)).
 - **No separate registration-window setting.** Self-service registration
-  is simply open until the test's own on-chain `start_time` — one fewer
+  is simply open until the test's own on-chain `startTime` — one fewer
   piece of config to keep in sync with the exam schedule itself, and one
   fewer place a test could accidentally look "open" after it's already
   begun.
 - **Teacher-side approval reuses the exact same batching UI/UX as manual
   registration** (`BatchRegisterModal.tsx`) — pending requests are
-  reviewed and approved in bulk, one wallet approval for the batch, not
+  reviewed and approved in bulk, one wallet approval per batch, not
   one per student.
 
 ### Beyond the exam flow

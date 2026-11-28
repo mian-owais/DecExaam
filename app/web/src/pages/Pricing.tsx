@@ -365,7 +365,7 @@ export default function Pricing() {
         </div>
       </div>
 
-      <p className="landing-footer">DecExam — a reference implementation of decentralized exam infrastructure on Solana.</p>
+      <p className="landing-footer">DecExam — a reference implementation of decentralized exam infrastructure on Avalanche.</p>
     </div>
   );
 }

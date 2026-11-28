@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useWallet } from "@solana/wallet-adapter-react";
+import { useWallet } from "../evm/wallet";
+import { isLocalDev } from "../localDev";
 import { COUNTRIES } from "../countries";
 import {
   ID_TYPE_LABEL,
@@ -87,7 +88,7 @@ const ALL_FIELDS = Object.keys(INITIAL) as (keyof FormState)[];
  */
 export default function CreatorRegister() {
   const navigate = useNavigate();
-  const { publicKey } = useWallet();
+  const { address } = useWallet();
   const { checkStatus } = useCreatorAuth();
   const ensureTeacherSession = useEnsureTeacherSession();
   const [form, setForm] = useState<FormState>(INITIAL);
@@ -146,7 +147,7 @@ export default function CreatorRegister() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!publicKey) {
+    if (!address) {
       setSubmitError("connect a wallet first");
       return;
     }
@@ -158,6 +159,15 @@ export default function CreatorRegister() {
     setErrors(nextErrors);
     setTouched(Object.fromEntries(ALL_FIELDS.map((f) => [f, true])) as Partial<Record<keyof FormState, boolean>>);
     if (Object.keys(nextErrors).length > 0) return;
+
+    // Local development has no /api backend to register with, and needs
+    // none: localDev.ts already treats the connected wallet as an approved
+    // creator. Compiled out of every production build.
+    if (isLocalDev) {
+      await checkStatus().catch(() => {});
+      navigate("/login/creator");
+      return;
+    }
 
     setSubmitting(true);
     setSubmitError(null);
@@ -334,7 +344,7 @@ export default function CreatorRegister() {
         </div>
       </div>
 
-      {!publicKey && <p className="hint error">Connect a wallet before submitting -- see the top bar.</p>}
+      {!address && <p className="hint error">Connect a wallet before submitting -- see the top bar.</p>}
       {submitError && (
         <p className="hint error" role="alert">
           {submitError}
@@ -342,7 +352,7 @@ export default function CreatorRegister() {
       )}
 
       <div className="row wrap">
-        <button type="submit" disabled={submitting || !publicKey}>
+        <button type="submit" disabled={submitting || !address}>
           {submitting ? "Submitting..." : "Submit for approval"}
         </button>
       </div>

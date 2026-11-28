@@ -1,284 +1,160 @@
-import * as anchor from "@coral-xyz/anchor";
-import type { Program } from "@coral-xyz/anchor";
-import { PublicKey, SystemProgram } from "@solana/web3.js";
-import type { Decexam } from "./idl/decexam";
-import {
-  connection,
-  describeError,
-  programFor,
-  sendBatch,
-  simulateChunk,
-  submissionPda,
-  type BatchProgress,
-  type BatchSendResult,
-  type SigningWallet,
-} from "./solana";
-import { requireSession } from "./accountDecode";
-import { generateExamCode } from "./examCode";
-import { deriveStudentKeypair } from "./studentKeypair";
-import { fetchExamCodes, storeExamCodes, type IssuedExamCode } from "./testListingApi";
-import {
-  listRegistrations,
-  lookupRegistrationsByRoll,
-  MAX_STUDENT_NAME_LEN,
-  rosterPda,
-} from "./rollNumber";
-import { studentFundLamportsFor } from "./fundingConfig";
-import { fetchTestUsage } from "./creatorApi";
-import { candidateSubmissionSize, estimateRegistrationCost } from "./rentEstimate";
-
 /**
- * Shared by RegisterStudents.tsx's manual/CSV entry AND
- * CopyFromPreviousTestPanel.tsx's "copy from another test" flow --
- * extracted from what used to be RegisterStudents.tsx's own
- * handleRegister, which mixed this generic core together with
- * bookkeeping (pendingBatchStore.ts crash-resume) that only the
- * manual/CSV path can do.
+ * Registering a class: the one place that issues exam codes, derives
+ * each student's wallet from theirs, funds it, and puts the student on
+ * the roster.
  *
- * A candidate is `(name, rollNumber)` and nothing else. Earlier versions
- * of this comment described a plaintext government ID flowing through
- * here, a `cnicStore.ts` cache and a `cnicHash` on the registration
- * account: all three are gone -- the roll number replaced the ID hash,
- * and no on-chain account has held one since.
+ * The steps and their order are the Solana version's, because the
+ * reasons for the order have not changed:
+ *
+ *   1. read the roster and settle who actually needs registering;
+ *   2. store the exam codes **before** anything goes on-chain -- the
+ *      student's address is derived from the code and written into the
+ *      registration, so a registration whose code was lost is a seat
+ *      nobody can ever sit in;
+ *   3. send `registerStudents`, which registers a chunk of the class and
+ *      forwards each student's funding in the same transaction;
+ *   4. read the roster back and report what landed, rather than trusting
+ *      what was sent.
+ *
+ * What is different is the size of the thing. A Solana transaction held
+ * about four registrations, so a class was dozens of transactions signed
+ * in one go against durable nonces. A block here holds thirty
+ * registrations per transaction with room to spare (evm/batching.ts), so
+ * a class of 150 is five transactions -- and five wallet approvals, since
+ * an EVM wallet approves each transaction as it is sent.
+ *
+ * Vite-only.
  */
+
+import type { Signer } from "ethers";
+import { balanceOf, describeError, examFor, fetchSession, formatAvax, NATIVE_SYMBOL } from "./chain";
+import { fetchTestUsage } from "./creatorApi";
+import { REGISTER_CHUNK } from "./evm/batching";
+import { deriveStudentWallet } from "./evm/studentWallet";
+import { generateExamCode } from "./examCode";
+import { fetchIssuedExamCodes, storeIssuedExamCodes } from "./examCodeStore";
+import { registerStudents, type ExamBatchResult } from "./examInstructions";
+import { loadFeePerGas, studentFundWeiFor } from "./fundingConfig";
+import { estimateRegistrationCost } from "./gasEstimate";
+import { listRegistrations, lookupRegistrationsByRoll, MAX_STUDENT_NAME_LEN } from "./rollNumber";
+import { sameAddress } from "./sessionShape";
+import type { IssuedExamCode } from "./testListingApi";
+import type { BatchProgress } from "./txDriver";
+
 export type RegistrationCandidate = {
   name: string;
-  /**
-   * The on-chain roll number to register this candidate under.
-   *
-   * Supplied when the caller has one in mind (a numeric roll typed or
-   * imported by the teacher), omitted to have the next free one assigned.
-   * Supplying it is what makes a retry idempotent: the roll number is the
-   * registration PDA's seed, so "already registered" is answerable before
-   * sending. Auto-assigned rolls cannot offer that -- a retry would pick
-   * fresh numbers and register everyone twice -- so callers that care
-   * about resumability should pass one.
-   */
+  /** Leave undefined to be given the next free roll number. */
   rollNumber?: number;
-  /**
-   * A creator-chosen display roll number (rollLabels.ts), carried through
-   * untouched -- this core never reads it, only ever spreads `{...c, ...}`
-   * when building `alreadyRegistered`/`landed`, so it survives the whole
-   * pipeline for the caller to persist once the real on-chain roll number
-   * is known.
-   */
+  /** A teacher-facing label for the roll ("CS-14"). Carried through untouched; saved by the caller. */
   label?: string;
 };
 
 /**
- * Roughly how many registerStudent instructions fit in one 1232-byte
- * transaction -- each creates three brand-new accounts, so the
- * account-keys table, not the instruction count, is the binding
- * constraint. Used only to *preview* the transaction count and fee
- * before anything is built; the real count comes from the packer inside
- * sendBatch.
+ * How many students one registration transaction carries -- and so how
+ * many wallet approvals a class takes: `ceil(students / this)`.
  */
-export const STUDENTS_PER_TX_ESTIMATE = 4;
+export const STUDENTS_PER_TX_ESTIMATE = REGISTER_CHUNK;
 
-/** What a Register button's progress area should show -- fed straight into RegisterStudents.tsx's existing BatchProgressPanel. */
+/**
+ * What the batch is doing right now, for BatchProgressPanel.
+ *
+ * `phase` is "preparing" with a `note` during the steps before anything
+ * is sent, then one of the transaction driver's phases ("signing",
+ * "confirming", "done") with `batch` carrying the counts.
+ */
 export type RegisterProgress = { phase: string; note?: string; batch?: BatchProgress };
 
 export type RegistrationBatchOutcome = {
-  /** Already registered before this batch ran, so untouched -- best-effort roll number, same "may be null" contract as RollRegistrationLookup. */
+  /** Asked for, but their roll number was already on the roster. Nothing was sent for them. */
   alreadyRegistered: (RegistrationCandidate & { rollNumber: number })[];
+  /** Confirmed on the roster after the batch, by reading it back. */
   landed: (RegistrationCandidate & { rollNumber: number })[];
-  missed: RegistrationCandidate[];
-  /** Null when every candidate was already registered -- sendBatch never ran, so there's nothing to report. */
-  sendResult: BatchSendResult | null;
-  /**
-   * Exam codes for the students that landed, for printing slips.
-   *
-   * Empty for a v1 session (no code exists) and for students who were
-   * already registered before this call -- their codes are on the server
-   * and can be reprinted with `fetchExamCodes`, which is the same path a
-   * lost slip takes.
-   */
+  /** Sent (or meant to be) but not on the roster afterwards. Safe to retry: their codes are kept. */
+  missed: (RegistrationCandidate & { rollNumber: number })[];
+  /** The transactions, or null when there was nobody left to register. */
+  sendResult: ExamBatchResult | null;
+  /** The exam codes of the students who landed. */
   codes: IssuedExamCode[];
-  /**
-   * Lamports each student's wallet was actually funded with.
-   *
-   * Reported by the batch rather than recomputed by callers from a
-   * constant: v1 and v2 fund very differently (0.06 SOL against ~0.001-0.006),
-   * and a caller multiplying the flat v1 figure would log a total several
-   * times too high for a v2 exam.
-   */
-  fundedLamportsPerStudent: number;
-  /**
-   * The signature of the transaction that registered each roll, for callers
-   * that record it (the self-service approval flow writes it to Postgres as
-   * an audit trail). Only rolls whose transaction is known appear: one the
-   * send layer reported as `unknown` may still have landed, and is then in
-   * `landed` with no entry here -- the chain, not the send layer, decides
-   * who landed.
-   *
-   * Keyed by roll number rather than exposed as `sendResult.signatureForItem`
-   * because that array is indexed by the batch's *pending* order, which the
-   * caller cannot see: already-registered students are filtered out before
-   * sending, so its indexes do not line up with the candidates passed in.
-   */
-  signatureByRoll: Map<number, string>;
+  /** AVAX, in wei, each student's wallet was funded with. */
+  fundedWeiPerStudent: bigint;
+  /** Roll number -> hash of the transaction that registered it. */
+  txHashByRoll: Map<number, string>;
 };
 
-/**
- * What `runRegistrationBatch` needs to know about the session it is
- * registering into. Read from the account itself rather than passed by
- * callers, so no caller can hand it a layout that disagrees with the chain.
- */
-type RegistrationTarget = {
-  rentPayer: PublicKey;
-  questionCount: number;
-  durationSeconds: number;
-};
+const utf8Length = (text: string) => new TextEncoder().encode(text).length;
 
-async function readRegistrationTarget(sessionPda: PublicKey): Promise<RegistrationTarget> {
-  const info = await connection.getAccountInfo(sessionPda);
-  if (!info) throw new Error("this test does not exist on-chain");
-  const session = requireSession(info.data);
-  return {
-    rentPayer: session.rentPayer as PublicKey,
-    questionCount: session.questionCount as number,
-    durationSeconds: Number(session.durationSeconds),
-  };
-}
+/** How many student wallets are derived at once. */
+const DERIVE_CONCURRENCY = 4;
 
 /**
- * Refuses a batch the wallet can't pay for, naming the shortfall and how
- * many students *are* affordable. Without this an underfunded batch is
- * indistinguishable from a network failure: the transactions are
- * accepted by the RPC, never processed by a validator, and surface
- * minutes later as a generic timeout.
+ * Registers `candidates` for a test.
  *
- * Only ever needed `entries.length` and each `name.length` -- narrowed
- * from RegisterStudents.tsx's original `entries: StudentEntry[]` (which
- * also carried an ID field this never read) so it works for both a
- * plaintext manual entry and an already-hashed copied one.
- */
-async function assertCanAfford(
-  payer: PublicKey,
-  entries: { name: string }[],
-  fundPerStudent: number,
-  /** v2 creates the submission at registration, so the payer pays its rent too. */
-  submissionBytes = 0
-): Promise<void> {
-  const txCount = Math.ceil(entries.length / STUDENTS_PER_TX_ESTIMATE);
-  const cost = estimateRegistrationCost(
-    entries.map((s) => s.name.length),
-    fundPerStudent,
-    txCount,
-    0,
-    submissionBytes
-  );
-  const balance = await connection.getBalance(payer);
-  if (balance >= cost.totalLamports) return;
-
-  const perStudent = cost.totalLamports / entries.length;
-  const affordable = Math.max(0, Math.floor(balance / perStudent));
-  throw new Error(
-    `this batch needs about ${cost.totalSol.toFixed(3)} SOL ` +
-      `(${(cost.fundingLamports / 1e9).toFixed(3)} to fund student wallets, ` +
-      `${(cost.rentLamports / 1e9).toFixed(3)} account rent, plus fees), but the wallet holds ` +
-      `${(balance / 1e9).toFixed(3)} SOL. Fund it with about ` +
-      `${((cost.totalLamports - balance) / 1e9).toFixed(3)} more SOL, or register about ${affordable} ` +
-      `student(s) at a time. Nothing was registered.`
-  );
-}
-
-/**
- * Registers `candidates` into `sessionPda` -- reconcile against the
- * chain, allocate roll numbers, build+simulate+send `registerStudent`
- * instructions in as few wallet approvals as Solana's size limit allows,
- * then reconcile again against what actually landed. Idempotent: calling
- * it twice with the same candidates only ever registers the ones still
- * missing (see `lookupRegistrationsByRoll`'s own doc comment for why
- * this makes retrying safe).
+ * `signer` must be the test's authority: the contract accepts
+ * registrations from nobody else, and it is that wallet's AVAX that
+ * funds the students.
  *
- * Deliberately validates name shape (non-empty, under
- * MAX_STUDENT_NAME_LEN) and dedupes by roll number even though every
- * current caller has already checked its own input -- a copied
- * candidate arrives from another session's on-chain data rather than a
- * live form, so it's checked here too rather than trusted blindly.
+ * `onProgress` receives each step as it starts. `onPending` receives
+ * the students about to be sent, before the first transaction, so the
+ * page can persist them (pendingBatchStore.ts) and offer to resume after
+ * a crash. `ensureTeacherSession` proves the
+ * creator to the API before the codes are stored.
+ *
+ * Throws -- with nothing sent -- if a name is invalid, the wallet is not
+ * the authority, the plan's student limit would be exceeded, the codes
+ * cannot be stored, or the wallet cannot afford the batch. Once sending
+ * has begun it does not throw for a transaction that fails: the outcome
+ * says who landed and who was missed.
  */
 export async function runRegistrationBatch(
-  anchorWallet: SigningWallet,
-  sessionPda: PublicKey,
+  signer: Signer,
+  sessionId: string,
   candidates: RegistrationCandidate[],
   onProgress?: (p: RegisterProgress | null) => void,
-  /**
-   * Fires once, right after reconciliation, with exactly the candidates
-   * about to be sent -- i.e. after already-registered ones are filtered
-   * out, but before the wallet is asked to sign anything. Manual-entry's
-   * caller uses this to snapshot pendingBatchStore.ts for crash-resume
-   * (only it has form input worth saving); the copy-from-another-
-   * -test caller passes nothing, since re-doing that selection is itself
-   * a full, idempotent resume path -- see CopyFromPreviousTestPanel's own
-   * doc comment.
-   */
   onPending?: (pending: RegistrationCandidate[]) => void,
-  /**
-   * Establishes the teacher-wallet session cookie, needed to store exam
-   * codes server-side. A callback rather than a call because it is a React
-   * hook's result (teacherAuth.ts's `useEnsureTeacherSession`), which this
-   * plain function cannot invoke itself. Cached for an hour there, so
-   * passing it costs no extra wallet prompt in the common case.
-   *
-   * Optional only so a v1 session, which issues no codes, needs nothing.
-   * A v2 session without it fails fast rather than registering students
-   * whose codes were never saved.
-   */
   ensureTeacherSession?: () => Promise<unknown>
 ): Promise<RegistrationBatchOutcome> {
   for (const c of candidates) {
     if (!c.name.trim()) throw new Error("a selected student is missing a name");
-    if (c.name.length > MAX_STUDENT_NAME_LEN) {
-      throw new Error(`"${c.name}" exceeds ${MAX_STUDENT_NAME_LEN} characters`);
+    // The contract limits the name's UTF-8 bytes, not its characters.
+    if (utf8Length(c.name) > MAX_STUDENT_NAME_LEN) {
+      throw new Error(`"${c.name}" exceeds ${MAX_STUDENT_NAME_LEN} bytes`);
     }
-  }
-  const program: Program<Decexam> = programFor(anchorWallet);
-  const target = await readRegistrationTarget(sessionPda);
-
-  // register_student takes `payer` as a signer and requires it to
-  // equal the session's recorded rent_payer. On an unsponsored test that
-  // is the creator's own wallet; on a sponsored one it is the relayer,
-  // which this wallet cannot sign for. Caught here, before any work,
-  // rather than as an opaque on-chain constraint failure.
-  if (!target.rentPayer.equals(anchorWallet.publicKey)) {
-    throw new Error(
-      "this test's rent is paid by a different wallet than the one connected, so students " +
-        "cannot be registered from here. Connect the wallet that created the test."
-    );
   }
   if (!ensureTeacherSession) {
     throw new Error("internal error: registering students needs a teacher session to store exam codes");
   }
 
-  // --- One roster read drives both assignment and reconciliation. ---
-  // A *fresh* read, never a polled or cached one: a stale roster is
-  // exactly how two concurrent calls hand out the same roll number.
-  onProgress?.({ phase: "preparing", note: "Reading the current roster..." });
-  const freshRoster = await listRegistrations(sessionPda);
-  const taken = new Set(freshRoster.map((r) => r.rollNumber));
+  const authority = await signer.getAddress();
+  const session = await fetchSession(sessionId);
+  if (!session) throw new Error("this test does not exist on-chain");
+  if (!sameAddress(session.authority, authority)) {
+    throw new Error(
+      "students can only be registered by the wallet that created the test. Connect that wallet and try again."
+    );
+  }
 
-  // Assign before filtering, so an explicit roll number keeps its value
-  // and auto-assigned ones fill the gaps after the highest taken roll.
-  // Note auto-assignment deliberately continues past the maximum rather
-  // than reusing freed numbers: a roll number is what a candidate's exam
-  // keypair is derived from, so reusing one would hand a new student the
-  // previous holder's submission.
+  // Re-read the roster right before assigning roll numbers rather than
+  // trusting the caller's state: a batch registered moments ago from
+  // another tab would otherwise have its roll numbers handed out twice.
+  onProgress?.({ phase: "preparing", note: "Reading the current roster..." });
+  const freshRoster = await listRegistrations(sessionId);
+  const taken = new Set(freshRoster.map((r) => r.rollNumber));
   let nextAuto = freshRoster.length > 0 ? Math.max(...freshRoster.map((r) => r.rollNumber)) + 1 : 1;
+
   const claimed = new Set<number>();
+  for (const c of candidates) if (c.rollNumber !== undefined) claimed.add(c.rollNumber);
   const assigned = candidates.map((c) => {
     let rollNumber = c.rollNumber;
     if (rollNumber === undefined) {
       while (taken.has(nextAuto) || claimed.has(nextAuto)) nextAuto += 1;
       rollNumber = nextAuto;
+      claimed.add(rollNumber);
     }
-    claimed.add(rollNumber);
     return { ...c, rollNumber };
   });
 
-  // Dedupe within the batch by roll number -- two instructions for the
-  // same roll would fail the second one's `init` and take the whole
-  // transaction with it.
+  // Two rows asking for the same roll number: the first wins. The
+  // contract would reject the whole chunk (`RollNumberTaken`) otherwise.
   const seenRolls = new Set<number>();
   const deduped = assigned.filter((c) => {
     if (seenRolls.has(c.rollNumber)) return false;
@@ -286,15 +162,8 @@ export async function runRegistrationBatch(
     return true;
   });
 
-  // Anyone whose roll number is already on-chain is skipped rather than
-  // re-sent. `register_student` creates its PDA with `init`, so a repeat
-  // fails the entire transaction it is batched into, taking the innocent
-  // students alongside it down too -- skipping is what makes calling this
-  // twice safe.
   const pending = deduped.filter((c) => !taken.has(c.rollNumber));
-  const alreadyRegistered = deduped
-    .filter((c) => taken.has(c.rollNumber))
-    .map((c) => ({ ...c }));
+  const alreadyRegistered = deduped.filter((c) => taken.has(c.rollNumber)).map((c) => ({ ...c }));
 
   if (pending.length === 0) {
     return {
@@ -303,26 +172,15 @@ export async function runRegistrationBatch(
       missed: [],
       sendResult: null,
       codes: [],
-      fundedLamportsPerStudent: 0,
-      signatureByRoll: new Map(),
+      fundedWeiPerStudent: 0n,
+      txHashByRoll: new Map(),
     };
   }
 
-  // Free-tier student cap -- client-side only, and deliberately so: this
-  // whole flow is pure on-chain registration and the on-chain program
-  // itself has no concept of tiers, so there is no real server hook point
-  // here at all. This can be bypassed by a sufficiently determined actor
-  // calling the program directly, same as every other on-chain-
-  // permissionless limitation already accepted elsewhere in this app --
-  // it stops the normal UI from letting it happen by accident, nothing
-  // more. fetchTestUsage returns null for any test with no recorded tier
-  // (paid, or created before this feature shipped) -- null means no cap.
+  // A value the batch can do without: a failed lookup means "no cap" and
+  // registration carries on (see fetchTestUsage's own deadline).
   onProgress?.({ phase: "preparing", note: "Checking the plan's student limit..." });
-  // Best-effort by design: a null means "no cap", so a failure here must
-  // not stop a registration. `fetchTestUsage` enforces its own timeout for
-  // exactly that reason -- without one, an unreachable or cold database
-  // could hang this await forever on a value we are willing to do without.
-  const usage = await fetchTestUsage(sessionPda.toBase58()).catch(() => null);
+  const usage = await fetchTestUsage(session.sessionId).catch(() => null);
   if (usage?.maxStudents != null && freshRoster.length + pending.length > usage.maxStudents) {
     const room = Math.max(0, usage.maxStudents - freshRoster.length);
     throw new Error(
@@ -333,136 +191,92 @@ export async function runRegistrationBatch(
 
   onPending?.(pending);
 
-  // --- v2: persist the exam codes BEFORE anything touches the chain. ---
-  //
-  // The derived candidate pubkey is an input to register_student, so a
-  // code has to exist before the instruction can be built. Saving it first
-  // means a crash mid-batch leaves a recoverable code rather than a
-  // registered student whose credential is gone -- and a code alone grants
-  // nothing until its registration lands.
-  //
-  // The server's copy is the truth, never the one just generated. Storing
-  // is `onConflictDoNothing` (replacing a seat's code would strand its
-  // existing registration), so on a retried batch the server still holds
-  // the FIRST code for any roll that was attempted before. Deriving from a
-  // freshly generated one would register a wallet nobody can reach, and
-  // the server would keep returning a code that derives a different one.
-  // So: generate, store, read back, derive from what comes back.
+  // Codes first. Storing is insert-if-absent, so a retry of a partly
+  // failed batch gets back the codes it stored the first time; the codes
+  // used below are the ones read back, never the ones just generated.
   onProgress?.({ phase: "preparing", note: "Saving exam codes..." });
   await ensureTeacherSession();
-  const testPda = sessionPda.toBase58();
-  await storeExamCodes(
-    testPda,
+  await storeIssuedExamCodes(
+    session.sessionId,
     pending.map((c) => ({ rollNumber: c.rollNumber, code: generateExamCode() }))
   );
-  const stored = await fetchExamCodes(testPda);
-  const codeByRoll = new Map(stored.items.map((i) => [i.rollNumber, i.code]));
+  const stored = await fetchIssuedExamCodes(session.sessionId);
+  const codeByRoll = new Map(stored.map((i) => [i.rollNumber, i.code]));
   const unsaved = pending.filter((c) => !codeByRoll.has(c.rollNumber));
   if (unsaved.length > 0) {
-    // Stop rather than register. A student registered without a stored
-    // code is one nobody can ever sit the exam as.
     throw new Error(
       `could not save exam codes for ${unsaved.length} student(s) -- nothing was registered. ` +
         `Check you are signed in as this test's creator and that it has a listing, then try again.`
     );
   }
 
-  // Registering also funds each student's derived exam keypair directly
-  // from this connected wallet, in the SAME instruction (fund_lamports arg
-  // + candidate account -- folded in on-chain rather than sent as a second,
-  // separate transfer instruction, so a batch fits twice as many students
-  // per transaction). This is the only funding path -- there's no
-  // self-registration and no shared treasury/relay fallback.
-  //
-  // The program pre-creates the student's submission at registration, so
-  // the student pays fees only; register_student caps funding at
-  // 10,000,000 lamports.
-  const fundPerStudent = studentFundLamportsFor({
-    questionCount: target.questionCount,
-    durationSeconds: target.durationSeconds,
-  });
-
-  onProgress?.({ phase: "preparing", note: `Preparing ${pending.length} registrations...` });
-  const instructions = await Promise.all(
-    pending.map(async (c) => {
-      const rollNumber = c.rollNumber;
-
-      const { publicKey: studentPubkey } = await deriveStudentKeypair(
-        sessionPda,
-        rollNumber,
-        codeByRoll.get(rollNumber)!
-      );
-      return program.methods
-        .registerStudent(rollNumber, c.name, new anchor.BN(fundPerStudent))
-        // accountsPartial, not accounts: `submission` is seeded on the
-        // candidate argument, which Anchor cannot always resolve on its
-        // own, and `payer` must be passed explicitly (it is a signer,
-        // distinct from `authority`, and must equal the session's
-        // recorded rent_payer).
-        .accountsPartial({
-          authority: anchorWallet.publicKey,
-          payer: target.rentPayer,
-          testSession: sessionPda,
-          registration: rosterPda(sessionPda, rollNumber),
-          submission: submissionPda(sessionPda, studentPubkey),
-          candidate: studentPubkey,
-          systemProgram: SystemProgram.programId,
-        })
-        .instruction();
-    })
+  const feePerGasWei = await loadFeePerGas();
+  const fundPerStudent = studentFundWeiFor(
+    { questionCount: session.questionCount, durationSeconds: session.durationSeconds },
+    feePerGasWei
   );
 
-  // --- Fail fast, before the wallet popup. ---
-  // Simulating one representative transaction turns "nothing confirmed for
-  // three minutes" into an immediate, specific reason (underfunded payer,
-  // registration closed, bad instruction). It proves the instruction shape
-  // is valid; it can't prove the *last* chunk succeeds, since the payer
-  // drains as the batch runs -- hence the separate affordability check.
-  onProgress?.({ phase: "preparing", note: "Checking cost and simulating..." });
-  await assertCanAfford(
-    anchorWallet.publicKey,
-    pending,
-    fundPerStudent,
-    candidateSubmissionSize(target.questionCount)
-  );
-  let unitsPerItem: number | undefined;
-  try {
-    const probe = instructions.slice(0, Math.min(3, instructions.length));
-    const { unitsConsumed } = await simulateChunk(probe, anchorWallet.publicKey);
-    if (unitsConsumed > 0) unitsPerItem = Math.ceil(unitsConsumed / probe.length);
-  } catch (simErr) {
-    throw new Error(`this batch would fail on-chain: ${describeError(simErr)}`);
+  // One PBKDF2 derivation per student (600,000 rounds; up to a second
+  // each on a phone). WebCrypto runs them off the main thread, so a few
+  // at a time finish sooner than one at a time without starving the page;
+  // all of a large class at once would just queue behind each other while
+  // the progress note sat still.
+  const students: { candidate: string; rollNumber: number; name: string; fundWei: bigint }[] = [];
+  for (let i = 0; i < pending.length; i += DERIVE_CONCURRENCY) {
+    onProgress?.({ phase: "preparing", note: `Preparing registrations (${i} of ${pending.length})...` });
+    const slice = pending.slice(i, i + DERIVE_CONCURRENCY);
+    const wallets = await Promise.all(
+      slice.map((c) => deriveStudentWallet(session.sessionId, c.rollNumber, codeByRoll.get(c.rollNumber)!))
+    );
+    slice.forEach((c, k) => {
+      students.push({ candidate: wallets[k].address, rollNumber: c.rollNumber, name: c.name, fundWei: fundPerStudent });
+    });
   }
 
-  const sendResult = await sendBatch(anchorWallet, instructions, {
-    unitsPerItem,
+  onProgress?.({ phase: "preparing", note: "Checking the wallet can cover the batch..." });
+  const cost = estimateRegistrationCost(pending.length, fundPerStudent, feePerGasWei);
+  const balance = await balanceOf(authority);
+  if (balance < cost.totalWei) {
+    const perStudent = cost.totalWei / BigInt(pending.length);
+    const affordable = perStudent > 0n ? Number(balance / perStudent) : 0;
+    throw new Error(
+      `this batch needs about ${formatAvax(cost.totalWei)} ${NATIVE_SYMBOL} ` +
+        `(${formatAvax(cost.fundingWei)} to fund student wallets, plus gas), but the wallet holds ` +
+        `${formatAvax(balance)} ${NATIVE_SYMBOL}. Fund it with about ${formatAvax(cost.totalWei - balance)} more ` +
+        `${NATIVE_SYMBOL}, or register about ${affordable} student(s) at a time. Nothing was registered.`
+    );
+  }
+
+  // There is no separate simulation step: ethers estimates gas for each
+  // transaction before the wallet is asked to sign, so a chunk that would
+  // revert (a roll number taken in the last few seconds, funding over the
+  // cap) fails there, with the contract's own error, and nothing is sent.
+  const sendResult = await registerStudents(examFor(signer), session.sessionId, students, {
     onProgress: (p) => onProgress?.({ phase: p.phase, batch: p }),
   });
 
-  // --- The chain, not the send layer, decides who landed. ---
-  // A chunk reported `unknown` (we stopped waiting) or even `failed` may
-  // still have made it; re-reading the roster PDAs is authoritative.
+  // The roster, not the receipts, decides who is registered: a
+  // transaction reported "unknown" may well have landed.
   onProgress?.({ phase: "preparing", note: "Confirming what landed..." });
-  const after = await lookupRegistrationsByRoll(
-    sessionPda,
-    pending.map((c) => c.rollNumber)
-  );
-  const landed = pending
-    .map((c, i) => ({ ...c, rollNumber: c.rollNumber, ok: after[i].registered }))
-    .filter((c) => c.ok)
-    .map(({ ok: _ok, ...c }) => c);
-  const missed = pending.filter((_, i) => !after[i].registered);
+  let registered: boolean[];
+  try {
+    const after = await lookupRegistrationsByRoll(session.sessionId, pending.map((c) => c.rollNumber));
+    registered = after.map((r) => r.registered);
+  } catch (err) {
+    // The read-back failed; fall back to what the receipts say, which
+    // can only under-report.
+    console.warn(`could not re-read the roster after registering: ${describeError(err)}`);
+    registered = sendResult.itemStatus.map((s) => s === "landed");
+  }
+  const landed = pending.filter((_, i) => registered[i]);
+  const missed = pending.filter((_, i) => !registered[i]);
 
-  // Codes only for students that actually landed, in the shape slips want.
-  const codes: IssuedExamCode[] = landed
-    .filter((c) => codeByRoll.has(c.rollNumber))
-    .map((c) => ({ rollNumber: c.rollNumber, code: codeByRoll.get(c.rollNumber)! }));
-
-  const signatureByRoll = new Map<number, string>();
+  const codes: IssuedExamCode[] = landed.map((c) => ({ rollNumber: c.rollNumber, code: codeByRoll.get(c.rollNumber)! }));
+  const txHashByRoll = new Map<number, string>();
   pending.forEach((c, i) => {
-    const signature = sendResult.signatureForItem[i];
-    if (signature) signatureByRoll.set(c.rollNumber, signature);
+    const txHash = sendResult.txHashForItem[i];
+    if (txHash && registered[i]) txHashByRoll.set(c.rollNumber, txHash);
   });
 
-  return { alreadyRegistered, landed, missed, sendResult, codes, fundedLamportsPerStudent: fundPerStudent, signatureByRoll };
+  return { alreadyRegistered, landed, missed, sendResult, codes, fundedWeiPerStudent: fundPerStudent, txHashByRoll };
 }

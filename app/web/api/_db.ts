@@ -11,6 +11,13 @@ import * as schema from "../src/db/schema.js";
  */
 export function db() {
   const url = process.env.DATABASE_URL;
-  if (!url) throw new Error("DATABASE_URL is not configured");
+  if (!url) {
+    // LOCAL DEVELOPMENT ONLY: `vite dev` (devApi.ts) runs these handlers
+    // against an in-process Postgres and leaves it here. Nothing sets this
+    // global in a deployed function, where a missing DATABASE_URL still throws.
+    const local = (globalThis as { __decexamLocalDb?: unknown }).__decexamLocalDb;
+    if (local) return local as ReturnType<typeof drizzle<typeof schema>>;
+    throw new Error("DATABASE_URL is not configured");
+  }
   return drizzle(neon(url), { schema });
 }

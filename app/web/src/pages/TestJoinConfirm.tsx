@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams, Link } from "react-router-dom";
-import { PublicKey } from "@solana/web3.js";
-import { readOnlyProgram } from "../solana";
+import { fetchSession, parseSessionId, shortenHex } from "../chain";
 import { fetchTestListing, submitJoinRequest, type TestListing } from "../testListingApi";
 import { useStudentAuth } from "../studentAuth";
 import { KeyValueList, KeyValueRow } from "../components/KeyValue";
@@ -16,7 +15,10 @@ const APPLICATION_STEPS: Step[] = [
 ];
 
 export default function TestJoinConfirm() {
-  const { pda } = useParams<{ pda: string }>();
+  // The route parameter kept its name; it holds a session id, and
+  // anything else is not a test.
+  const { pda: rawPda } = useParams<{ pda: string }>();
+  const pda = parseSessionId(rawPda);
   const navigate = useNavigate();
   const { student, loading: studentLoading } = useStudentAuth();
   const [listing, setListing] = useState<TestListing | null>(null);
@@ -30,9 +32,8 @@ export default function TestJoinConfirm() {
     setLoading(true);
     Promise.all([
       fetchTestListing(pda).catch(() => null),
-      readOnlyProgram.account.testSession
-        .fetch(new PublicKey(pda))
-        .then((acc) => (acc as unknown as { name: string }).name)
+      fetchSession(pda)
+        .then((acc) => acc?.name || null)
         .catch(() => null),
     ])
       .then(([listingRow, name]) => {
@@ -46,7 +47,14 @@ export default function TestJoinConfirm() {
     if (!studentLoading && !student) navigate("/student/login");
   }, [studentLoading, student, navigate]);
 
-  if (!pda) return null;
+  if (!pda) {
+    return (
+      <section className="card">
+        <h2>Confirm your request</h2>
+        <p className="hint error">that's not a valid test link</p>
+      </section>
+    );
+  }
 
   if (loading || studentLoading) {
     return (
@@ -71,7 +79,7 @@ export default function TestJoinConfirm() {
     }
   };
 
-  const title = listing?.title ?? testName ?? pda;
+  const title = listing?.title ?? testName ?? `Test ${shortenHex(pda, 8, 6)}`;
 
   return (
     <section className="card">

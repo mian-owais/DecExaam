@@ -1,6 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import type { PublicKey } from "@solana/web3.js";
 import Badge from "./Badge";
 import CopyableMono from "./CopyableMono";
 import EmptyState from "./EmptyState";
@@ -112,7 +111,7 @@ function MetaItem({ label, value }: { label: string; value: ReactNode }) {
  * describe the whole class.
  */
 export default function ClassResultSheet({
-  sessionPda,
+  sessionId,
   rows,
   stats,
   loading,
@@ -125,7 +124,8 @@ export default function ClassResultSheet({
   onDownloadCsv,
   onOpenDetails,
 }: {
-  sessionPda: PublicKey;
+  /** Lowercase `0x` + 64 hex session id. */
+  sessionId: string;
   rows: RankedRow[];
   stats: ClassStats;
   loading: boolean;
@@ -274,7 +274,7 @@ export default function ClassResultSheet({
             </>
           }
         />
-        <MetaItem label="Result reference" value={<CopyableMono value={sessionPda.toBase58()} head={6} tail={6} />} />
+        <MetaItem label="Result reference" value={<CopyableMono value={sessionId} head={6} tail={6} />} />
       </div>
 
       {/* The seal is the whole point of the sheet being digital: it says
@@ -496,7 +496,7 @@ export default function ClassResultSheet({
                             <div className="row wrap" style={{ gap: 8 }}>
                               <Link
                                 className="icon-button"
-                                to={`/session/${sessionPda.toBase58()}/results?roll=${row.rollNumber}`}
+                                to={`/session/${sessionId}/results?roll=${row.rollNumber}`}
                                 onClick={() => onOpenDetails(row.rollNumber)}
                               >
                                 details

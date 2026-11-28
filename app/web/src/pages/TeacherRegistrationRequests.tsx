@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import { useEnsureTeacherSession } from "../teacherAuth";
+import { parseSessionId } from "../chain";
+import { isLocalDev } from "../localDev";
 import { useUnsavedWork } from "../useAutoRefresh";
 import { COUNTRIES } from "../countries";
 import Skeleton from "../components/Skeleton";
@@ -26,7 +28,10 @@ import {
 const MAX_BATCH = 100;
 
 export default function TeacherRegistrationRequests() {
-  const { pda } = useParams<{ pda: string }>();
+  // The route parameter kept its name; it holds a session id (`0x` + 64
+  // hex) now. Normalized to the lowercase form the API stores and returns.
+  const { pda: pdaParam } = useParams<{ pda: string }>();
+  const pda = useMemo(() => parseSessionId(pdaParam), [pdaParam]);
   const ensureTeacherSession = useEnsureTeacherSession();
   const [listing, setListing] = useState<TestListing | null>(null);
   const [data, setData] = useState<TeacherRequestsPage | null>(null);
@@ -58,6 +63,15 @@ export default function TeacherRegistrationRequests() {
 
   const refresh = useCallback(async () => {
     if (!pda) return;
+    // Local development has no /api backend (localDev.ts) and so no
+    // student accounts to have requested anything: an empty queue, not an
+    // error. Students are registered directly on the Register page there.
+    if (isLocalDev) {
+      setListing(null);
+      setData({ items: [], total: 0, page: 1, pageSize: 20 });
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setAuthError(null);
     try {
@@ -74,11 +88,11 @@ export default function TeacherRegistrationRequests() {
       setLoading(false);
     }
     // ensureTeacherSession is intentionally included -- its identity changes
-    // whenever the connected wallet's publicKey/signMessage change (see
+    // whenever the connected wallet's address/signMessage change (see
     // teacherAuth.ts), which is exactly what needs to re-trigger this: the
-    // wallet adapter's auto-connect resolves a moment after this page's
+    // wallet's silent restore resolves a moment after this page's
     // first render, and without ensureTeacherSession as a dependency here,
-    // this closure would freeze on whatever publicKey existed at that first
+    // this closure would freeze on whatever address existed at that first
     // render (often null) and never see the wallet connect at all.
   }, [pda, q, status, country, sort, page, refreshTick, ensureTeacherSession]);
 
@@ -119,7 +133,14 @@ export default function TeacherRegistrationRequests() {
     setRefreshTick((t) => t + 1);
   };
 
-  if (!pda) return null;
+  if (!pda) {
+    return (
+      <section className="card">
+        <PageHeader title="Registration requests" />
+        <p className="hint error">that's not a valid test id</p>
+      </section>
+    );
+  }
 
   const selectedRows = Array.from(selected.values());
 

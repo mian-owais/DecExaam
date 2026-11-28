@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import * as anchor from "@coral-xyz/anchor";
-import { PublicKey } from "@solana/web3.js";
-import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
+import { useWallet } from "../evm/wallet";
+import { toHex } from "../evm/encoding";
+import { isLocalDev } from "../localDev";
 import Icon from "../components/Icon";
 import QuestionEditor, { Draft, newDraft } from "../components/QuestionEditor";
 import AiQuestionPanel from "../components/AiQuestionPanel";
@@ -13,18 +13,18 @@ import { savePaperKey } from "../paperKeyStore";
 import { saveRecentSession } from "../recentSession";
 import { answerKeyBytes, answerKeyCommitment } from "../answerKey";
 
-/** Mirrors `MAX_DURATION_SECONDS` in state.rs (`u16::MAX`). */
+/** Mirrors `MAX_DURATION_SECONDS` in DecExam.sol (`type(uint16).max`). */
 const MAX_DURATION_SECONDS = 65_535;
 
 /**
  * How long after results are published a student can still contest them
- * before anyone may close their accounts. 7 days; the program bounds it to
+ * before anyone may close their records. 7 days; the contract bounds it to
  * 1-180 days and lets the creator lengthen (never shorten) it later.
  */
 const DISPUTE_WINDOW_SECONDS = 7 * 24 * 60 * 60;
 import { encryptPaper } from "../paperCrypto";
 import { storage } from "../storage";
-import { describeError, programFor, sha256, testSessionPda } from "../solana";
+import { describeError, examFor, parseAddress, sendTx, sessionIdFor, sha256 } from "../chain";
 import { MAX_QUESTIONS, type Question, type QuestionType } from "../questionTypes";
 import { totalOtherImageBytes, MAX_TOTAL_QUESTION_IMAGE_BYTES } from "../questionImage";
 import { upsertTestListing } from "../testListingApi";
@@ -33,8 +33,9 @@ import { useCreatorAuth } from "../creatorAuth";
 import { recordTest } from "../creatorApi";
 import { FREE_MAX_TESTS, FREE_MAX_MCQS } from "../pricingRules";
 
-// Mirrors MAX_SESSION_NAME_LEN in programs/decexam/src/state.rs.
+// Mirrors MAX_SESSION_NAME_LEN and MAX_SIGNERS in evm/contracts/DecExam.sol.
 const MAX_SESSION_NAME_LEN = 80;
+const MAX_SIGNERS = 5;
 
 function randomHex(bytes: number): string {
   const buf = new Uint8Array(bytes);
@@ -90,8 +91,7 @@ function validateDraft(index: number, draft: Draft) {
 
 export default function CreateSession() {
   const navigate = useNavigate();
-  const { publicKey } = useWallet();
-  const anchorWallet = useAnchorWallet();
+  const { address, signer } = useWallet();
   const { log } = useLog();
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
@@ -166,7 +166,7 @@ export default function CreateSession() {
   const handleInitialize = async () => {
     setBusy(true);
     try {
-      if (!anchorWallet || !publicKey) throw new Error("connect a wallet first");
+      if (!signer || !address) throw new Error("connect a wallet first");
       const trimmedName = sessionName.trim();
       if (!trimmedName) throw new Error("give this test a name");
       if (trimmedName.length > MAX_SESSION_NAME_LEN) {
@@ -222,15 +222,24 @@ export default function CreateSession() {
         drafts.map((d) => (d.question.type === "mcq" ? d.question.options.length : 2))
       );
 
-      const program = programFor(anchorWallet);
-      const signers = splitTokens(signersText).map((s) => new PublicKey(s));
-      if (signers.length === 0) throw new Error("add at least one signer pubkey");
+      const signers = splitTokens(signersText).map((s) => {
+        const parsed = parseAddress(s);
+        if (!parsed) throw new Error(`not a valid wallet address: ${s}`);
+        return parsed;
+      });
+      if (signers.length === 0) throw new Error("add at least one signer wallet address");
+      if (signers.length > MAX_SIGNERS) throw new Error(`a test can have at most ${MAX_SIGNERS} signers`);
+      if (new Set(signers.map((s) => s.toLowerCase())).size !== signers.length) {
+        throw new Error("the same signer wallet is listed more than once");
+      }
       if (threshold < 1 || threshold > signers.length) {
         throw new Error(`threshold must be between 1 and ${signers.length}`);
       }
 
-      const testId = new anchor.BN(Date.now());
-      const pda = testSessionPda(publicKey, testId);
+      // The session id is derived from (creator, testId), so it is known
+      // before the transaction is sent.
+      const testId = BigInt(Date.now());
+      const sessionId = sessionIdFor(address, testId);
 
       const questions: Question[] = drafts.map((d) => d.question);
       const paperBytes = new TextEncoder().encode(JSON.stringify(questions));
@@ -273,41 +282,48 @@ export default function CreateSession() {
         throw new Error("scheduled start must be in the future");
       }
 
-      setStatus("Waiting for wallet approval…");
-      await program.methods
-        .initializeTestSession(
-          testId,
-          trimmedName,
-          signers,
-          threshold,
-          // Reveal needs as many approvers as the unlock. A solo creator
-          // (one signer) gets 1 and sees no change; with several signers
-          // the answer key -- the most sensitive action -- is no longer a
-          // single key's call. Capped at the signer count by the program.
-          Math.min(threshold, signers.length),
-          new anchor.BN(startTime),
-          drafts.length,
-          new anchor.BN(durationMinutes * 60),
-          DISPUTE_WINDOW_SECONDS,
-          Array.from(questionsContentHash),
-          questionsUri,
-          Array.from(contentKeyCommitment),
-          Array.from(commitment)
-        )
-        // `payer` is the creator on an unsponsored test; the field exists
-        // so a relayer can fund a test the creator controls.
-        .accounts({ authority: publicKey, payer: publicKey })
-        .rpc();
-
+      // Both keys are stored under the session id BEFORE the transaction
+      // is sent. They exist nowhere else, and a transaction can land after
+      // this page has given up waiting for it (or been closed): a test
+      // on-chain with its keys lost could never be unlocked or scored. An
+      // entry for a transaction that never lands is inert.
       saveAnswerKey(
-        pda,
+        sessionId,
         questions,
         drafts.map((d) => d.answerKey),
         salt
       );
-      savePaperKey(pda, contentKey);
-      saveRecentSession(pda.toBase58());
-      log(`test initialized: ${pda.toBase58()}`);
+      savePaperKey(sessionId, contentKey);
+
+      setStatus("Waiting for wallet approval…");
+      // The connected wallet is the test's authority and pays the gas;
+      // there is no separate payer.
+      await sendTx(
+        () =>
+          examFor(signer).initializeTestSession({
+            testId,
+            name: trimmedName,
+            signers,
+            threshold,
+            // Reveal needs as many approvers as the unlock. A solo creator
+            // (one signer) gets 1 and sees no change; with several signers
+            // the answer key -- the most sensitive action -- is no longer a
+            // single key's call. Capped at the signer count by the contract.
+            revealThreshold: Math.min(threshold, signers.length),
+            startTime,
+            questionCount: drafts.length,
+            durationSeconds: durationMinutes * 60,
+            disputeWindowSeconds: DISPUTE_WINDOW_SECONDS,
+            questionsContentHash: toHex(questionsContentHash),
+            questionsUri,
+            contentKeyCommitment: toHex(contentKeyCommitment),
+            answerKeyCommitment: toHex(commitment),
+          }),
+        { onProgress: (p) => p.phase === "confirming" && setStatus("Confirming on-chain…") }
+      );
+
+      saveRecentSession(sessionId);
+      log(`test initialized: ${sessionId}`);
 
       // Mandatory, unlike the listing publish below -- every test needs
       // this record regardless of tier, since it's what a free-tier
@@ -315,12 +331,17 @@ export default function CreateSession() {
       // (RegisterStudents.tsx, api/tests/[pda]/requests.ts) reads. Still
       // best-effort in the sense that the on-chain test already exists
       // either way -- failing here has nothing productive left to block.
-      try {
-        await ensureTeacherSession();
-        await recordTest({ testPda: pda.toBase58(), mcqCount: drafts.length });
-        if (tier === "free") await checkStatus().catch(() => {});
-      } catch (err) {
-        log(`error: test created, but recording its pricing tier failed -- ${describeError(err)}`);
+      //
+      // Skipped under local development, which has no /api backend at all
+      // (see localDev.ts): the same goes for the listing below.
+      if (!isLocalDev) {
+        try {
+          await ensureTeacherSession();
+          await recordTest({ testPda: sessionId, mcqCount: drafts.length });
+          if (tier === "free") await checkStatus().catch(() => {});
+        } catch (err) {
+          log(`error: test created, but recording its pricing tier failed -- ${describeError(err)}`);
+        }
       }
 
       // Best-effort: the test itself already exists on-chain regardless of
@@ -328,22 +349,24 @@ export default function CreateSession() {
       // yet) must never block navigation to the newly created test.
       // Unconditional now -- every test gets a listing, where this used to
       // run only when the creator ticked a box.
-      try {
-        await ensureTeacherSession();
-        await upsertTestListing(pda.toBase58(), {
-          title: trimmedName,
-          creatorOrgName: listOrgName.trim() || undefined,
-          description: listDescription.trim() || undefined,
-          // The checkbox that set this went with the Test listing details
-          // card; true was its default, so listings keep the behaviour
-          // they had rather than silently losing it.
-          allowCancellation: true,
-        });
-      } catch (err) {
-        log(`error: test created, but publishing its listing failed -- students can still be registered directly -- ${describeError(err)}`);
+      if (!isLocalDev) {
+        try {
+          await ensureTeacherSession();
+          await upsertTestListing(sessionId, {
+            title: trimmedName,
+            creatorOrgName: listOrgName.trim() || undefined,
+            description: listDescription.trim() || undefined,
+            // The checkbox that set this went with the Test listing details
+            // card; true was its default, so listings keep the behaviour
+            // they had rather than silently losing it.
+            allowCancellation: true,
+          });
+        } catch (err) {
+          log(`error: test created, but publishing its listing failed -- students can still be registered directly -- ${describeError(err)}`);
+        }
       }
 
-      navigate(`/session/${pda.toBase58()}`);
+      navigate(`/session/${sessionId}`);
     } catch (err) {
       log(`error: ${describeError(err)}`);
     } finally {
@@ -354,17 +377,16 @@ export default function CreateSession() {
 
   // --- Validation, derived rather than stored, so it can never go stale ---
   const signerTokens = splitTokens(signersText);
-  const invalidSigners = signerTokens.filter((t) => {
-    try {
-      new PublicKey(t);
-      return false;
-    } catch {
-      return true;
-    }
-  });
+  const invalidSigners = signerTokens.filter((t) => parseAddress(t) === null);
   const signerCount = signerTokens.length;
   const thresholdValid = signerCount > 0 && threshold >= 1 && threshold <= signerCount;
-  const securityReady = signerCount > 0 && invalidSigners.length === 0 && thresholdValid;
+  // The contract refuses more than MAX_SIGNERS and any repeated signer
+  // (approvals are a bitmap, one bit per signer).
+  const tooManySigners = signerCount > MAX_SIGNERS;
+  const duplicateSigners =
+    invalidSigners.length === 0 && new Set(signerTokens.map((t) => t.toLowerCase())).size !== signerCount;
+  const securityReady =
+    signerCount > 0 && invalidSigners.length === 0 && !tooManySigners && !duplicateSigners && thresholdValid;
   const nameValid = sessionName.trim().length > 0;
   const durationValid = Number.isFinite(durationMinutes) && durationMinutes >= 1;
   const canCreate = nameValid && securityReady && startDateValid && durationValid;
@@ -446,8 +468,8 @@ export default function CreateSession() {
                 required
                 value={signersText}
                 onChange={(e) => setSignersText(e.target.value)}
-                placeholder="paste one or more Solana wallet addresses -- separate them with a space, comma or new line"
-                aria-invalid={invalidSigners.length > 0}
+                placeholder="paste one or more wallet addresses (0x...) -- separate them with a space, comma or new line"
+                aria-invalid={invalidSigners.length > 0 || tooManySigners || duplicateSigners}
               />
               {invalidSigners.length > 0 && (
                 <span className="reg-field-error" role="alert">
@@ -455,7 +477,17 @@ export default function CreateSession() {
                   {invalidSigners.length > 2 ? ` and ${invalidSigners.length - 2} more` : ""}
                 </span>
               )}
-              {signerCount > 0 && invalidSigners.length === 0 && (
+              {tooManySigners && (
+                <span className="reg-field-error" role="alert">
+                  A test can have at most {MAX_SIGNERS} signers.
+                </span>
+              )}
+              {duplicateSigners && (
+                <span className="reg-field-error" role="alert">
+                  The same wallet address is listed more than once.
+                </span>
+              )}
+              {signerCount > 0 && invalidSigners.length === 0 && !tooManySigners && !duplicateSigners && (
                 <span className="hint">
                   {signerCount} separate {signerCount === 1 ? "signer" : "signers"}
                 </span>
@@ -470,9 +502,9 @@ export default function CreateSession() {
               <button
                 type="button"
                 className="btn-secondary"
-                disabled={!publicKey}
+                disabled={!address}
                 onClick={() =>
-                  setSignersText((t) => (publicKey ? `${t}${t.trim() ? "\n" : ""}${publicKey.toBase58()}` : t))
+                  setSignersText((t) => (address ? `${t}${t.trim() ? "\n" : ""}${address}` : t))
                 }
               >
                 + Add my wallet
@@ -629,7 +661,7 @@ export default function CreateSession() {
             </button>
             <button
               className="btn-primary"
-              disabled={busy || !publicKey || !canCreate}
+              disabled={busy || !address || !canCreate}
               onClick={handleInitialize}
             >
               {busy && <span className="btn-spinner" aria-hidden="true" />}

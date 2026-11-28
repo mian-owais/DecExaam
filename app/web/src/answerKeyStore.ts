@@ -1,4 +1,3 @@
-import type { PublicKey } from "@solana/web3.js";
 import type { AnswerKeyEntry, Question } from "./questionTypes";
 
 /**
@@ -11,6 +10,12 @@ import type { AnswerKeyEntry, Question } from "./questionTypes";
  * unlocked, since that's uploaded in the clear -- see storage.ts).
  */
 const STORAGE_KEY = "decexam:answer-keys";
+
+/**
+ * Entries are keyed by the test's session id in lowercase, so a link
+ * written in mixed case finds the same entry as the route parameter.
+ */
+const keyOf = (sessionId: string) => sessionId.toLowerCase();
 
 type Stored = {
   questions: Question[];
@@ -27,21 +32,21 @@ function readAll(): Record<string, Stored> {
 }
 
 export function saveAnswerKey(
-  sessionPda: PublicKey,
+  sessionId: string,
   questions: Question[],
   answerKey: AnswerKeyEntry[],
   salt: Uint8Array
 ): void {
   const all = readAll();
   const saltHex = Array.from(salt, (b) => b.toString(16).padStart(2, "0")).join("");
-  all[sessionPda.toBase58()] = { questions, answerKey, saltHex };
+  all[keyOf(sessionId)] = { questions, answerKey, saltHex };
   localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
 }
 
 export function loadAnswerKey(
-  sessionPda: PublicKey
+  sessionId: string
 ): { questions: Question[]; answerKey: AnswerKeyEntry[]; salt: Uint8Array } | null {
-  const entry = readAll()[sessionPda.toBase58()];
+  const entry = readAll()[keyOf(sessionId)];
   if (!entry) return null;
   const salt = new Uint8Array(entry.saltHex.length / 2);
   for (let i = 0; i < salt.length; i++) salt[i] = parseInt(entry.saltHex.slice(i * 2, i * 2 + 2), 16);

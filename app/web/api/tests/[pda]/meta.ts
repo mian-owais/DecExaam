@@ -3,7 +3,8 @@ import { eq, sql } from "drizzle-orm";
 import { db } from "../../_db.js";
 import { creators, rollLabels, testListings } from "../../../src/db/schema.js";
 import { requireTeacherWallet } from "../../_auth.js";
-import { fetchTestSessionAuthority } from "../../_solana.js";
+import { fetchTestSessionAuthority } from "../../_evm.js";
+import { firstParam, parseSessionId, sameWallet } from "../../_ids.js";
 
 type MetaBody = {
   title?: string; creatorOrgName?: string; description?: string; eligibility?: string;
@@ -17,10 +18,13 @@ const ROLL_LABEL_RE = /^[A-Za-z0-9][A-Za-z0-9 -]{0,19}$/;
 
 type RollLabelEntry = { rollNumber: number; label: string };
 
+/**
+ * The `[pda]` path segment is the session id (the contract's bytes32, as
+ * `0x` + 64 hex) -- the segment kept its name from the Solana program.
+ * Returned lowercase, which is how every `test_pda` column is keyed.
+ */
 function pdaFromReq(req: VercelRequest): string | null {
-  const raw = req.query.pda;
-  const pda = Array.isArray(raw) ? raw[0] : raw;
-  return pda || null;
+  return parseSessionId(firstParam(req.query.pda));
 }
 
 /**
@@ -55,7 +59,7 @@ async function handleRollLabels(req: VercelRequest, res: VercelResponse, pda: st
     if (!wallet) return void res.status(401).json({ error: "not signed in as a teacher" });
 
     const onChainAuthority = await fetchTestSessionAuthority(pda);
-    if (!onChainAuthority || onChainAuthority !== wallet) {
+    if (!sameWallet(onChainAuthority, wallet)) {
       res.status(403).json({ error: "this wallet is not the on-chain authority for that test" });
       return;
     }
@@ -99,7 +103,7 @@ async function handleRollLabels(req: VercelRequest, res: VercelResponse, pda: st
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   const pda = pdaFromReq(req);
   if (!pda) {
-    res.status(400).json({ error: "missing test pda" });
+    res.status(400).json({ error: "missing or invalid test id" });
     return;
   }
 
@@ -126,13 +130,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const [existing] = await database.select().from(testListings).where(eq(testListings.testPda, pda)).limit(1);
 
     if (existing) {
-      if (existing.createdByWallet !== wallet) {
+      if (!sameWallet(existing.createdByWallet, wallet)) {
         res.status(403).json({ error: "you are not the creator of this test" });
         return;
       }
     } else {
       const onChainAuthority = await fetchTestSessionAuthority(pda);
-      if (!onChainAuthority || onChainAuthority !== wallet) {
+      if (!sameWallet(onChainAuthority, wallet)) {
         res.status(403).json({ error: "this wallet is not the on-chain authority for that test" });
         return;
       }

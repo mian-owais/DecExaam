@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DecExam Presentation</title><style>
+*{box-sizing:border-box;margin:0}
+html{scroll-snap-type:y proximity}
+body{font-family:Inter,'Segoe UI',Arial,sans-serif;color:#14213D;background:#DAD6CB}
+section{position:relative;min-height:100vh;padding:6vh 7vw 9vh;background:#F7F5EF;display:flex;flex-direction:column;justify-content:center;scroll-snap-align:start;border-bottom:6px solid #DAD6CB}
+section.dark{background:#0F1B33;color:#F7F5EF}
+section.accent{background:#E0A526;color:#0F1B33}
+h1,h2,h3,.statement,.step{font-family:'Space Grotesk','Segoe UI',Arial,sans-serif}
+h1{font-size:clamp(48px,7vw,104px);line-height:1.05}
+h2{font-size:clamp(28px,3.4vw,52px);line-height:1.1}
+h3{font-size:clamp(18px,1.6vw,26px);line-height:1.2}
+.eyebrow{font-size:15px;font-weight:600;letter-spacing:2px;color:#2B7A78;margin-bottom:12px}
+.dark .eyebrow{color:#E0A526}
+.lead{font-size:clamp(18px,1.7vw,26px);line-height:1.4;color:#4A5568;margin-top:28px;max-width:60em}
+.dark .lead{color:#BFD0E0}.accent .lead{color:#0F1B33}
+.statement{font-size:clamp(28px,3.8vw,60px);font-weight:600;line-height:1.15;max-width:22em}
+.cards{display:flex;gap:20px;margin-top:36px;flex-wrap:wrap}
+.card{flex:1 1 220px;background:#FFFDF8;border:2px solid #D9D3C4;border-radius:14px;padding:22px;display:flex;flex-direction:column;gap:10px}
+.dark .card{background:#1A2A4A;border-color:#33456B}
+.text,.col ol,.note,td,th{font-size:clamp(15px,1.25vw,19px);line-height:1.45;color:#4A5568}
+.dark .text,.dark .note{color:#BFD0E0}
+.step{font-size:32px;font-weight:700;color:#2B7A78}.dark .step{color:#E0A526}
+.flow{display:flex;align-items:stretch;gap:8px;margin-top:36px;flex-wrap:wrap}
+.flowcol{display:flex;flex-direction:column;align-items:center;gap:8px;margin-top:28px}
+.row{display:flex;gap:20px;width:100%;flex-wrap:wrap}
+.node{flex:1 1 170px;background:#FFFDF8;border:2px solid #2B7A78;border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:6px}
+.node.key{background:#0F1B33;border-color:#0F1B33}.node.key h3{color:#F7F5EF}.node.key .text{color:#BFD0E0}
+.node.bad{border-color:#B4432F}.node.bad h3{color:#B4432F}
+.arrow{align-self:center;font-size:30px;font-weight:700;color:#2B7A78;line-height:1}
+.note{margin-top:28px;max-width:70em}
+.code{font-family:Consolas,'Courier New',monospace;font-size:clamp(15px,1.5vw,22px);background:#0F1B33;color:#F7F5EF;padding:16px 22px;border-radius:10px;margin-top:28px}
+.cols{display:flex;gap:36px;margin-top:32px;flex-wrap:wrap}
+.col{flex:1 1 320px;display:flex;flex-direction:column;gap:12px}
+.col ol{padding-left:1.3em}
+table{border-collapse:collapse;margin-top:28px;width:100%}
+th,td{text-align:left;padding:10px 14px;border-bottom:1px solid #D9D3C4;color:#14213D}
+th{font-weight:700;border-bottom:2px solid #14213D}
+.notes{margin-top:28px;padding:14px 18px;border-left:4px solid #2B7A78;background:rgba(43,122,120,.10);font-size:15px;line-height:1.5;color:#14213D;max-width:75em}
+.dark .notes{background:rgba(255,255,255,.08);color:#F7F5EF;border-color:#E0A526}
+.accent .notes{background:rgba(15,27,51,.10);border-color:#0F1B33}
+body.hide-notes .notes{display:none}
+.pageno{position:absolute;right:7vw;bottom:3vh;font-size:14px;opacity:.6}
+.col .node{flex:none;width:100%}
+.bar{position:fixed;left:14px;bottom:10px;z-index:5;font-size:13px;background:#14213D;color:#F7F5EF;padding:6px 10px;border-radius:8px;opacity:.85}
+@media print{.bar{display:none}html{scroll-snap-type:none}section{min-height:auto;page-break-after:always;border:0}}
+</style></head>
+<body><div class="bar">&larr; &rarr; move between slides &middot; N hides or shows speaker notes &middot; Ctrl+P saves as PDF</div>
+<section id="cover" class="dark">
+<p class="eyebrow">PROJECT PRESENTATION</p>
+<h1>DecExam</h1>
+<p class="statement" style="margin-top:16px">Decentralized Examination Network</p>
+<p class="lead">Exams where the question paper cannot leak early, the answer key cannot be changed afterwards, and every result can be checked by anyone. Built on the Avalanche blockchain.</p>
+<div class="notes"><b>What to say:</b> Open with the one-line promise: three things an exam body normally asks you to trust it on are enforced here by a public smart contract instead. The contract is written in Solidity for Avalanche; the original version of the project was a Solana program that was ported.</div>
+<p class="pageno">1 / 14</p>
+</section>
+<section id="problem">
+<p class="eyebrow">THE PROBLEM</p>
+<h2>Four things a normal exam asks you to trust</h2>
+<div class="cards">
+<div class="card"><p class="step">1</p><h3>The paper stays secret</h3><p class="text">Papers sit on servers and in inboxes for days. One copy leaving early ruins the exam.</p></div>
+<div class="card"><p class="step">2</p><h3>The answer key stays the same</h3><p class="text">Nothing stops an examiner from editing the key after seeing who answered what.</p></div>
+<div class="card"><p class="step">3</p><h3>Marks are computed fairly</h3><p class="text">Scores are worked out in private. A student cannot check their own marking.</p></div>
+<div class="card"><p class="step">4</p><h3>The certificate is real</h3><p class="text">A PDF or a printed sheet is easy to forge and slow to confirm with the issuer.</p></div>
+</div>
+<div class="notes"><b>What to say:</b> Each card is one point of trust. The rest of the talk shows how DecExam replaces each one with something anyone can check.</div>
+<p class="pageno">2 / 14</p>
+</section>
+<section id="idea" class="accent">
+<p class="eyebrow" style="color:#0F1B33">THE CORE IDEA</p>
+<p class="statement">Commit before the exam. Reveal after it. Let anyone check that the two match.</p>
+<p class="lead">A commitment is a fingerprint (a SHA-256 hash) written to the blockchain. It shows nothing about the secret, but the secret can never be swapped for another one later.</p>
+<div class="notes"><b>What to say:</b> This is the single idea behind the whole project. A hash is one-way: you cannot get the paper or the key back from it. But change one character of the original and the hash is completely different. Because the hash is on a public blockchain with a timestamp, nobody can quietly replace it.</div>
+<p class="pageno">3 / 14</p>
+</section>
+<section id="architecture">
+<p class="eyebrow">ARCHITECTURE</p>
+<h2>Who talks to what</h2>
+<div class="flowcol">
+<div class="row">
+<div class="node"><h3>Test creator</h3><p class="text">Browser plus a wallet (MetaMask or Core). Signs every action on the test.</p></div>
+<div class="node"><h3>Student</h3><p class="text">Browser only. A wallet is derived from the exam code, so no extension is needed.</p></div>
+</div>
+<div class="arrow down">&darr;</div>
+<div class="row">
+<div class="node key"><h3>DecExam web app (React)</h3><p class="text">Runs in the browser. Encrypts the paper and builds the hashes there, so secrets never reach a server in readable form.</p></div>
+</div>
+<div class="arrow down">&darr;</div>
+<div class="row">
+<div class="node"><h3>Smart contract on Avalanche</h3><p class="text">Commitments, roster, answers, scores and the results root. Decides unlocking and marking.</p></div>
+<div class="node"><h3>Paper storage</h3><p class="text">Holds only the encrypted question paper. Useless without the key.</p></div>
+<div class="node"><h3>API and database</h3><p class="text">Accounts, join requests, exam-code slips and the public test list.</p></div>
+</div>
+</div>
+<div class="notes"><b>What to say:</b> Three layers. People at the top, the web app in the middle, and three back ends at the bottom. The important point: only the smart contract decides when a test unlocks, how it is marked and what the results are. Storage and the API are helpers. The contract is one Solidity contract, written for Avalanche C-Chain; it currently runs on a local test chain, and the Fuji testnet deployment is the next step.</div>
+<p class="pageno">4 / 14</p>
+</section>
+<section id="lifecycle">
+<p class="eyebrow">OVERALL WORKFLOW</p>
+<h2>The life of one test, in five stages</h2>
+<div class="flow">
+<div class="node"><h3>1. Created</h3><p class="text">Test and its hashes go on-chain. Students are registered.</p></div>
+<div class="arrow">&rarr;</div>
+<div class="node"><h3>2. Unlocked</h3><p class="text">Signers approved and the start time passed. Paper key revealed.</p></div>
+<div class="arrow">&rarr;</div>
+<div class="node"><h3>3. Ended</h3><p class="text">Exam window is over. No more answers are accepted.</p></div>
+<div class="arrow">&rarr;</div>
+<div class="node"><h3>4. Completed</h3><p class="text">Answer key revealed and checked against its hash.</p></div>
+<div class="arrow">&rarr;</div>
+<div class="node key"><h3>5. Published</h3><p class="text">Every paper scored. Results root stored for certificates.</p></div>
+</div>
+<p class="note">The contract only moves forward through these stages, and each step has a condition it checks itself. Nobody, including the creator, can skip a stage or go back to one.</p>
+<div class="notes"><b>What to say:</b> Walk left to right. Stress that the stage is stored in the contract and every function checks it. For example, answers are only accepted in stage 2, and the answer key can only be revealed in stage 3. The next slides zoom into each stage.</div>
+<p class="pageno">5 / 14</p>
+</section>
+<section id="create">
+<p class="eyebrow">STAGE 1 · TEST CREATOR</p>
+<h2>How a creator creates a test</h2>
+<div class="cards">
+<div class="card"><p class="step">1</p><h3>Write the test</h3><p class="text">Name, start time, duration, questions and the correct answers. Choose the signers and how many must approve.</p></div>
+<div class="card"><p class="step">2</p><h3>Encrypt in the browser</h3><p class="text">The app makes a random key and encrypts the paper with AES-256-GCM before anything is uploaded.</p></div>
+<div class="card"><p class="step">3</p><h3>Upload the locked paper</h3><p class="text">Only the encrypted file goes to storage. The key stays in the creator’s browser.</p></div>
+<div class="card"><p class="step">4</p><h3>Commit on-chain</h3><p class="text">One transaction stores three hashes: of the paper, of the paper key and of the answer key.</p></div>
+</div>
+<p class="note">From this moment the paper and the answer key are fixed. The hashes are public and timestamped, but they reveal nothing.</p>
+<div class="notes"><b>What to say:</b> The creator connects a wallet, fills in the form and presses Create test. Behind that one button, the browser encrypts the paper, uploads the encrypted file, and sends one transaction with the three commitments plus the start time, duration, signer list and approval threshold. A test can have up to 120 questions and up to 5 signers.</div>
+<p class="pageno">6 / 14</p>
+</section>
+<section id="enroll">
+<p class="eyebrow">STAGE 1 · STUDENTS</p>
+<h2>How a student gets into a test</h2>
+<div class="cols">
+<div class="col">
+<h3>Way A: the teacher adds the student</h3>
+<ol><li>Teacher opens Register students and types the name.</li><li>The student gets a roll number and an exam code.</li><li>Teacher prints the exam-code slip and hands it over.</li></ol>
+</div>
+<div class="col">
+<h3>Way B: the student asks to join</h3>
+<ol><li>Student creates an account and logs in.</li><li>Student picks an open test and clicks Request to join.</li><li>Teacher approves it under Registration requests.</li><li>Roll number and exam code appear on the student dashboard.</li></ol>
+</div>
+</div>
+<p class="note">Either way, the student is written to the contract’s roster before the exam starts. On exam day they log in with name, roll number and exam code. The exam code turns into their own wallet inside the browser, so each answer is signed by that student.</p>
+<div class="notes"><b>What to say:</b> Two doors into the same room. Way A suits a school that already has a class list. Way B suits open exams. Requests close when the exam starts. The exam code is the key idea: it is stretched with PBKDF2 into a wallet key, so the student needs no crypto wallet and no cryptocurrency knowledge. The teacher can send a small amount of AVAX with the registration to cover the student’s transaction fees.</div>
+<p class="pageno">7 / 14</p>
+</section>
+<section id="leak">
+<p class="eyebrow">NO EARLY LEAK</p>
+<h2>Why the paper cannot leak before the start time</h2>
+<div class="flow">
+<div class="node"><h3>Locked paper</h3><p class="text">Storage holds only the encrypted file.</p></div>
+<div class="arrow">&rarr;</div>
+<div class="node"><h3>Signers approve</h3><p class="text">Enough listed signers must each approve.</p></div>
+<div class="arrow">&rarr;</div>
+<div class="node"><h3>Start time</h3><p class="text">The contract checks the block time itself.</p></div>
+<div class="arrow">&rarr;</div>
+<div class="node"><h3>Unlock</h3><p class="text">Only now will the contract accept the paper key.</p></div>
+<div class="arrow">&rarr;</div>
+<div class="node key"><h3>Key checked</h3><p class="text">Its hash must equal the one committed at creation.</p></div>
+</div>
+<p class="note">Before unlock, the storage server, the database and the blockchain contain nothing a student could read. Publishing a wrong key is rejected, so students can also be sure the paper they decrypt is the paper that was committed.</p>
+<div class="notes"><b>What to say:</b> Three locks. First, encryption: the stored file is unreadable. Second, people: a threshold of signers must approve, so one person cannot open the exam alone. Third, time: the contract compares the start time with the blockchain clock and refuses to unlock early. After unlock the creator publishes the paper key; the contract hashes it and compares with the commitment, and rejects it if they differ. Students’ browsers then decrypt the paper and also check the paper’s own hash.</div>
+<p class="pageno">8 / 14</p>
+</section>
+<section id="answerkey">
+<p class="eyebrow">NO CHANGED ANSWER KEY</p>
+<h2>Why the answer key cannot be changed after the exam</h2>
+<p class="code">commitment = SHA-256( tag + question count + answer key + secret salt )</p>
+<div class="cols">
+<div class="col" style="align-items:center">
+<div class="node"><h3>Honest examiner</h3><p class="text">Reveals the same answer key and salt used at creation.</p></div>
+<div class="arrow down">&darr;</div>
+<div class="node key"><h3>Hash matches: accepted</h3><p class="text">The contract recomputes the hash and gets the stored commitment.</p></div>
+</div>
+<div class="col" style="align-items:center">
+<div class="node bad"><h3>Examiner changes one answer</h3><p class="text">Reveals an edited key after seeing the students’ answers.</p></div>
+<div class="arrow down">&darr;</div>
+<div class="node bad"><h3>Hash differs: rejected</h3><p class="text">The transaction fails with AnswerKeyMismatch. Nothing is marked.</p></div>
+</div>
+</div>
+<div class="notes"><b>What to say:</b> This answers the main question. At creation, the browser hashes the answer key together with a random secret salt and stores only that hash on-chain, before any student has seen the paper. After the exam ends, and after enough signers approve the reveal, the creator sends the key and the salt. The contract recomputes the hash itself. If even one answer was changed, the hash is completely different, the contract raises AnswerKeyMismatch and the reveal is rejected, so marking cannot start with a tampered key. The salt is there so nobody can guess the key from the hash by trying all combinations during the exam.</div>
+<p class="pageno">9 / 14</p>
+</section>
+<section id="taking">
+<p class="eyebrow">STAGES 2 AND 3 · THE EXAM</p>
+<h2>What happens while students sit the exam</h2>
+<div class="cards">
+<div class="card"><p class="step">1</p><h3>Answers are saved on-chain</h3><p class="text">Each saved answer is a transaction signed by the student’s own exam wallet, with the time it was given.</p></div>
+<div class="card"><p class="step">2</p><h3>Submit locks the paper</h3><p class="text">After Submit test, the contract refuses any further change from that student.</p></div>
+<div class="card"><p class="step">3</p><h3>The window closes for all</h3><p class="text">Once start time plus duration has passed, the contract rejects every new answer and the test can be ended.</p></div>
+</div>
+<p class="note">Only a registered student’s wallet can write to that student’s paper. The teacher cannot fill in or edit answers for them.</p>
+<div class="notes"><b>What to say:</b> During the exam the student sees a normal exam page: questions, Save answer, Submit test. Underneath, each save is a transaction from the wallet derived from their exam code. The contract checks three things each time: the sender is registered, the test is unlocked and inside its time window, and the paper is not already locked.</div>
+<p class="pageno">10 / 14</p>
+</section>
+<section id="results">
+<p class="eyebrow">STAGES 4 AND 5 · RESULTS</p>
+<h2>How marks and certificates become checkable</h2>
+<div class="flow">
+<div class="node"><h3>1. Score</h3><p class="text">The contract compares each locked paper with the revealed key.</p></div>
+<div class="arrow">&rarr;</div>
+<div class="node"><h3>2. Leaf</h3><p class="text">Name, roll number, score and answers are hashed into one result.</p></div>
+<div class="arrow">&rarr;</div>
+<div class="node"><h3>3. Root</h3><p class="text">All results are combined into one Merkle root, published once.</p></div>
+<div class="arrow">&rarr;</div>
+<div class="node key"><h3>4. Certificate</h3><p class="text">A result plus its proof. Anyone can check it against the root.</p></div>
+</div>
+<p class="note">Marking is done by the contract, not by the teacher, and anyone may trigger it. The certificate page checks the proof twice: in the browser, and by asking the contract to recompute it.</p>
+<div class="notes"><b>What to say:</b> After the key is accepted, the contract scores every paper itself by comparing stored answers with the revealed key. Each result becomes a leaf in a Merkle tree. A Merkle tree lets thousands of results be summarised by one hash, the root. The root is stored on-chain once and cannot be published again. A certificate is one leaf plus the short proof that it belongs under that root. Change the score on a certificate and the proof no longer leads to the root.</div>
+<p class="pageno">11 / 14</p>
+</section>
+<section id="threats">
+<p class="eyebrow">LEAKS AND TAMPERING</p>
+<h2>Each attack, and what stops it</h2>
+<table>
+<tr><th style="width:40%; text-align:left">Attempt</th><th style="text-align:left">What stops it</th></tr>
+<tr><td>Copy the paper from the server early</td><td>Only an encrypted file is stored; the key is not there</td></tr>
+<tr><td>One insider opens the exam early</td><td>Needs enough signers and the start time to have passed</td></tr>
+<tr><td>Swap the paper for a different one</td><td>Paper hash and key hash were committed at creation</td></tr>
+<tr><td>Change the answer key after the exam</td><td>New hash will not match; reveal is rejected</td></tr>
+<tr><td>Student edits answers after submitting</td><td>Paper is locked; window closes for everyone</td></tr>
+<tr><td>Teacher changes a student’s marks</td><td>The contract computes scores; root is published once</td></tr>
+<tr><td>Forged or edited certificate</td><td>Its proof no longer leads to the published root</td></tr>
+</table>
+<div class="notes"><b>What to say:</b> Use this as the summary of the security story. Each row maps to an earlier slide. If asked how you know these hold: the contract has 102 automated tests, including tests for these rejections, and the full flow was run end to end in a browser against a local chain.</div>
+<p class="pageno">12 / 14</p>
+</section>
+<section id="limits" class="dark">
+<p class="eyebrow">HONEST LIMITS</p>
+<h2>What DecExam does not solve</h2>
+<div class="cards">
+<div class="card"><h3>The author knows the paper</h3><p class="text">The creator wrote the questions and holds the key. The system stops leaks from servers and edits after the fact, not a creator who tells someone.</p></div>
+<div class="card"><h3>Who is at the keyboard</h3><p class="text">An exam code proves the code was used, not who typed it. In-person or proctored checks are still needed.</p></div>
+<div class="card"><h3>Answers are public data</h3><p class="text">Saved answers sit on a public chain during the exam, only lightly masked. A technical student could read them.</p></div>
+<div class="card"><h3>Not yet on a public network</h3><p class="text">It runs and is tested on a local chain. Deployment to the Avalanche Fuji testnet is the next step.</p></div>
+</div>
+<div class="notes"><b>What to say:</b> Say these before the audience asks. They show you understand the boundary of what a blockchain can prove. Possible future work: hiding answers until the exam ends by submitting a hash of each answer first, identity checks at login, and the Fuji then mainnet deployment.</div>
+<p class="pageno">13 / 14</p>
+</section>
+<section id="close" class="accent">
+<p class="eyebrow" style="color:#0F1B33">SUMMARY</p>
+<p class="statement">The paper, the answer key and the results are fixed by hashes on a public chain, so they can be checked instead of trusted.</p>
+<p class="lead">Solidity contract on Avalanche · React web app · SHA-256 commitments · AES-256-GCM paper encryption · Merkle-proof certificates</p>
+<div class="notes"><b>What to say:</b> Close by repeating the three guarantees: no early leak, no changed answer key, verifiable results. Then offer the live demo: create a test, register a student, sit the exam, finalize, and open the verified certificate.</div>
+<p class="pageno">14 / 14</p>
+</section>
+<script>
+const s=[...document.querySelectorAll('section')];
+function cur(){let b=0,d=1e9;s.forEach((e,i)=>{const t=Math.abs(e.getBoundingClientRect().top);if(t<d){d=t;b=i}});return b}
+document.addEventListener('keydown',e=>{
+ if(['ArrowRight','PageDown',' '].includes(e.key)){e.preventDefault();s[Math.min(cur()+1,s.length-1)].scrollIntoView({behavior:'smooth'})}
+ if(['ArrowLeft','PageUp'].includes(e.key)){e.preventDefault();s[Math.max(cur()-1,0)].scrollIntoView({behavior:'smooth'})}
+ if(e.key.toLowerCase()==='n')document.body.classList.toggle('hide-notes')
+});
+</script></body></html>

@@ -3,7 +3,8 @@ import { and, eq, inArray, or, ilike, lt, sql } from "drizzle-orm";
 import { db } from "../_db.js";
 import { students, creators, testUsage, testListings, ACCOUNT_ROLES, CREATOR_STATUSES, type AccountRole, type CreatorStatus } from "../../src/db/schema.js";
 import { encryptId, idLookupHash, decryptId } from "../_crypto.js";
-import { fetchCreatorTestStats, fetchTestSessionAuthority, findMissingSessions } from "../_solana.js";
+import { fetchCreatorTestStats, fetchTestSessionAuthority, findMissingSessions } from "../_evm.js";
+import { firstParam, parseSessionId, parseWallet, sameWallet } from "../_ids.js";
 import { FREE_MAX_TESTS, FREE_MAX_STUDENTS, mcqCountFitsTier, type Tier } from "../../src/pricingRules.js";
 import {
   clearStudentSession,
@@ -129,15 +130,29 @@ async function handleMe(req: VercelRequest, res: VercelResponse) {
 }
 
 async function handleWalletSession(req: VercelRequest, res: VercelResponse) {
-  const { pubkey, timestamp, signature } = (req.body ?? {}) as { pubkey?: string; timestamp?: number; signature?: string };
+  // `pubkey` is the wallet's `0x` address -- the field kept its name from
+  // the Solana client -- `timestamp` is milliseconds, and `signature` is
+  // the 65-byte `personal_sign` output as `0x` hex.
+  const { pubkey, timestamp, signature } = (req.body ?? {}) as { pubkey?: unknown; timestamp?: unknown; signature?: unknown };
   if (!pubkey || !timestamp || !signature) {
     res.status(400).json({ error: "pubkey, timestamp, and signature are required" });
+    return;
+  }
+  // Shape only. Whether the signature is *valid* is answered below with a
+  // 401; this just keeps a non-string out of code written for strings.
+  const wallet = parseWallet(pubkey);
+  if (typeof pubkey !== "string" || !wallet || typeof timestamp !== "number" || typeof signature !== "string") {
+    res.status(400).json({ error: "pubkey must be a 0x wallet address, timestamp a number, and signature a 0x hex string" });
     return;
   }
   // Verifies the signature AND burns the challenge, so a captured payload
   // cannot be replayed for the rest of its five-minute window. A teacher
   // session authorises the endpoint that decrypts student national ID
   // numbers, so "short-lived" was not a strong enough guarantee on its own.
+  //
+  // `pubkey` goes in exactly as received, not lowercased: the address is
+  // part of the text the wallet signed, so the message has to be rebuilt
+  // from the same spelling.
   const outcome = await consumeWalletChallenge(pubkey, timestamp, signature);
   if (outcome !== "ok") {
     // One message for both cases on purpose: telling a caller that their
@@ -145,14 +160,16 @@ async function handleWalletSession(req: VercelRequest, res: VercelResponse) {
     // captured payload, which is information worth withholding. The
     // distinction is kept server-side for diagnosis.
     if (outcome === "replayed") {
-      console.warn(`Rejected a replayed wallet challenge for ${pubkey} at ${timestamp}`);
+      console.warn(`Rejected a replayed wallet challenge for ${wallet} at ${timestamp}`);
     }
     res.status(401).json({ error: "signature verification failed" });
     return;
   }
 
-  setTeacherSession(res, pubkey);
-  res.status(200).json({ wallet: pubkey });
+  // From here on the wallet is its lowercase form -- in the session, in
+  // every row it goes on to write, and in this response.
+  setTeacherSession(res, wallet);
+  res.status(200).json({ wallet });
 
   // After the response: housekeeping must not add latency to a sign-in.
   void pruneExpiredWalletChallenges();
@@ -287,8 +304,8 @@ async function handleDeleteUser(req: VercelRequest, res: VercelResponse) {
  * above for folding this in rather than a new file. A test creator has no
  * email/password account at all (see the `creators` table's own doc
  * comment in db/schema.ts) -- its identity IS a wallet, proven here via
- * requireTeacherWallet (the same Sign-In-with-Solana session every other
- * teacher-only endpoint already requires), never a client-supplied pubkey.
+ * requireTeacherWallet (the same signed-wallet-challenge session every other
+ * teacher-only endpoint already requires), never a client-supplied address.
  */
 
 type CreatorRegisterBody = {
@@ -440,8 +457,6 @@ async function handleCreatorStatus(req: VercelRequest, res: VercelResponse) {
   res.status(200).json({ status: row.status, rejectionReason: row.rejectionReason, freeTestsUsed: row.freeTestsUsed, tier: row.tier });
 }
 
-const WALLET_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-
 /**
  * Public and unauthenticated on purpose: this is what puts a creator's
  * brand name/logo on ResultsPage's class result sheet and
@@ -465,9 +480,11 @@ const WALLET_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
  * polls (ResultsPage.tsx's useAutoRefresh).
  */
 async function handleCreatorBrand(req: VercelRequest, res: VercelResponse) {
-  const raw = req.query.wallet;
-  const wallet = Array.isArray(raw) ? raw[0] : raw;
-  if (!wallet || !WALLET_RE.test(wallet)) {
+  // Lowercased before the lookup: this is usually called with a session's
+  // on-chain authority, which arrives in its mixed-case checksummed form,
+  // while `creators.wallet` is stored lowercase.
+  const wallet = parseWallet(firstParam(req.query.wallet));
+  if (!wallet) {
     res.status(400).json({ error: "a valid wallet address is required" });
     return;
   }
@@ -642,8 +659,9 @@ async function creatorWalletOr404(res: VercelResponse, creatorId: string | undef
  * has no row for a student registered directly through RegisterStudents.tsx
  * (see the note in api/tests/[pda]/requests.ts), rollLabels has none for a
  * self-service registration, and certificates have no database
- * representation at all. fetchCreatorTestStats pays three
- * getProgramAccounts for the whole answer, cached per instance.
+ * representation at all. fetchCreatorTestStats reads them from the
+ * creator's own sessions (one batched `getSession` per test), cached per
+ * instance.
  *
  * A test can appear on chain but not in testUsage if recordTest failed
  * after initializeTestSession succeeded, so the two sources are merged
@@ -769,13 +787,13 @@ async function handleDeleteCreator(req: VercelRequest, res: VercelResponse) {
 
 /**
  * Removes bookkeeping rows for this creator's tests that no longer exist on
- * chain -- a test the creator closed via close_session, whose testUsage row
+ * chain -- a test the creator closed via closeSession, whose testUsage row
  * is written once and never edited, so it outlives the thing it describes.
  *
- * Only rows whose account the RPC positively confirms is gone are touched
- * (see findMissingSessions). "Absent from a scan" is not good enough when
- * the answer is used to delete: a filtered or truncated getProgramAccounts
- * would otherwise quietly prune live tests.
+ * Only rows whose session the contract positively reports as closed are
+ * touched (see findMissingSessions). "Does not exist" is not good enough
+ * when the answer is used to delete: a backend pointed at the wrong chain,
+ * or at a redeployed contract, would otherwise quietly prune live tests.
  *
  * This does NOT give a free-tier creator their quota back. That is
  * creators.freeTestsUsed, a lifetime counter incremented at record-test and
@@ -784,7 +802,7 @@ async function handleDeleteCreator(req: VercelRequest, res: VercelResponse) {
  * `maxStudents` for the free-tier student cap, which is meaningless for a
  * test nobody can join because it does not exist.
  *
- * testListings goes with it for the same PDAs. A listing pointing at a
+ * testListings goes with it for the same session ids. A listing pointing at a
  * closed test is worse than a stale usage row: it is publicly discoverable
  * and leads students to request a place on something that is not there.
  */
@@ -851,8 +869,13 @@ async function handleRecordTest(req: VercelRequest, res: VercelResponse) {
   const wallet = requireTeacherWallet(req);
   if (!wallet) return void res.status(401).json({ error: "not signed in as a teacher" });
 
-  const { testPda, mcqCount } = (req.body ?? {}) as { testPda?: string; mcqCount?: number };
-  if (!testPda || typeof testPda !== "string") return void res.status(400).json({ error: "testPda is required" });
+  const { testPda: rawTestPda, mcqCount } = (req.body ?? {}) as { testPda?: unknown; mcqCount?: number };
+  if (!rawTestPda) return void res.status(400).json({ error: "testPda is required" });
+  // `testPda` is the session id (the contract's bytes32) -- the name is a
+  // holdover. Lowercased here so the row this writes is found again by
+  // every other endpoint, whatever case their caller used.
+  const testPda = parseSessionId(rawTestPda);
+  if (!testPda) return void res.status(400).json({ error: "testPda must be a session id (0x + 64 hex characters)" });
   if (typeof mcqCount !== "number" || !Number.isInteger(mcqCount) || mcqCount < 1) {
     return void res.status(400).json({ error: "mcqCount must be a positive integer" });
   }
@@ -864,7 +887,7 @@ async function handleRecordTest(req: VercelRequest, res: VercelResponse) {
   }
 
   const onChainAuthority = await fetchTestSessionAuthority(testPda);
-  if (!onChainAuthority || onChainAuthority !== wallet) {
+  if (!sameWallet(onChainAuthority, wallet)) {
     return void res.status(403).json({ error: "this wallet is not the on-chain authority for that test" });
   }
 
@@ -919,13 +942,12 @@ async function handleRecordTest(req: VercelRequest, res: VercelResponse) {
  * mcqCount/maxStudents), and this is what RegisterStudents.tsx's
  * client-side cap guard fetches. Requiring requireTeacherWallet here
  * would make it the first-ever backend call (and first-ever wallet
- * signature prompt) on that page's direct-registration flow, which
+ * sign-in prompt) on that page's direct-registration flow, which
  * today makes zero /api/* calls at all -- a real regression for the
  * common case of a test that was never publicly listed.
  */
 async function handleTestUsage(req: VercelRequest, res: VercelResponse) {
-  const raw = req.query.testPda;
-  const testPda = Array.isArray(raw) ? raw[0] : raw;
+  const testPda = parseSessionId(firstParam(req.query.testPda));
   if (!testPda) return void res.status(400).json({ error: "testPda is required" });
 
   const [row] = await db().select().from(testUsage).where(eq(testUsage.testPda, testPda)).limit(1);

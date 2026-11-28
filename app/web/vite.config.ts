@@ -2,10 +2,11 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync } from "fs";
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
 import type { Plugin } from "vite";
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 import { nodePolyfills } from "vite-plugin-node-polyfills";
 import mkcert from "vite-plugin-mkcert";
+import { localApiPlugin } from "./devApi";
 
 /**
  * Dev-only shared blob store, backed by the filesystem on whatever machine
@@ -65,69 +66,33 @@ function storageMiddlewarePlugin(): Plugin {
   };
 }
 
-// @solana/web3.js and @coral-xyz/anchor assume a Node-like environment
-// (Buffer, process); nodePolyfills() shims that for the browser bundle.
+// nodePolyfills() shims Node's `Buffer` and `process` globals for the
+// browser bundle, for dependencies that assume a Node-like environment.
 //
 // mkcert() serves over HTTPS with a locally-trusted cert -- crypto.subtle is
 // only available in a secure context (HTTPS or localhost), and this app is
 // tested over LAN IP from a phone, which plain HTTP can't satisfy.
-/**
- * Fails a production build when the browser-facing fallback RPC URL looks
- * like a provider endpoint carrying a credential.
- *
- * Every `VITE_` variable is inlined into the public bundle, so putting a
- * keyed provider URL in `VITE_SOLANA_FALLBACK_RPC_URL` publishes that key
- * to anyone who reads the JS -- and the provider's own "allowed domains"
- * rule was measured here not to enforce (requests with a forged `Origin`,
- * and with none at all, were served), so nothing else was stopping it
- * being lifted and used elsewhere. The supported value is `/api/rpc`,
- * this app's own relay, which keeps the real URL in the server-only
- * `SOLANA_FALLBACK_RPC_URL`. See src/rpcConfig.ts's SECURITY note.
- *
- * A build-time check rather than a runtime one: by runtime the key is
- * already in the bundle, so the only useful place to refuse is before the
- * artifact exists. Dev is exempt -- a local build is not published, and
- * failing `npm run dev` over it would just teach people to unset the
- * guard.
- */
-function fallbackRpcGuardPlugin(): Plugin {
-  const SUSPICIOUS = [
-    /[?&](api[-_]?key|key|token|access[-_]?token)=/i,
-    /helius|quicknode|alchemy|ankr|triton|syndica|chainstack/i,
-  ];
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), "VITE_");
+  // The in-process backend (devApi.ts) belongs to the local Hardhat network
+  // only. Pointed at Fuji, the dev server has no backend, as before.
+  const localNetwork = (env.VITE_EVM_NETWORK ?? "localhost") === "localhost";
   return {
-    name: "decexam-fallback-rpc-guard",
-    apply: "build",
-    config(_config, { mode }) {
-      if (mode !== "production") return;
-      const value = (process.env.VITE_SOLANA_FALLBACK_RPC_URL ?? "").trim();
-      if (!value) return;
-      // A same-origin relay path is the supported configuration.
-      if (value.startsWith("/")) return;
-      const hit = SUSPICIOUS.find((re) => re.test(value));
-      if (hit) {
-        throw new Error(
-          "VITE_SOLANA_FALLBACK_RPC_URL looks like a keyed provider URL, and every VITE_ " +
-            "variable is inlined into the public bundle -- this would publish the credential.\n" +
-            "Set it to '/api/rpc' and put the provider URL in the server-only " +
-            "SOLANA_FALLBACK_RPC_URL instead (see src/rpcConfig.ts).\n" +
-            `Matched: ${hit}`
-        );
-      }
-    },
-  };
-}
-
-export default defineConfig({
   plugins: [
     react(),
     nodePolyfills({ globals: { Buffer: true, process: true } }),
-    mkcert(),
+    // HTTPS is for testing from a phone over the LAN. On the same machine
+    // `localhost` is already a secure context, and mkcert's first run stops
+    // on a Windows "trust this certificate?" dialog, so `npm run dev:http`
+    // (`vite --mode http`) skips it. `import.meta.env.DEV` is unaffected
+    // by the mode: it follows `vite` vs `vite build`.
+    ...(mode === "http" ? [] : [mkcert()]),
     storageMiddlewarePlugin(),
-    fallbackRpcGuardPlugin(),
+    localApiPlugin(localNetwork && env.VITE_LOCAL_API !== "off"),
   ],
   server: {
     port: 5173,
     host: true,
   },
+  };
 });

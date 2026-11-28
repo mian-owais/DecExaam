@@ -1,43 +1,31 @@
 import { useEffect, useState } from "react";
-import { useWallet } from "@solana/wallet-adapter-react";
-import { useWalletModal } from "@solana/wallet-adapter-react-ui";
 import Icon from "./Icon";
+import WalletConnectButton, { WalletChoices } from "./WalletConnectButton";
 import { useBalance } from "../hooks";
 import { useLog } from "../log";
-import { describeError } from "../solana";
-import { CLUSTER } from "../rpcConfig";
-
-const CLUSTER_LABEL: Record<string, string> = {
-  "mainnet-beta": "Solana Mainnet",
-  devnet: "Solana Devnet",
-  testnet: "Solana Testnet",
-  localnet: "Local Validator",
-};
-
-function shorten(address: string): string {
-  return `${address.slice(0, 4)}...${address.slice(-4)}`;
-}
+import { EVM_NETWORK, NATIVE_SYMBOL, describeError, formatAvax, shortenHex } from "../chain";
+import { useWallet } from "../evm/wallet";
 
 /**
- * Replaces wallet-adapter-react-ui's own WalletMultiButton in the topbar
- * specifically -- every other page that still renders WalletMultiButton
- * directly (CreatorLogin.tsx, CreatorHome.tsx, CreatorDashboard.tsx,
- * App.tsx) is untouched, and the "choose a wallet" step itself is still
- * that same library flow (useWalletModal below), so the actual
- * connect/adapter-selection logic never changes. Once connected, this
- * renders its own trigger + dropdown instead of the library's, so
- * identity, balance, network and actions read as one unit instead of the
- * two separately-styled chips this replaces (WalletMultiButton +
- * WalletCard.tsx, now retired).
+ * The topbar's wallet control. Disconnected, it is WalletConnectButton
+ * (the same control every "connect your wallet" gate renders, so the
+ * choice of wallet is made in one place). Once connected it renders its
+ * own trigger + dropdown, so identity, balance, network and actions read
+ * as one unit.
+ *
+ * On a local Hardhat node the dropdown also lists the dev accounts, so a
+ * developer can switch between "the teacher" and "a co-signer" without
+ * leaving the page. That section does not exist on any other network:
+ * `devAccounts` is empty there.
  */
 export default function WalletControl() {
-  const { publicKey, connected, connecting, wallet, disconnect } = useWallet();
-  const { setVisible } = useWalletModal();
-  const balance = useBalance(publicKey);
+  const { address, connected, kind, devIndex, devAccounts, disconnect } = useWallet();
+  const balance = useBalance(address);
   const { log } = useLog();
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
 
+  // Close on Escape, same convention as the app's other overlays (Modal.tsx).
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -47,30 +35,17 @@ export default function WalletControl() {
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [open]);
 
-  // A disconnect can also happen from outside this component (e.g. the
-  // wallet extension itself) -- the menu offering "Disconnect Wallet"
-  // again on a wallet that's already gone would be a confusing dead end.
+  // A wallet that disconnects out from under an open panel (e.g. the
+  // extension locked itself) shouldn't leave a stale dropdown behind.
   useEffect(() => {
     if (!connected) setOpen(false);
   }, [connected]);
 
-  if (!connected || !publicKey) {
-    return (
-      <button
-        type="button"
-        className="wallet-control-connect"
-        onClick={() => setVisible(true)}
-        disabled={connecting}
-      >
-        <Icon name="wallet" size={16} />
-        {connecting ? "Connecting..." : "Connect Wallet"}
-      </button>
-    );
-  }
+  if (!connected || !address) return <WalletConnectButton align="end" />;
 
-  const address = publicKey.toBase58();
-  const networkLabel = CLUSTER_LABEL[CLUSTER] ?? CLUSTER;
-  const balanceLabel = balance === null ? "..." : (balance / 1e9).toFixed(3);
+  const networkLabel = EVM_NETWORK.label;
+  const balanceLabel = balance === null ? "..." : formatAvax(balance, 3);
+  const walletLabel = kind === "dev" ? `Dev account #${devIndex}` : "Browser wallet";
 
   const handleCopy = async () => {
     try {
@@ -99,23 +74,19 @@ export default function WalletControl() {
         onClick={() => setOpen((o) => !o)}
         aria-haspopup="true"
         aria-expanded={open}
-        aria-label={`Wallet ${shorten(address)}, ${
-          balance === null ? "balance loading" : `${balanceLabel} SOL`
+        aria-label={`Wallet ${shortenHex(address)}, ${
+          balance === null ? "balance loading" : `${balanceLabel} ${NATIVE_SYMBOL}`
         } -- open wallet menu`}
         title={`${address}\n${networkLabel}`}
       >
-        {wallet?.adapter.icon ? (
-          <img src={wallet.adapter.icon} alt="" className="wallet-control-icon" width={16} height={16} />
-        ) : (
-          <Icon name="wallet" size={16} />
-        )}
-        <span className="mono wallet-control-address">{shorten(address)}</span>
+        <Icon name={kind === "dev" ? "zap" : "wallet"} size={16} />
+        <span className="mono wallet-control-address">{shortenHex(address)}</span>
         <span className="wallet-control-divider" aria-hidden="true" />
-        <Icon name="solana" size={13} className="wallet-control-sol-icon" />
-        <span className="wallet-control-balance">{balanceLabel} SOL</span>
+        <span className="wallet-control-balance">
+          {balanceLabel} {NATIVE_SYMBOL}
+        </span>
         <Icon name="chevron" size={13} className="wallet-control-chevron" />
       </button>
-
       {open && (
         <>
           <div className="wallet-control-backdrop" onClick={() => setOpen(false)} />
@@ -125,22 +96,32 @@ export default function WalletControl() {
               <span className="mono wallet-control-full-address">{address}</span>
             </div>
             <div className="wallet-control-panel-row">
+              <span className="wallet-control-panel-label">Wallet</span>
+              <span className="wallet-control-network">
+                <Icon name={kind === "dev" ? "zap" : "wallet"} size={13} /> {walletLabel}
+              </span>
+            </div>
+            <div className="wallet-control-panel-row">
               <span className="wallet-control-panel-label">Network</span>
               <span className="wallet-control-network">
                 <Icon name="globe" size={13} /> {networkLabel}
               </span>
             </div>
-            {/* Repeats the trigger's own balance -- the trigger hides its
-                balance at narrow widths (see .wallet-control-balance's
-                mobile rule in App.css) to keep the compact header from
-                overflowing, so this is where that figure stays reachable
-                on a phone. */}
+            {/* Repeated here, not just in the trigger above: the trigger
+                hides its balance below 640px to save room (see App.css),
+                so this is the only place it's reachable on a phone. */}
             <div className="wallet-control-panel-row">
               <span className="wallet-control-panel-label">Balance</span>
               <span className="wallet-control-network">
-                <Icon name="solana" size={13} /> {balanceLabel} SOL
+                {balanceLabel} {NATIVE_SYMBOL}
               </span>
             </div>
+            {devAccounts.length > 0 && (
+              <>
+                <span className="wallet-control-panel-label">Switch account (local node only)</span>
+                <WalletChoices onPicked={() => setOpen(false)} />
+              </>
+            )}
             <div className="wallet-control-panel-actions">
               <button type="button" role="menuitem" onClick={handleCopy}>
                 <Icon name="copy" size={15} /> {copied ? "Copied" : "Copy Address"}

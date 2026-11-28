@@ -1,9 +1,6 @@
-import type { PublicKey } from "@solana/web3.js";
 import Badge from "./Badge";
-
-function shorten(base58: string): string {
-  return `${base58.slice(0, 4)}...${base58.slice(-4)}`;
-}
+import { shortenHex } from "../chain";
+import { sameAddress } from "../sessionShape";
 
 /**
  * Per-signer approve/pending breakdown -- `session.signers` was already
@@ -16,13 +13,13 @@ export default function ApprovalProgress({
   signers,
   approvals,
   threshold,
-  connectedPubkey,
+  connectedAddress,
 }: {
   label: string;
-  signers: PublicKey[];
-  approvals: PublicKey[];
+  signers: string[];
+  approvals: string[];
   threshold: number;
-  connectedPubkey: PublicKey | null;
+  connectedAddress: string | null;
 }) {
   return (
     <div className="approval-progress">
@@ -34,12 +31,12 @@ export default function ApprovalProgress({
       </div>
       <ul className="approval-list">
         {signers.map((signer) => {
-          const approved = approvals.some((a) => a.equals(signer));
-          const isYou = connectedPubkey ? signer.equals(connectedPubkey) : false;
+          const approved = approvals.some((a) => sameAddress(a, signer));
+          const isYou = sameAddress(signer, connectedAddress);
           return (
-            <li key={signer.toBase58()} className="approval-row">
-              <span className="mono">
-                {shorten(signer.toBase58())}
+            <li key={signer.toLowerCase()} className="approval-row">
+              <span className="mono" title={signer}>
+                {shortenHex(signer, 6, 4)}
                 {isYou && <span className="approval-you"> (you)</span>}
               </span>
               <Badge tone={approved ? "success" : "neutral"}>{approved ? "Approved" : "Pending"}</Badge>

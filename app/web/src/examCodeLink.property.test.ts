@@ -18,14 +18,14 @@ import {
 import { formatExamCode, generateExamCode } from "./examCode.ts";
 
 const ORIGIN = "https://decexam.example";
-const SESSION = "7MQUHeF2cPtR4t2KTvS84K4CHYKghH9fkaRcetU4WVwW";
+const SESSION = `0x${"7a".repeat(32)}`;
 
 test("round-trips session, roll and code", () => {
   fc.assert(
     fc.property(fc.integer({ min: 1, max: 9999 }), (roll) => {
       const code = generateExamCode();
       const parsed = parseExamCodeLink(buildExamCodeUrl(ORIGIN, SESSION, String(roll), code));
-      assert.deepEqual(parsed, { sessionPda: SESSION, roll: String(roll), code });
+      assert.deepEqual(parsed, { sessionId: SESSION, roll: String(roll), code });
     })
   );
 });
@@ -35,6 +35,13 @@ test("round-trips session, roll and code", () => {
  * query string it would be sent to the server, logged, and leaked via
  * Referer -- so this asserts where it is, not merely that it round-trips.
  */
+test("a session id parses in any case and comes back lowercase", () => {
+  const code = generateExamCode();
+  const upper = `0x${SESSION.slice(2).toUpperCase()}`;
+  const parsed = parseExamCodeLink(buildExamCodeUrl(ORIGIN, upper, "4", code));
+  assert.equal(parsed?.sessionId, SESSION, "the stores and the contract key on the lowercase form");
+});
+
 test("the code is in the fragment and never in the query", () => {
   const code = generateExamCode();
   const url = new URL(buildExamCodeUrl(ORIGIN, SESSION, "12", code));
@@ -85,6 +92,10 @@ test("anything that is not one of our links is null, never a guess", () => {
     `${ORIGIN}/session/${SESSION}/take#c=0123456789ABCDEF`, // no roll
     `${ORIGIN}/take?roll=1#c=0123456789ABCDEF`, // no session
     `${ORIGIN}/session//take?roll=1#c=0123456789ABCDEF`, // empty session
+    `${ORIGIN}/session/7MQUHeF2cPtR4t2KTvS84K4CHYKghH9fkaRcetU4WVwW/take?roll=1#c=0123456789ABCDEF`, // a Solana address
+    `${ORIGIN}/session/${SESSION.slice(0, -2)}/take?roll=1#c=0123456789ABCDEF`, // 31 bytes
+    `${ORIGIN}/session/${SESSION}ab/take?roll=1#c=0123456789ABCDEF`, // 33 bytes
+    `${ORIGIN}/session/${SESSION.slice(2)}/take?roll=1#c=0123456789ABCDEF`, // no 0x
     `${ORIGIN}/session/${SESSION}/take?roll=1#c=TOOSHORT`, // malformed code
   ]) {
     assert.equal(parseExamCodeLink(bad), null, JSON.stringify(bad));

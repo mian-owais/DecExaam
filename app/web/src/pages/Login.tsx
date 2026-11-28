@@ -110,7 +110,7 @@ const TRUST_ROWS: { label: string; traditional: string; decexam: string }[] = [
   {
     label: "Scoring",
     traditional: "Trust the organization's software.",
-    decexam: "Deterministic, public program logic — same rules, every candidate.",
+    decexam: "Deterministic, public contract logic — same rules, every candidate.",
   },
   {
     label: "Results",
@@ -120,7 +120,7 @@ const TRUST_ROWS: { label: string; traditional: string; decexam: string }[] = [
   {
     label: "Certificate",
     traditional: "Trust the organization's verification portal.",
-    decexam: "Verified by fetching the on-chain account directly.",
+    decexam: "Verified by reading the on-chain record directly.",
   },
 ];
 
@@ -133,7 +133,7 @@ const FLOW_STEPS: Blurb[] = [
   {
     icon: "users",
     title: "Register",
-    body: "Students get a roll number — their only credential. No wallet, no password, no signup friction; a whole class can be registered in one batched approval.",
+    body: "Students get a roll number — their only credential. No wallet, no password, no signup friction; a whole class can be registered in a few batched transactions.",
   },
   {
     icon: "unlock",
@@ -459,7 +459,7 @@ export default function Login() {
       <div className="landing-body">
       <div className="landing-meta-strip">
         <span className="landing-meta-strip-sentence">Vol. 01 — on-chain examinations</span>
-        <span className="landing-meta-strip-sentence">Solana · tamper-evident · verifiable</span>
+        <span className="landing-meta-strip-sentence">Avalanche · tamper-evident · verifiable</span>
       </div>
 
       <header className="landing-hero">
@@ -483,7 +483,7 @@ export default function Login() {
               <p className="landing-eyebrow landing-eyebrow-sentence">Examinations, without the trusted centralized testing agency</p>
               <p className="landing-sub" style={{ marginBottom: "24px" }}>
                 Every question paper, answer key, score, and certificate — proven, not promised. DecExam commits
-                each one on Solana and makes it independently verifiable, without ever requiring students to know
+                each one on Avalanche and makes it independently verifiable, without ever requiring students to know
                 that.
               </p>
               <div className="landing-hero-highlights">
@@ -817,7 +817,7 @@ export default function Login() {
         </Reveal>
       </div>
 
-      <p className="landing-footer">DecExam — a reference implementation of decentralized exam infrastructure on Solana.</p>
+      <p className="landing-footer">DecExam — a reference implementation of decentralized exam infrastructure on Avalanche.</p>
       </div>
     </div>
   );

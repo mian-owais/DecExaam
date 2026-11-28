@@ -2,26 +2,28 @@
 
 interface ImportMetaEnv {
   /**
-   * The Solana JSON-RPC endpoint the whole app talks to. Devnet's free
-   * public endpoint when unset. See src/rpcConfig.ts.
+   * Which chain this build talks to: "localhost" (a local Hardhat node,
+   * the default) or "fuji" (Avalanche Fuji, chain id 43113). The contract
+   * address is not configured here; it comes from the deployments file the
+   * deploy script writes. See src/evm/config.ts.
    */
-  readonly VITE_SOLANA_RPC_URL?: string;
-  /** "finalized" (default) or "confirmed". Only set this on a cluster where Alpenglow is not yet active. See rpcConfig.ts. */
-  readonly VITE_SOLANA_COMMITMENT?: string;
-  /** A second RPC endpoint, used only when VITE_SOLANA_RPC_URL rate-limits or errors. Set to `/api/rpc` to keep the provider key server-side. See rpcFailover.ts. */
-  readonly VITE_SOLANA_FALLBACK_RPC_URL?: string;
-  /** Optional pub/sub WebSocket endpoint; derived from the RPC URL when unset. */
-  readonly VITE_SOLANA_WS_URL?: string;
-  /** Optional explicit cluster, for a provider URL whose hostname doesn't name one. */
-  readonly VITE_SOLANA_CLUSTER?: "mainnet-beta" | "mainnet" | "devnet" | "testnet" | "localnet";
-
-  /** @deprecated Previous name for VITE_SOLANA_RPC_URL; still read so existing deployments keep working. */
-  readonly VITE_RPC_ENDPOINT?: string;
-  /** @deprecated Previous name for VITE_SOLANA_WS_URL. */
-  readonly VITE_WS_ENDPOINT?: string;
+  readonly VITE_EVM_NETWORK?: "localhost" | "fuji";
+  /**
+   * Overrides the network's public JSON-RPC endpoint, e.g. with a
+   * provider URL. Inlined into the public bundle like every `VITE_`
+   * variable, so it must not carry a secret key.
+   */
+  readonly VITE_EVM_RPC_URL?: string;
 }
 
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
 
+/** An injected EIP-1193 wallet (MetaMask, Core, ...), if the browser has one. */
+interface Window {
+  ethereum?: import("ethers").Eip1193Provider & {
+    on?(event: string, listener: (...args: never[]) => void): void;
+    removeListener?(event: string, listener: (...args: never[]) => void): void;
+  };
+}

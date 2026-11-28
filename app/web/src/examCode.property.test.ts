@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fc from "fast-check";
-import { Keypair, PublicKey } from "@solana/web3.js";
+import { Wallet } from "ethers";
 import {
   EXAM_CODE_LENGTH,
   formatExamCode,
@@ -21,10 +21,10 @@ import {
   isValidExamCode,
   normalizeExamCode,
 } from "./examCode.ts";
-import { deriveStudentKeypair } from "./studentKeypair.ts";
+import { deriveStudentWallet } from "./evm/studentWallet.ts";
 
-const SESSION = new PublicKey("7MQUHeF2cPtR4t2KTvS84K4CHYKghH9fkaRcetU4WVwW");
-const OTHER_SESSION = new PublicKey("6AcZSp7eKWx7hB8QwTpM1MpzCutxq3qwFvkV8JKex6f8");
+const SESSION = `0x${"7a".repeat(32)}`;
+const OTHER_SESSION = `0x${"6c".repeat(32)}`;
 
 /* ---------------------------------------------------------------- */
 /* format                                                           */
@@ -110,23 +110,23 @@ test("formatExamCode groups in fours", () => {
 
 test("derivation is deterministic for the same (session, roll, code)", async () => {
   const code = generateExamCode();
-  const a = await deriveStudentKeypair(SESSION, 7, code);
-  const b = await deriveStudentKeypair(SESSION, 7, code);
-  assert.equal(a.publicKey.toBase58(), b.publicKey.toBase58());
+  const a = await deriveStudentWallet(SESSION, 7, code);
+  const b = await deriveStudentWallet(SESSION, 7, code);
+  assert.equal(a.address, b.address);
 });
 
 test("every input is bound into the key", async () => {
   const code = generateExamCode();
-  const base = await deriveStudentKeypair(SESSION, 7, code);
+  const base = await deriveStudentWallet(SESSION, 7, code);
 
-  const otherRoll = await deriveStudentKeypair(SESSION, 8, code);
-  assert.notEqual(base.publicKey.toBase58(), otherRoll.publicKey.toBase58(), "roll number");
+  const otherRoll = await deriveStudentWallet(SESSION, 8, code);
+  assert.notEqual(base.address, otherRoll.address, "roll number");
 
-  const otherSession = await deriveStudentKeypair(OTHER_SESSION, 7, code);
-  assert.notEqual(base.publicKey.toBase58(), otherSession.publicKey.toBase58(), "session");
+  const otherSession = await deriveStudentWallet(OTHER_SESSION, 7, code);
+  assert.notEqual(base.address, otherSession.address, "session");
 
-  const otherCode = await deriveStudentKeypair(SESSION, 7, generateExamCode());
-  assert.notEqual(base.publicKey.toBase58(), otherCode.publicKey.toBase58(), "code");
+  const otherCode = await deriveStudentWallet(SESSION, 7, generateExamCode());
+  assert.notEqual(base.address, otherCode.address, "code");
 });
 
 /**
@@ -136,35 +136,35 @@ test("every input is bound into the key", async () => {
  */
 test("the public inputs alone no longer derive the student's wallet", async () => {
   const code = generateExamCode();
-  const real = await deriveStudentKeypair(SESSION, 7, code);
+  const real = await deriveStudentWallet(SESSION, 7, code);
 
   // What an attacker can compute from public data: the old
   // sha256(session || u32le(roll)) derivation, written out here because the
   // app no longer contains it.
   const roll = Buffer.alloc(4);
   roll.writeUInt32LE(7, 0);
-  const legacy = Keypair.fromSeed(
-    new Uint8Array(createHash("sha256").update(Buffer.concat([SESSION.toBuffer(), roll])).digest())
+  const legacy = new Wallet(
+    `0x${createHash("sha256").update(Buffer.concat([Buffer.from(SESSION.slice(2), "hex"), roll])).digest("hex")}`
   );
-  assert.notEqual(real.publicKey.toBase58(), legacy.publicKey.toBase58());
+  assert.notEqual(real.address, legacy.address);
 
   // And guessing the code gets them a wallet that owns nothing.
   for (let i = 0; i < 5; i++) {
-    const guess = await deriveStudentKeypair(SESSION, 7, generateExamCode());
-    assert.notEqual(real.publicKey.toBase58(), guess.publicKey.toBase58());
+    const guess = await deriveStudentWallet(SESSION, 7, generateExamCode());
+    assert.notEqual(real.address, guess.address);
   }
 });
 
 test("a code leaked from one exam does not open another", async () => {
   const code = generateExamCode();
-  const here = await deriveStudentKeypair(SESSION, 7, code);
-  const there = await deriveStudentKeypair(OTHER_SESSION, 7, code);
-  assert.notEqual(here.publicKey.toBase58(), there.publicKey.toBase58());
+  const here = await deriveStudentWallet(SESSION, 7, code);
+  const there = await deriveStudentWallet(OTHER_SESSION, 7, code);
+  assert.notEqual(here.address, there.address);
 });
 
 test("the derivation accepts the code as a student would type it", async () => {
   const code = generateExamCode();
-  const canonical = await deriveStudentKeypair(SESSION, 7, code);
+  const canonical = await deriveStudentWallet(SESSION, 7, code);
 
   for (const variant of [
     formatExamCode(code),
@@ -172,7 +172,7 @@ test("the derivation accepts the code as a student would type it", async () => {
     ` ${formatExamCode(code)} `,
     formatExamCode(code).replace(/-/g, " "),
   ]) {
-    const derived = await deriveStudentKeypair(SESSION, 7, variant);
-    assert.equal(derived.publicKey.toBase58(), canonical.publicKey.toBase58(), variant);
+    const derived = await deriveStudentWallet(SESSION, 7, variant);
+    assert.equal(derived.address, canonical.address, variant);
   }
 });

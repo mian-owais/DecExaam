@@ -1,29 +1,37 @@
 import Modal from "./Modal";
 import Icon from "./Icon";
-import { explorerUrl } from "../solana";
+import { explorerUrl, shortenHex } from "../chain";
 
 export type TxPhase =
   | { kind: "awaiting-wallet" }
-  | { kind: "success"; signatures: string[]; message: string }
-  | { kind: "info"; message: string; signatures?: string[] }
+  | { kind: "success"; txHashes: string[]; message: string }
+  | { kind: "info"; message: string; txHashes?: string[] }
   | { kind: "error"; message: string };
 
-function shortenSig(sig: string): string {
-  return `${sig.slice(0, 8)}...${sig.slice(-8)}`;
-}
-
-function SignatureList({ signatures }: { signatures: string[] }) {
-  if (signatures.length === 0) return null;
+/**
+ * The transactions an action sent, each linked to the block explorer
+ * where the network has one. A local node has none, so there the hash is
+ * shown on its own rather than behind a dead link.
+ */
+function TxHashList({ txHashes }: { txHashes: string[] }) {
+  if (txHashes.length === 0) return null;
   return (
     <ul className="modal-sig-list">
-      {signatures.map((sig) => (
-        <li key={sig}>
-          <span className="mono">{shortenSig(sig)}</span>
-          <a href={explorerUrl(sig)} target="_blank" rel="noreferrer">
-            View on Explorer
-          </a>
-        </li>
-      ))}
+      {txHashes.map((hash) => {
+        const url = explorerUrl(hash);
+        return (
+          <li key={hash}>
+            <span className="mono" title={hash}>
+              {shortenHex(hash, 10, 8)}
+            </span>
+            {url && (
+              <a href={url} target="_blank" rel="noreferrer">
+                View on Explorer
+              </a>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -73,7 +81,7 @@ export default function TransactionModal({
           <p>{phase.message}</p>
         </div>
       )}
-      {phase?.kind === "success" && <SignatureList signatures={phase.signatures} />}
+      {phase?.kind === "success" && <TxHashList txHashes={phase.txHashes} />}
 
       {phase?.kind === "info" && (
         <div className="modal-status modal-status-info">
@@ -81,7 +89,7 @@ export default function TransactionModal({
           <p>{phase.message}</p>
         </div>
       )}
-      {phase?.kind === "info" && phase.signatures && <SignatureList signatures={phase.signatures} />}
+      {phase?.kind === "info" && phase.txHashes && <TxHashList txHashes={phase.txHashes} />}
 
       {phase?.kind === "error" && (
         <div className="modal-status modal-status-error">

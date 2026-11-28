@@ -6,14 +6,14 @@ import { requireStudent, requireTeacherWallet } from "../../_auth.js";
 import { decryptId, idLookupHash } from "../../_crypto.js";
 import { maskId } from "../../../src/idMask.js";
 import { normalizeId, type IdType } from "../../../src/idFormat.js";
-import { fetchTestSessionStartTime } from "../../_solana.js";
+import { fetchTestSessionStartTime } from "../../_evm.js";
+import { firstParam, parseSessionId, sameWallet } from "../../_ids.js";
 
 const PAGE_SIZE = 20;
 
+/** The session id from the `[pda]` path segment, lowercased (see api/tests/[pda]/meta.ts). */
 function pdaFromReq(req: VercelRequest): string | null {
-  const raw = req.query.pda;
-  const pda = Array.isArray(raw) ? raw[0] : raw;
-  return pda || null;
+  return parseSessionId(firstParam(req.query.pda));
 }
 
 function oneOf<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
@@ -26,7 +26,7 @@ async function handleGet(req: VercelRequest, res: VercelResponse, pda: string) {
 
   const database = db();
   const [listing] = await database.select().from(testListings).where(eq(testListings.testPda, pda)).limit(1);
-  if (!listing || listing.createdByWallet !== wallet) {
+  if (!listing || !sameWallet(listing.createdByWallet, wallet)) {
     res.status(403).json({ error: "you are not the creator of this test" });
     return;
   }
@@ -125,11 +125,12 @@ async function handlePost(req: VercelRequest, res: VercelResponse, pda: string) 
   // check above already has (this counts joinRequests rows, not the
   // on-chain roster -- a creator registering students directly via
   // RegisterStudents.tsx never touches this table at all, so the two
-  // counts can diverge). A true on-chain scan is technically possible
-  // (see api/_solana.ts's fetchNextRollNumber) but sized for a handful of
-  // teacher-initiated reads per exam, not one scan per prospective
-  // student on a popular listed test -- this endpoint fires once per join
-  // request, so it stays DB-only, same tradeoff already accepted here.
+  // counts can diverge). A true on-chain count is technically possible
+  // (see api/_evm.ts's fetchNextRollNumber) but that path is sized for a
+  // handful of teacher-initiated reads per exam, not one read per
+  // prospective student on a popular listed test -- this endpoint fires
+  // once per join request, so it stays DB-only, same tradeoff already
+  // accepted here.
   const [usage] = await database.select({ maxStudents: testUsage.maxStudents }).from(testUsage).where(eq(testUsage.testPda, pda)).limit(1);
   if (usage?.maxStudents !== undefined && usage?.maxStudents !== null) {
     const [{ count }] = await database
@@ -164,7 +165,7 @@ async function handlePost(req: VercelRequest, res: VercelResponse, pda: string) 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   const pda = pdaFromReq(req);
   if (!pda) {
-    res.status(400).json({ error: "missing test pda" });
+    res.status(400).json({ error: "missing or invalid test id" });
     return;
   }
   if (req.method === "GET") return handleGet(req, res, pda);

@@ -18,20 +18,20 @@ type Step = { icon: IconName; title: string; body: string };
 const CREATOR_STEPS: Step[] = [
   {
     icon: "wallet",
-    title: "1. Set up a Solana wallet",
+    title: "1. Set up an Avalanche wallet",
     body:
-      "Desktop: install the Phantom browser extension from phantom.app, then create or import a wallet and switch its network to Devnet. Mobile: install the Phantom app from your app store, then open DecExam's link from inside Phantom's own built-in browser (tap the compass icon in the app) -- a regular mobile browser tab can't talk to a wallet app directly. Either way, fund the wallet with devnet SOL (a \"Get devnet SOL\" link appears in the sidebar once connected).",
+      "Desktop: install the MetaMask (metamask.io) or Core (core.app) browser extension, then create or import a wallet. Mobile: install the MetaMask or Core app from your app store, then open DecExam's link from inside the wallet app's own built-in browser -- a regular mobile browser tab can't talk to a wallet app directly. Either way you don't have to pick the network by hand: connecting switches the wallet to Avalanche's Fuji testnet, adding it first if the wallet has never seen it. Fund the wallet with test AVAX to pay for gas (a \"Get test AVAX\" link appears in the sidebar once connected).",
   },
   {
     icon: "unlock",
     title: "2. Connect your wallet",
-    body: "Choose \"Test Creator\" and click \"Select Wallet\" -- approve the connection in Phantom. Your connected wallet becomes the authority on every test you create.",
+    body: "Choose \"Test Creator\" and click \"Connect Wallet\" -- approve the connection in MetaMask or Core. Your connected wallet becomes the authority on every test you create, and pays the gas for it.",
   },
   {
     icon: "plus",
     title: "3. Create a test",
     body:
-      "Give it a name, paste the pubkey(s) of everyone who needs to sign off on unlocking it (or add your own wallet as one), set how many of them must approve (the threshold), then pick a scheduled start time and duration.",
+      "Give it a name, paste the wallet address(es) of everyone who needs to sign off on unlocking it (or add your own wallet as one), set how many of them must approve (the threshold), then pick a scheduled start time and duration.",
   },
   {
     icon: "edit",
@@ -42,19 +42,19 @@ const CREATOR_STEPS: Step[] = [
   {
     icon: "check",
     title: "5. Initialize the test",
-    body: "This encrypts and uploads the question paper, commits the answer key's hash on-chain, and creates the test -- all in one signature.",
+    body: "This encrypts and uploads the question paper, commits the answer key's hash on-chain, and creates the test -- all in one transaction, with one wallet approval.",
   },
   {
     icon: "users",
     title: "6. Register students",
     body:
-      "Paste names and roll numbers directly or upload a CSV -- hundreds at once. The page shows the total SOL needed before you commit, and the whole roster goes through in a single wallet approval no matter how many transactions it takes. Registering also funds each student's exam wallet from your own, so students taking the test never need a wallet of their own.",
+      "Paste names and roll numbers directly or upload a CSV -- hundreds at once. The page shows the total AVAX needed before you commit. A class goes through 30 students per transaction, with one wallet approval for each transaction. Registering also funds each student's exam wallet from your own with the gas they need, so students taking the test never need a wallet of their own; whatever a student doesn't use is sent back to your wallet when they submit.",
   },
   {
     icon: "shield",
     title: "7. If a batch doesn't finish",
     body:
-      "Clicking Register again is always safe: anyone already registered is skipped rather than added twice. Students who didn't make it stay in the list so you can retry just those, and if you close the tab mid-batch the page offers to resume the remainder. The very first large batch from a new wallet asks for one extra one-time approval to set up reusable accounts that keep every later batch to a single prompt. Note that registration closes for good once a test has ended.",
+      "Clicking Register again is always safe: anyone already registered is skipped rather than added twice. Students who didn't make it stay in the list so you can retry just those, and if you close the tab mid-batch the page offers to resume the remainder. Note that registration closes for good once a test has ended.",
   },
   {
     icon: "layers",
@@ -133,7 +133,7 @@ const TAKER_STEPS: Step[] = [
   },
 ];
 
-// Real screenshots of the live app, captured against a real devnet session --
+// Real screenshots of the live app, captured against a real test-network session --
 // not mockups. Each caption describes what's actually on screen.
 const CREATOR_FLOW: FlowStep[] = [
   {
@@ -257,7 +257,7 @@ export default function Guide() {
         </div>
       </div>
 
-      <p className="landing-footer">DecExam — a reference implementation of decentralized exam infrastructure on Solana.</p>
+      <p className="landing-footer">DecExam — a reference implementation of decentralized exam infrastructure on Avalanche.</p>
     </div>
   );
 }

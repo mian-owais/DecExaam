@@ -1,316 +1,230 @@
-import type { Program } from "@coral-xyz/anchor";
-import { PublicKey, SystemProgram, type Connection, type TransactionInstruction } from "@solana/web3.js";
-import type { Decexam } from "./idl/decexam";
-import { decodeSubmission, SUBMISSION_SESSION_OFFSET, submissionMemcmp } from "./accountDecode";
-
 /**
- * Instruction builders and reads for the v2 lifecycle, kept free of React
- * and of anything that reads `import.meta.env`.
+ * The contract's lifecycle calls, as values that can be collected and
+ * sent together.
  *
- * ## Why this is its own module
+ * On Solana this file built `TransactionInstruction`s, and a page pushed
+ * several into one transaction (unlock + reveal the paper key; end +
+ * approve + reveal the answer key). An EVM transaction carries one call,
+ * so the same grouping goes through the contract's `multicall`, which
+ * runs a list of calls atomically as the caller. A page still writes
  *
- * The dashboard and `scripts/verifyLifecycle.ts` must exercise the
- * *same* account shapes. v2's instructions are fussier than v1's -- some
- * seeds are self-referential in the IDL so Anchor's resolver gives up on
- * them, `score_submission` carries event-CPI accounts, and `payer` is a
- * signer distinct from `authority` -- and a script that built its own
- * instructions would prove something other than what the UI sends. Sharing
- * the builders is what makes a green devnet run mean the page works.
+ *   const calls = [];
+ *   if (!session.isUnlocked) calls.push(unlockSession(sessionId));
+ *   if (paperKey) calls.push(revealContentKey(sessionId, paperKey));
+ *   const receipt = await sendTx(() => sendCalls(examFor(signer), calls));
  *
- * It cannot import solana.ts for the same reason studentKeypair.ts and
- * accountDecode.ts cannot: that module reaches rpcConfig.ts, which reads
- * `import.meta.env` and only runs under Vite. PDAs are therefore derived
- * from `program.programId` here.
- */
-
-type P = Program<Decexam>;
-
-const u32le = (n: number) => {
-  const b = Buffer.alloc(4);
-  b.writeUInt32LE(n);
-  return b;
-};
-
-export const rosterPdaOf = (program: P, session: PublicKey, roll: number) =>
-  PublicKey.findProgramAddressSync([Buffer.from("roster"), session.toBuffer(), u32le(roll)], program.programId)[0];
-
-export const submissionPdaOf = (program: P, session: PublicKey, candidate: PublicKey) =>
-  PublicKey.findProgramAddressSync(
-    [Buffer.from("submission"), session.toBuffer(), candidate.toBuffer()],
-    program.programId
-  )[0];
-
-export const resultsPdaOf = (program: P, session: PublicKey) =>
-  PublicKey.findProgramAddressSync([Buffer.from("results"), session.toBuffer()], program.programId)[0];
-
-/* ------------------------------------------------------------------ */
-/* Drafts: removing students and closing the session                   */
-/* ------------------------------------------------------------------ */
-
-/**
- * Removes one registration and its pre-created submission, refunding both
- * to `rentPayer`. Only valid while the session is still `Created`.
+ * and gets one wallet approval and all-or-nothing execution, as before.
  *
- * `submission` is passed explicitly: its seed is `submission.candidate`,
- * which references the very account being resolved, so Anchor's resolution
- * quietly gives up.
+ * The builders take only what the contract needs. Every account the
+ * Anchor versions threaded through (authority, rent payer, registration
+ * and submission PDAs, the accumulator) is gone: the contract finds its
+ * own storage, and `msg.sender` is the only identity there is.
+ *
+ * The batch senders at the bottom (`scoreSubmissions`, `closeCandidates`,
+ * `removeStudents`, `registerStudents`) split a class across as many
+ * transactions as block gas requires and report per-student outcomes.
+ *
+ * Node-safe: the contract handle is always an argument. Pass `readExam`
+ * for reads and `examFor(signer)` for writes, both from chain.ts.
  */
-export const removeStudent = (
-  program: P,
-  args: { authority: PublicKey; rentPayer: PublicKey; session: PublicKey; rollNumber: number; candidate: PublicKey }
-) =>
-  program.methods
-    .removeStudent(args.rollNumber)
-    .accountsPartial({
-      authority: args.authority,
-      rentPayer: args.rentPayer,
-      testSession: args.session,
-      registration: rosterPdaOf(program, args.session, args.rollNumber),
-      submission: submissionPdaOf(program, args.session, args.candidate),
-    })
-    .instruction();
 
-/**
- * Discards an unused session, refunding `rentPayer`. The program refuses
- * unless the session is still `Created` with no registered students.
- * `authority` is passed explicitly: it carries a relation to `testSession`,
- * so Anchor would otherwise fetch the session account just to resolve it.
- */
-export const closeSession = (
-  program: P,
-  args: { authority: PublicKey; rentPayer: PublicKey; session: PublicKey }
-) =>
-  program.methods
-    .closeSession()
-    .accountsPartial({ authority: args.authority, rentPayer: args.rentPayer, testSession: args.session })
-    .instruction();
+import type { BaseContract, ContractTransactionReceipt, ContractTransactionResponse } from "ethers";
+import type { DecExam, IDecExam } from "./evm/generated/typechain";
+import { CLOSE_CHUNK, REGISTER_CHUNK, SCORE_CHUNK, fetchRoster } from "./evm/batching";
+import { toHex } from "./evm/encoding";
+import { toRosterRow, type RosterRow } from "./sessionShape";
+import { sendChunks, type BatchProgress, type BatchSendResult } from "./txDriver";
 
 /* ------------------------------------------------------------------ */
-/* Unlock                                                              */
-/* ------------------------------------------------------------------ */
-
-export const approveUnlock = (program: P, session: PublicKey, signer: PublicKey) =>
-  program.methods.approveUnlock().accounts({ testSession: session, signer }).instruction();
-
-export const unlockSession = (program: P, session: PublicKey) =>
-  program.methods.unlockSession().accounts({ testSession: session }).instruction();
-
-export const revealContentKey = (program: P, session: PublicKey, authority: PublicKey, key: Uint8Array) =>
-  program.methods
-    .revealContentKey(Array.from(key))
-    // accountsPartial, not accounts: `authority` carries a relation to
-    // `testSession`, so Anchor treats it as resolvable and refuses it here
-    // -- and resolving it means fetching the session account, one extra
-    // RPC per call for a value the caller already has.
-    .accountsPartial({ testSession: session, authority })
-    .instruction();
-
-/* ------------------------------------------------------------------ */
-/* End and reveal                                                      */
-/* ------------------------------------------------------------------ */
-
-export const endTest = (program: P, session: PublicKey) =>
-  program.methods.endTest().accounts({ testSession: session }).instruction();
-
-/**
- * Only valid once the session is `Ended` -- the program refuses an earlier
- * approval, so a quorum cannot be banked in advance and the key published
- * the instant the window shut. Within one transaction that is still
- * satisfiable: `end_test` then this, in order, which is guaranteed
- * inside a single transaction in a way it is not across several.
- */
-export const approveReveal = (program: P, session: PublicKey, signer: PublicKey) =>
-  program.methods.approveReveal().accounts({ testSession: session, signer }).instruction();
-
-/**
- * The whole key in one instruction: v2's flat `Vec<u8>` makes it
- * `37 + question_count` bytes, so the chunking v1 needed is gone.
- */
-export const revealAnswerKey = (
-  program: P,
-  session: PublicKey,
-  authority: PublicKey,
-  key: Uint8Array,
-  salt: Uint8Array
-) =>
-  program.methods
-    .revealAnswerKey(0, Buffer.from(key), Array.from(salt))
-    .accountsPartial({ testSession: session, authority })
-    .instruction();
-
-/* ------------------------------------------------------------------ */
-/* Results                                                             */
+/* Calls                                                               */
 /* ------------------------------------------------------------------ */
 
 /**
- * `payer` must be a signer AND equal the session's recorded `rent_payer`.
- * On a sponsored test that is the relayer, which the creator's wallet
- * cannot sign for -- an operational constraint, not a code detail.
+ * One contract call, not yet sent. Opaque on purpose: build them with
+ * the functions below, which is where the argument types are checked.
  */
-export const openResults = (program: P, session: PublicKey, payer: PublicKey) =>
-  program.methods
-    .openResults()
-    .accountsPartial({
-      payer,
-      testSession: session,
-      accumulator: resultsPdaOf(program, session),
-      systemProgram: SystemProgram.programId,
-    })
-    .instruction();
+export type ExamCall = { readonly name: string; readonly args: readonly unknown[] };
+
+const call = (name: string, ...args: unknown[]): ExamCall => ({ name, args });
+
+/** A listed signer records their approval to unlock. */
+export const approveUnlock = (sessionId: string) => call("approveUnlock", sessionId);
+
+/** Flips the test to Unlocked once the approval threshold and the start time are both met. Anyone may call. */
+export const unlockSession = (sessionId: string) => call("unlockSession", sessionId);
+
+/** Authority only: publishes the 32-byte key that decrypts the question paper. */
+export const revealContentKey = (sessionId: string, key: Uint8Array) =>
+  call("revealContentKey", sessionId, toHex(key));
+
+/** Flips the test to Ended once the exam window has closed. Anyone may call. */
+export const endTest = (sessionId: string) => call("endTest", sessionId);
+
+/** A listed signer records their approval to reveal the answer key. */
+export const approveReveal = (sessionId: string) => call("approveReveal", sessionId);
 
 /**
- * `registration` is passed explicitly. Anchor *can* resolve it from the
- * submission's roll number, but only by fetching the submission account
- * first -- one wasted RPC per candidate, 150 on a class of 150 -- and the
- * caller already has the roll number in hand.
+ * Authority only: reveals the whole answer key (one byte per question)
+ * with the salt it was committed under. The contract accepts the key in
+ * chunks; the app always sends it in one, starting at index 0, since 120
+ * bytes fit a transaction with room to spare.
  */
-export const scoreSubmission = (program: P, session: PublicKey, submission: PublicKey, rollNumber: number) =>
-  program.methods
-    .scoreSubmission()
-    .accountsPartial({
-      testSession: session,
-      submission,
-      registration: rosterPdaOf(program, session, rollNumber),
-      accumulator: resultsPdaOf(program, session),
-    })
-    .instruction();
+export const revealAnswerKey = (sessionId: string, key: Uint8Array, salt: Uint8Array) =>
+  call("revealAnswerKey", sessionId, 0, toHex(key), toHex(salt));
+
+/** Authority only: opens the results tree that scoring appends to. */
+export const openResults = (sessionId: string) => call("openResults", sessionId);
+
+/** Authority only: publishes the results root once every registered student is in the tree. */
+export const publishResults = (sessionId: string) => call("publishResults", sessionId);
+
+/** Authority only, and only before the test is unlocked. */
+export const removeStudent = (sessionId: string, rollNumber: number) =>
+  call("removeStudent", sessionId, rollNumber);
+
+/** Deletes one student's records after the dispute window. Anyone may call. */
+export const closeCandidate = (sessionId: string, rollNumber: number) =>
+  call("closeCandidate", sessionId, rollNumber);
+
+/** Authority only: retires the test. Its id can never be reused. */
+export const closeSession = (sessionId: string) => call("closeSession", sessionId);
+
+/** Authority only: lengthens the dispute window. It can never be shortened. */
+export const extendDisputeWindow = (sessionId: string, newWindowSeconds: number) =>
+  call("extendDisputeWindow", sessionId, newWindowSeconds);
 
 /**
- * Reclaims one student's registration and submission once results are
- * published and the dispute window is over. Permissionless: the refund goes
- * to whoever the submission says paid, which is resolved here only to pass
- * the matching account -- the program checks it and refuses anything else.
+ * Sends `calls` as one transaction: directly when there is one (cheaper,
+ * and a wallet shows the real function name), through `multicall` when
+ * there are several. Resolves once the transaction is broadcast; pass
+ * the thunk to `sendTx` to wait for the receipt with progress.
+ *
+ * `multicall` is not payable, so funding students cannot ride in a
+ * bundle: that is `registerStudents` below.
  */
-export const closeCandidate = (
-  program: P,
-  args: {
-    cranker: PublicKey;
-    session: PublicKey;
-    authority: PublicKey;
-    rentPayer: PublicKey;
-    rollNumber: number;
-    candidate: PublicKey;
-    rentPayerKind: SubmissionRow["rentPayerKind"];
+export function sendCalls(exam: DecExam, calls: readonly ExamCall[]): Promise<ContractTransactionResponse> {
+  if (calls.length === 0) return Promise.reject(new Error("nothing to send"));
+  if (calls.length === 1) {
+    const [{ name, args }] = calls;
+    return (exam as unknown as BaseContract).getFunction(name)(...args) as Promise<ContractTransactionResponse>;
   }
-) =>
-  program.methods
-    .closeCandidate(args.rollNumber)
-    .accountsPartial({
-      cranker: args.cranker,
-      rentPayer:
-        args.rentPayerKind === "sponsor"
-          ? args.rentPayer
-          : args.rentPayerKind === "candidate"
-            ? args.candidate
-            : args.authority,
-      testSession: args.session,
-      registration: rosterPdaOf(program, args.session, args.rollNumber),
-      submission: submissionPdaOf(program, args.session, args.candidate),
-    })
-    .instruction();
-
-export const publishResults = (program: P, session: PublicKey, rentPayer: PublicKey) =>
-  program.methods
-    .publishResults()
-    .accountsPartial({
-      rentPayer,
-      testSession: session,
-      accumulator: resultsPdaOf(program, session),
-    })
-    .instruction();
+  return exam.multicall(calls.map((c) => exam.interface.encodeFunctionData(c.name as never, c.args as never)));
+}
 
 /* ------------------------------------------------------------------ */
 /* Reads                                                               */
 /* ------------------------------------------------------------------ */
 
-export type SubmissionRow = {
-  pubkey: PublicKey;
-  /** The session this submission belongs to -- needed when listing across several. */
-  testSession: PublicKey;
-  candidate: PublicKey;
-  rollNumber: number;
-  scored: boolean;
-  locked: boolean;
-  score: number;
-  /**
-   * Whether the student actually did anything: locked their paper, or
-   * answered at least one question.
-   *
-   * Not the same as the account existing. `register_student` creates
-   * every student's submission up front, so in v2 *every* registered
-   * student has one -- including a no-show. Treating existence as
-   * "submitted" (as v1 effectively could, since its submissions were
-   * created lazily on the first answer) would report every absent student
-   * as in progress.
-   */
-  attempted: boolean;
-  /** Who paid this submission's rent, and so who `close_candidate` refunds. */
-  rentPayerKind: "authority" | "sponsor" | "candidate";
-};
+/** A roster row tagged with the test it belongs to. */
+export type SubmissionRow = RosterRow & { sessionId: string };
 
 /**
- * Every v2 submission for a session, read straight off the chain.
+ * Every student registered for a test with the state of their paper,
+ * sorted by roll number. One paged view call per 200 students, in place
+ * of the `getProgramAccounts` scan this used to be.
  *
- * This is the roll -> pubkey map the v2 layout exists to provide. A v1
- * submission carries no roll number and a v1 registration stores no
- * pubkey, so the only way to enumerate a roster's submissions was to
- * re-derive every keypair from `(session, roll)` -- which is precisely the
- * property that made impersonation possible, and which stops working the
- * moment a secret is mixed into the derivation. A v2 submission records
- * both `candidate` and `roll_number`, so no derivation, and no secret, is
- * needed to find them.
- *
- * `test_session` sits at offset 41: an 8-byte discriminator, then
- * `layout_version` (1) and `candidate` (32). It is filtered server-side so
- * the RPC returns only this session's accounts rather than every
- * submission the program has ever held.
+ * A registration and a submission are one record on this chain: every
+ * registered student has a row, and `attempted` says whether they sat
+ * the paper (locked, or at least one answer recorded -- the rule the
+ * scorer uses).
  */
-export async function listSubmissions(
-  connection: Connection,
-  /**
-   * Which session. `null` lists every v2 submission the program holds, for
-   * callers that aggregate across sessions (the creator's home): ONE scan
-   * and group client-side, rather than one scan per session.
-   */
-  session: PublicKey | null,
-  programId: PublicKey
-) {
-  const disc = submissionMemcmp();
-  const accounts = await connection.getProgramAccounts(programId, {
-    filters: [
-      { memcmp: { offset: disc.offset, bytes: disc.bytes as string } },
-      ...(session
-        ? [{ memcmp: { offset: SUBMISSION_SESSION_OFFSET, bytes: session.toBase58() } }]
-        : []),
-    ],
-  });
-
-  const rows: SubmissionRow[] = [];
-  for (const { pubkey, account } of accounts) {
-    const d = decodeSubmission(account.data);
-    if (!d) continue;
-    rows.push({
-      pubkey,
-      testSession: d.testSession as PublicKey,
-      candidate: d.candidate as PublicKey,
-      rollNumber: d.rollNumber as number,
-      rentPayerKind: (Object.keys((d.rentPayerKind as object) ?? {})[0] ?? "authority") as SubmissionRow["rentPayerKind"],
-      scored: d.scored as boolean,
-      locked: d.locked as boolean,
-      score: d.score as number,
-      // 0xFF is `UNANSWERED`; anything else is a recorded answer.
-      attempted: (d.locked as boolean) || (d.answers as number[]).some((a) => a !== 0xff),
-    });
-  }
-  return rows.sort((a, b) => a.rollNumber - b.rollNumber);
+export async function listSubmissions(exam: DecExam, sessionId: string): Promise<SubmissionRow[]> {
+  const rows = await fetchRoster(exam, sessionId);
+  const normalized = sessionId.toLowerCase();
+  return rows.map((r) => ({ ...toRosterRow(r), sessionId: normalized }));
 }
 
-/** How many accumulator leaves have been appended so far, or null if it does not exist. */
-export async function accumulatorCount(connection: Connection, program: P, session: PublicKey) {
-  const info = await connection.getAccountInfo(resultsPdaOf(program, session));
-  if (!info) return null;
-  // discriminator (8) + layout_version (1) + test_session (32) = 41, then u16 `count`.
-  return info.data.readUInt16LE(41);
+/**
+ * How many leaves the session's results accumulator holds, or null if
+ * `openResults` has not been called yet.
+ */
+export async function accumulatorCount(exam: DecExam, sessionId: string): Promise<number | null> {
+  const acc = await exam.getAccumulator(sessionId);
+  return acc.open ? Number(acc.count) : null;
 }
 
-export type { TransactionInstruction };
+/* ------------------------------------------------------------------ */
+/* Batches                                                             */
+/* ------------------------------------------------------------------ */
+
+export type BatchOptions = {
+  onProgress?: (progress: BatchProgress) => void;
+  onHash?: (txHash: string, chunkIndex: number) => void;
+};
+
+export type ExamBatchResult = BatchSendResult<ContractTransactionReceipt>;
+
+/**
+ * How many `removeStudent` calls go in one `multicall`. Removal deletes
+ * storage, so it is cheap; this is a ceiling on wallet-prompt size more
+ * than on gas.
+ */
+export const REMOVE_CHUNK = 40;
+
+/**
+ * Scores the given candidates (addresses), `SCORE_CHUNK` per transaction.
+ * Leaf indices in the results tree follow this order. `itemStatus[i]` is
+ * the fate of `candidates[i]`.
+ */
+export function scoreSubmissions(
+  exam: DecExam,
+  sessionId: string,
+  candidates: readonly string[],
+  opts: BatchOptions = {}
+): Promise<ExamBatchResult> {
+  return sendChunks(candidates, SCORE_CHUNK, (part) => exam.scoreSubmissions(sessionId, part), opts);
+}
+
+/** Deletes the records of the given roll numbers after the dispute window, `CLOSE_CHUNK` per transaction. */
+export function closeCandidates(
+  exam: DecExam,
+  sessionId: string,
+  rollNumbers: readonly number[],
+  opts: BatchOptions = {}
+): Promise<ExamBatchResult> {
+  return sendChunks(rollNumbers, CLOSE_CHUNK, (part) => exam.closeCandidates(sessionId, part), opts);
+}
+
+/** Removes the given roll numbers from a test that has not been unlocked, `REMOVE_CHUNK` per transaction. */
+export function removeStudents(
+  exam: DecExam,
+  sessionId: string,
+  rollNumbers: readonly number[],
+  opts: BatchOptions = {}
+): Promise<ExamBatchResult> {
+  return sendChunks(
+    rollNumbers,
+    REMOVE_CHUNK,
+    (part) =>
+      sendCalls(
+        exam,
+        part.map((roll) => removeStudent(sessionId, roll))
+      ),
+    opts
+  );
+}
+
+/**
+ * Registers and funds students, `REGISTER_CHUNK` per transaction. Each
+ * transaction carries the sum of its students' `fundWei` as `msg.value`,
+ * which the contract forwards to their wallets.
+ *
+ * registrationBatch.ts is the caller that also issues exam codes and
+ * derives the wallets; use that from a page.
+ */
+export function registerStudents(
+  exam: DecExam,
+  sessionId: string,
+  students: readonly IDecExam.StudentInputStruct[],
+  opts: BatchOptions = {}
+): Promise<ExamBatchResult> {
+  return sendChunks(
+    students,
+    REGISTER_CHUNK,
+    (part) => {
+      const value = part.reduce((sum, s) => sum + BigInt(s.fundWei), 0n);
+      return exam.registerStudents(sessionId, part, { value });
+    },
+    opts
+  );
+}

@@ -24,8 +24,12 @@ import { MAX_ROLL_LABEL_LEN, ROLL_LABEL_RE } from "./rollLabels";
 /** Well beyond a real payload (~110 chars) and far under QR's ~2953-byte ceiling. */
 const MAX_LINK_LEN = 512;
 
-/** Bitcoin/Solana base58 -- no 0, O, I or l. Length bounds a 32-byte key. */
-const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+/**
+ * A session id: `0x` and exactly 64 hex digits (a bytes32). Written out
+ * rather than imported from evm/encoding.ts so this file stays free of
+ * runtime imports; evm.property.test.ts pins the two together.
+ */
+const SESSION_ID_RE = /^0x[0-9a-fA-F]{64}$/;
 
 /** A plain roll number, bounded so a 10KB digit string can't reach component state. */
 const NUMERIC_ROLL_RE = /^[1-9][0-9]{0,9}$/;
@@ -37,11 +41,12 @@ const NUMERIC_ROLL_RE = /^[1-9][0-9]{0,9}$/;
  */
 const PARSE_BASE = "https://decexam.invalid";
 
-export type CertificateLink = { sessionPda: string; roll: string };
+/** `sessionId` is lowercase, whatever case the link was written in. */
+export type CertificateLink = { sessionId: string; roll: string };
 
 /** The URL a certificate's QR encodes. The inverse of `parseCertificateLink`. */
-export function buildCertificateVerifyUrl(origin: string, sessionPda: string, displayRoll: string): string {
-  return `${origin}/session/${sessionPda}/certificate?roll=${encodeURIComponent(displayRoll)}`;
+export function buildCertificateVerifyUrl(origin: string, sessionId: string, displayRoll: string): string {
+  return `${origin}/session/${sessionId}/certificate?roll=${encodeURIComponent(displayRoll)}`;
 }
 
 /** Percent-decodes one path segment. A lone "%" makes decodeURIComponent throw, which is a reject, not a crash. */
@@ -84,8 +89,8 @@ export function parseCertificateLink(raw: string): CertificateLink | null {
   if (segments.length !== 4) return null;
   if (segments[0] !== "" || segments[1] !== "session" || segments[3] !== "certificate") return null;
 
-  const sessionPda = decodeSegment(segments[2]);
-  if (sessionPda === null || !BASE58_RE.test(sessionPda)) return null;
+  const sessionId = decodeSegment(segments[2]);
+  if (sessionId === null || !SESSION_ID_RE.test(sessionId)) return null;
 
   // searchParams percent-decodes exactly once, and correctly; decoding
   // its result again would turn a literal "%41" in a label into "A".
@@ -96,5 +101,5 @@ export function parseCertificateLink(raw: string): CertificateLink | null {
   // what keeps control characters, bidi overrides and markup out.
   if (!NUMERIC_ROLL_RE.test(roll) && !ROLL_LABEL_RE.test(roll)) return null;
 
-  return { sessionPda, roll };
+  return { sessionId: sessionId.toLowerCase(), roll };
 }

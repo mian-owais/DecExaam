@@ -66,9 +66,10 @@ export type CreatorStatus = (typeof CREATOR_STATUSES)[number];
 /**
  * A test creator's identity IS their wallet -- there's no email/password
  * account underneath (unlike students), so this is keyed on `wallet`
- * (base58 pubkey), only ever written server-side after the caller has
- * proven control of it via requireTeacherWallet (api/_walletAuth.ts's
- * Sign-In-with-Solana check), never trusted from the client directly.
+ * (a `0x` address, stored lowercase -- see api/_ids.ts), only ever written
+ * server-side after the caller has proven control of it via
+ * requireTeacherWallet (api/_walletAuth.ts's signed-wallet-challenge
+ * check), never trusted from the client directly.
  *
  * Every profile field is nullable, unlike students' equivalents: a wallet
  * already creating tests before this table existed is grandfathered in
@@ -162,7 +163,9 @@ export const testUsage = pgTable("test_usage", {
 /**
  * Discovery/marketing metadata for a test -- everything TestSession
  * (programs/decexam/src/state.rs) has no field for. Keyed by the on-chain
- * PDA (base58), one row per test, written right after initializeTestSession
+ * session id (the contract's bytes32 as lowercase `0x` hex; the column is
+ * still named for the PDA it held on Solana, as every `test_pda` here
+ * is), one row per test, written right after initializeTestSession
  * succeeds. Never consulted for anything security- or scoring-relevant --
  * that's all on-chain.
  */
@@ -175,7 +178,7 @@ export const testListings = pgTable("test_listings", {
   capacitySeats: integer("capacity_seats"), // null = unlimited
   // No separately configurable registration window -- it's simply open
   // until the exam's own on-chain start_time (see
-  // api/_solana.ts's fetchTestSessionStartTime).
+  // api/_evm.ts's fetchTestSessionStartTime).
   allowCancellation: text("allow_cancellation").default("true").notNull(), // "true"/"false"
   createdByWallet: text("created_by_wallet").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
@@ -332,7 +335,7 @@ export const blogPosts = pgTable("blog_posts", {
 ]);
 
 /**
- * Sign-In-with-Solana challenges that have already been spent.
+ * Wallet sign-in challenges that have already been spent.
  *
  * `verifyWalletSignature` (api/_walletAuth.ts) accepts any signature whose
  * embedded timestamp is within five minutes, which made a captured
@@ -376,9 +379,9 @@ export const usedWalletChallenges = pgTable("used_wallet_challenges", {
  *
  * `code_encrypted` is AES-256-GCM (api/_crypto.ts's `encryptExamCode`)
  * under `EXAM_CODE_ENCRYPTION_KEY`. Encrypted and not hashed because the
- * code is **recoverable by necessity**: it determines the candidate pubkey
+ * code is **recoverable by necessity**: it determines the candidate address
  * recorded at registration, so it cannot be rotated afterwards without
- * orphaning the student's submission account. A teacher must therefore be
+ * orphaning the student's on-chain paper. A teacher must therefore be
  * able to reprint a lost slip, and a student to re-read their own code --
  * neither is possible from a hash. The tradeoff is stated in
  * `encryptExamCode`'s own comment.

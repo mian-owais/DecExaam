@@ -4,6 +4,7 @@ import { db } from "../_db.js";
 import { examCodes, joinRequests, notifications, testListings } from "../../src/db/schema.js";
 import { requireStudent } from "../_auth.js";
 import { decryptExamCode } from "../_crypto.js";
+import { firstParam, parseSessionId } from "../_ids.js";
 
 /**
  * /api/students/requests and /api/students/notifications collapsed into one
@@ -96,8 +97,8 @@ async function myExamCode(req: VercelRequest, res: VercelResponse) {
   const studentId = requireStudent(req);
   if (!studentId) return void res.status(401).json({ error: "not signed in" });
 
-  const raw = req.query.testPda;
-  const testPda = Array.isArray(raw) ? raw[0] : raw;
+  // The session id, lowercased to match how `test_pda` is keyed.
+  const testPda = parseSessionId(firstParam(req.query.testPda));
   if (!testPda) return void res.status(400).json({ error: "testPda is required" });
 
   const database = db();

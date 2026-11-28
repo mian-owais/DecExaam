@@ -12,8 +12,8 @@ import "./App.css";
 
 registerServiceWorker();
 
-// The Solana connection/wallet providers deliberately are *not* here --
-// they hang off a route instead (see SolanaProviders.tsx), so the routes
+// The wallet provider deliberately is *not* here -- it hangs off a route
+// instead (see ChainProviders.tsx), so the routes
 // that never touch the chain don't pay to download the wallet stack.
 // Everything that remains below is small, synchronous and needed on every
 // route: role selection, the activity log, and the student session.

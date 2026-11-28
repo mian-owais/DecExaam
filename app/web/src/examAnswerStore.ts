@@ -1,4 +1,3 @@
-import type { PublicKey } from "@solana/web3.js";
 import type { RawAnswer } from "./questionTypes";
 
 /**
@@ -19,6 +18,12 @@ import type { RawAnswer } from "./questionTypes";
  * wrong for whichever question it wasn't measuring.
  */
 const STORAGE_KEY = "decexam:exam-answers";
+
+/**
+ * Entries are keyed by the test's session id in lowercase, so a link
+ * written in mixed case finds the same entry as the route parameter.
+ */
+const keyOf = (sessionId: string) => sessionId.toLowerCase();
 
 type Stored = {
   rollNumber: number;
@@ -46,14 +51,14 @@ function writeAll(all: Record<string, Stored>): void {
 
 /** Persists one question's answer + the moment it was edited. `totalQuestions` sizes a fresh record on first write for this session. */
 export function saveExamAnswer(
-  sessionPda: PublicKey,
+  sessionId: string,
   rollNumber: number,
   index: number,
   answer: RawAnswer,
   totalQuestions: number
 ): void {
   const all = readAll();
-  const key = sessionPda.toBase58();
+  const key = keyOf(sessionId);
   const existing = all[key];
   // A stale record from a *different* roll number (e.g. a shared/kiosk
   // browser previously used by another student on this same exam) is
@@ -68,14 +73,14 @@ export function saveExamAnswer(
   writeAll(all);
 }
 
-export function loadExamAnswers(sessionPda: PublicKey, rollNumber: number): Stored | null {
-  const entry = readAll()[sessionPda.toBase58()];
+export function loadExamAnswers(sessionId: string, rollNumber: number): Stored | null {
+  const entry = readAll()[keyOf(sessionId)];
   return entry && entry.rollNumber === rollNumber ? entry : null;
 }
 
 /** Called once a submission is locked -- nothing left to protect against loss once the chain has the final, immutable copy. */
-export function clearExamAnswers(sessionPda: PublicKey): void {
+export function clearExamAnswers(sessionId: string): void {
   const all = readAll();
-  delete all[sessionPda.toBase58()];
+  delete all[keyOf(sessionId)];
   writeAll(all);
 }

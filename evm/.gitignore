@@ -1,0 +1,11 @@
+node_modules
+artifacts
+cache
+typechain-types
+coverage
+coverage.json
+ignition/deployments/chain-31337
+
+# The repo root ignores `.env*`; the template is the one that must be committed.
+.env
+!.env.example

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { AnswerKeyEntry, emptyAnswerKeyEntry, newQuestion, Question, QuestionType } from "../questionTypes";
 import { readQuestionImage } from "../questionImage";
-import { describeError } from "../solana";
+import { describeError } from "../chain";
 
 export type Draft = { question: Question; answerKey: AnswerKeyEntry };
 

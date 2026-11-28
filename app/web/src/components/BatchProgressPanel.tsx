@@ -54,13 +54,15 @@ export default function BatchProgressPanel({
   const pct = batch && batch.totalChunks > 0 ? Math.round(((batch.landed + batch.failed) / batch.totalChunks) * 100) : 0;
 
   let headline = progress.note ?? "Working...";
+  // One approval per transaction: an EVM wallet signs each as it is sent,
+  // so the headline says which one it is waiting on rather than promising
+  // a single prompt.
   if (progress.phase === "signing" && batch) {
-    // Naming the transaction count up front is the single most reassuring
-    // thing to show: a wallet asking to sign 38 transactions looks alarming
-    // until you know it's one approval covering the whole roster.
-    headline = `Approve once in your wallet -- this one approval covers all ${batch.totalChunks} transaction${
-      batch.totalChunks === 1 ? "" : "s"
-    }.`;
+    headline =
+      batch.totalChunks === 1
+        ? "Approve the transaction in your wallet."
+        : `Approve transaction ${Math.min(batch.sent + 1, batch.totalChunks)} of ${batch.totalChunks} in your wallet.` +
+          (batch.landedItems > 0 ? ` ${batch.landedItems} of ${batch.totalItems} students registered so far.` : "");
   } else if (batch && (progress.phase === "sending" || progress.phase === "confirming")) {
     headline = `Registered ${batch.landedItems} of ${batch.totalItems} students -- ${batch.landed} of ${batch.totalChunks} transactions confirmed.`;
   }
@@ -75,7 +77,7 @@ export default function BatchProgressPanel({
           </span>
         )}
       </p>
-      {batch && batch.totalChunks > 0 && progress.phase !== "signing" && (
+      {batch && batch.totalChunks > 0 && (batch.totalChunks > 1 || progress.phase !== "signing") && (
         <div className="batch-progress-track" aria-hidden="true">
           <div className="batch-progress-fill" style={{ width: `${pct}%` }} />
         </div>

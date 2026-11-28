@@ -1,33 +1,55 @@
-import nacl from "tweetnacl";
-import bs58 from "bs58";
+import { verifyMessage } from "ethers";
 import { and, eq, lt } from "drizzle-orm";
 import { walletChallengeMessage } from "../src/walletChallenge.js";
 import { db } from "./_db.js";
 import { usedWalletChallenges } from "../src/db/schema.js";
+import { parseWallet } from "./_ids.js";
 
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 
+/** `personal_sign` output: r (32 bytes) + s (32) + v (1), hex-encoded. */
+const SIGNATURE_RE = /^0x[0-9a-fA-F]{130}$/;
+
 /**
- * Verifies a wallet actually controls the claimed pubkey -- the
- * Sign-In-with-Solana check that stands in for server-side creator identity,
- * since this app otherwise has none (see api/_auth.ts's requireTeacherWallet,
- * which trusts the JWT this issues).
+ * Verifies a wallet actually controls the claimed address -- the
+ * sign-in-with-wallet check that stands in for server-side creator
+ * identity, since this app otherwise has none (see api/_auth.ts's
+ * requireTeacherWallet, which trusts the JWT this issues).
+ *
+ * The client signs `walletChallengeMessage(pubkey, timestamp)` with
+ * `personal_sign` (EIP-191), and sends the 65-byte signature as `0x` hex.
+ * An ECDSA signature is not checked *against* an address the way an
+ * Ed25519 one is checked against a public key: the signer's address is
+ * recovered from the signature and the message, and then compared. So the
+ * message has to be rebuilt from `pubkey` exactly as it was received --
+ * the address is part of the signed text, and a checksummed and a
+ * lowercase spelling are different text -- while the comparison afterwards
+ * is case-insensitive, because they are the same account.
+ *
+ * Only externally-owned accounts can pass this. A smart-contract wallet has
+ * no key to recover; supporting one means an EIP-1271 `isValidSignature`
+ * call to chain, which this deliberately does not make.
  *
  * Signature-only, and therefore *not* sufficient on its own: see
  * `consumeWalletChallenge` below for why.
  */
-export function verifyWalletSignature(pubkey: string, timestampMs: number, signatureB64: string): boolean {
+export function verifyWalletSignature(pubkey: string, timestampMs: number, signature: string): boolean {
+  // Checked as a type, not just a value: the timestamp goes into the signed
+  // text, and a string "1700000000000" would produce the same text as the
+  // number while slipping past arithmetic written for numbers.
+  if (typeof timestampMs !== "number" || !Number.isSafeInteger(timestampMs)) return false;
   if (Math.abs(Date.now() - timestampMs) > CHALLENGE_TTL_MS) return false;
+  if (parseWallet(pubkey) === null) return false;
+  if (typeof signature !== "string" || !SIGNATURE_RE.test(signature)) return false;
   try {
-    const message = new TextEncoder().encode(walletChallengeMessage(pubkey, timestampMs));
-    const signature = Buffer.from(signatureB64, "base64");
-    const publicKeyBytes = bs58.decode(pubkey);
-    return nacl.sign.detached.verify(message, signature, publicKeyBytes);
+    const recovered = verifyMessage(walletChallengeMessage(pubkey, timestampMs), signature);
+    return recovered.toLowerCase() === pubkey.toLowerCase();
   } catch {
+    // ethers throws on a malformed signature (a bad `v`, a non-canonical
+    // `s`) rather than recovering a wrong address.
     return false;
   }
 }
-
 export type WalletChallengeOutcome = "ok" | "bad-signature" | "replayed";
 
 /**
@@ -51,6 +73,12 @@ export type WalletChallengeOutcome = "ok" | "bad-signature" | "replayed";
  * requests are likely to be in different instances with no shared memory
  * to arbitrate.
  *
+ * The row is keyed on the **lowercase** address. The same wallet signing
+ * in under two spellings of its address produces two different messages
+ * and so two valid signatures, but a replayed one is always the same
+ * spelling at the same timestamp -- lowercasing just keeps this table in
+ * the one form every other wallet column uses (see api/_ids.ts).
+ *
  * The timestamp bound still does the bulk of the work: it caps how long a
  * captured signature is worth replaying at all, and is what lets the
  * burnt-challenge table stay small enough to prune on a simple age sweep.
@@ -58,14 +86,14 @@ export type WalletChallengeOutcome = "ok" | "bad-signature" | "replayed";
 export async function consumeWalletChallenge(
   pubkey: string,
   timestampMs: number,
-  signatureB64: string
+  signature: string
 ): Promise<WalletChallengeOutcome> {
-  if (!verifyWalletSignature(pubkey, timestampMs, signatureB64)) return "bad-signature";
+  if (!verifyWalletSignature(pubkey, timestampMs, signature)) return "bad-signature";
 
   try {
     const inserted = await db()
       .insert(usedWalletChallenges)
-      .values({ wallet: pubkey, timestampMs })
+      .values({ wallet: pubkey.toLowerCase(), timestampMs })
       .onConflictDoNothing({
         target: [usedWalletChallenges.wallet, usedWalletChallenges.timestampMs],
       })

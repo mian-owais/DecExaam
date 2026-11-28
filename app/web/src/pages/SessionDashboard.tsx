@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { PublicKey, type TransactionInstruction } from "@solana/web3.js";
-import { useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
+import { useWallet } from "../evm/wallet";
 import Badge, { type BadgeTone } from "../components/Badge";
 import Stepper from "../components/Stepper";
 import ApprovalProgress from "../components/ApprovalProgress";
@@ -9,18 +8,27 @@ import EmptyState from "../components/EmptyState";
 import Skeleton from "../components/Skeleton";
 import TransactionModal, { type TxPhase } from "../components/TransactionModal";
 import { useLocalClock, useTestSessionState } from "../hooks";
-import { revealApprovalCount, revealApprovers, unlockApprovalCount, unlockApprovers } from "../sessionShape";
+import {
+  revealApprovalCount,
+  revealApprovers,
+  sameAddress,
+  unlockApprovalCount,
+  unlockApprovers,
+} from "../sessionShape";
 import {
   accumulatorCount,
   approveReveal,
+  approveUnlock,
   endTest,
   listSubmissions,
   openResults,
   publishResults,
   revealAnswerKey,
   revealContentKey,
-  scoreSubmission,
+  scoreSubmissions,
+  sendCalls,
   unlockSession,
+  type ExamCall,
 } from "../examInstructions";
 import { useLog } from "../log";
 import { loadAnswerKey } from "../answerKeyStore";
@@ -28,21 +36,16 @@ import { loadPaperKey } from "../paperKeyStore";
 import { saveRecentSession } from "../recentSession";
 import { answerKeyBytes } from "../answerKey";
 import { fetchSessionRosterStats, listRegistrations, type SessionRosterStats, type StudentRegistrationAccount } from "../rollNumber";
-import { connection, describeError, PROGRAM_ID, programFor, sendInBatches, statusLabel } from "../solana";
-
-// Instructions per transaction when ending and revealing: end, approve and
-// reveal together are three, so one transaction.
-const END_REVEAL_BATCH_SIZE = 10;
-
-/**
- * Scores per transaction for a v2 session.
- *
- * Measured, not guessed: `score_submission` costs 35,024 CU (mostly its
- * self-CPI event), against a 200,000 CU default limit per instruction, so
- * 5 per transaction is ~175k with margin. Reproduce with
- * `cargo test --test v2_results compute_units -- --ignored --nocapture`.
- */
-const SCORE_BATCH_SIZE = 5;
+import {
+  assertBatchLanded,
+  describeError,
+  examFor,
+  parseSessionId,
+  readExam,
+  sendTx,
+  shortenHex,
+  statusLabel,
+} from "../chain";
 
 const LIFECYCLE_STEPS = [
   { key: "created", label: "Created" },
@@ -50,10 +53,6 @@ const LIFECYCLE_STEPS = [
   { key: "ended", label: "Ended" },
   { key: "completed", label: "Completed" },
 ];
-
-function shorten(base58: string): string {
-  return `${base58.slice(0, 6)}...${base58.slice(-6)}`;
-}
 
 function statusTone(status: string | null): BadgeTone {
   switch (status) {
@@ -90,17 +89,11 @@ type ActionStep = {
 export default function SessionDashboard() {
   const navigate = useNavigate();
   const { pda } = useParams<{ pda: string }>();
-  const sessionPda = useMemo(() => {
-    try {
-      return pda ? new PublicKey(pda) : null;
-    } catch {
-      return null;
-    }
-  }, [pda]);
+  // The route param is still called `pda`; it holds the test's session id.
+  const sessionId = useMemo(() => parseSessionId(pda), [pda]);
 
-  const { publicKey, connected } = useWallet();
-  const anchorWallet = useAnchorWallet();
-  const { session, now, refresh } = useTestSessionState(sessionPda, null);
+  const { address, signer, connected } = useWallet();
+  const { session, now, refresh } = useTestSessionState(sessionId, null);
   const localNow = useLocalClock(now);
   const { log } = useLog();
   const [busy, setBusy] = useState(false);
@@ -113,12 +106,12 @@ export default function SessionDashboard() {
   );
 
   useEffect(() => {
-    if (sessionPda) saveRecentSession(sessionPda.toBase58());
-  }, [sessionPda]);
+    if (sessionId) saveRecentSession(sessionId);
+  }, [sessionId]);
 
   const refreshRoster = useCallback(() => {
-    if (!sessionPda) return;
-    listRegistrations(sessionPda)
+    if (!sessionId) return;
+    listRegistrations(sessionId)
       .then((r) => {
         setRoster(r);
         setRosterLoaded(true);
@@ -127,29 +120,20 @@ export default function SessionDashboard() {
         log(`error: failed to load roster: ${describeError(err)}`);
         setRosterLoaded(true);
       });
-  }, [sessionPda, log]);
+  }, [sessionId, log]);
 
   useEffect(() => {
     refreshRoster();
   }, [refreshRoster]);
 
-  /**
-   * `knownRoster` skips the getProgramAccounts scan inside
-   * fetchSessionRosterStats. The roster-driven effect below has just
-   * fetched exactly that set of accounts for the table, so without this
-   * every page load scanned the same roster twice on the most
-   * credit-expensive RPC method the app makes. Callers that run after a
-   * mutation pass nothing and re-scan, which is the correct behaviour when
-   * the roster itself may have changed.
-   */
   const questionCount = session?.questionCount;
-  const publishedAt = session ? session.resultsPublishedAt.toNumber() : 0;
+  const publishedAt = session ? session.resultsPublishedAt : 0;
   const publishedCount = session ? session.resultsCount : 0;
   const refreshStats = useCallback(
     () => {
-      if (!sessionPda) return;
+      if (!sessionId) return;
       fetchSessionRosterStats(
-        sessionPda,
+        sessionId,
         questionCount,
         publishedAt > 0 ? { count: publishedCount, publishedAt } : null
       )
@@ -158,22 +142,21 @@ export default function SessionDashboard() {
           // Best-effort -- the hero/metric cards fall back to `roster.length` alone.
         });
     },
-    [sessionPda, questionCount, publishedAt, publishedCount]
+    [sessionId, questionCount, publishedAt, publishedCount]
   );
 
   // Waits for the roster before running. `roster` is in the dependency list
   // so the stats follow it, but on mount it is still empty -- which fired
   // this once against an empty roster and again the moment the real one
-  // landed: two identical getProgramAccounts calls per page load, on the
-  // most credit-expensive RPC method the app makes, half of them wasted.
+  // landed: two identical roster reads per page load, half of them wasted.
   useEffect(() => {
     if (!rosterLoaded) return;
     refreshStats();
   }, [refreshStats, roster, rosterLoaded]);
 
   const handleCopyPda = () => {
-    if (!sessionPda) return;
-    navigator.clipboard.writeText(sessionPda.toBase58()).then(() => {
+    if (!sessionId) return;
+    navigator.clipboard.writeText(sessionId).then(() => {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
     });
@@ -181,9 +164,10 @@ export default function SessionDashboard() {
 
   const closeModal = () => setModal(null);
 
-  const requireProgram = () => {
-    if (!anchorWallet || !publicKey) throw new Error("connect a wallet first");
-    return { program: programFor(anchorWallet), publicKey, wallet: anchorWallet };
+  /** The contract bound to the connected wallet, which signs and pays the gas for whatever is sent through it. */
+  const requireExam = () => {
+    if (!signer || !address) throw new Error("connect a wallet first");
+    return { exam: examFor(signer), address };
   };
 
   const runSimple = async (
@@ -196,9 +180,9 @@ export default function SessionDashboard() {
     setBusy(true);
     setModal({ title, summary, phase: { kind: "awaiting-wallet" }, retry });
     try {
-      const sig = await action();
+      const txHash = await action();
       log(successMessage, { silent: true });
-      setModal({ title, summary, phase: { kind: "success", signatures: [sig], message: successMessage }, retry });
+      setModal({ title, summary, phase: { kind: "success", txHashes: [txHash], message: successMessage }, retry });
       refresh();
       refreshStats();
     } catch (err) {
@@ -214,15 +198,21 @@ export default function SessionDashboard() {
     runSimple(
       "Approve unlock",
       [
-        "Record your authority approval on Solana",
+        "Record your signer approval on-chain",
         "Move the test one approval closer to unlock",
         "Be permanently recorded in the on-chain audit trail",
       ],
       async () => {
-        const { program, publicKey } = requireProgram();
-        if (!sessionPda) throw new Error("invalid test");
-        // Recorded as a bit in `approval_bitmap`.
-        return program.methods.approveUnlock().accounts({ signer: publicKey, testSession: sessionPda }).rpc();
+        const { exam, address } = requireExam();
+        if (!sessionId) throw new Error("invalid test");
+        // Only a wallet on the test's signer list has an approval to give;
+        // the creator is not necessarily one of them. The contract enforces
+        // this too -- checking here just says so in plain words.
+        if (session && !session.signers.some((s) => sameAddress(s, address))) {
+          throw new Error("the connected wallet is not one of this test's listed signers, so it has no approval to give");
+        }
+        // Recorded as a bit in `approvalBitmap`.
+        return (await sendTx(() => sendCalls(exam, [approveUnlock(sessionId)]))).hash;
       },
       "approved as connected wallet",
       handleApprove
@@ -231,9 +221,9 @@ export default function SessionDashboard() {
   // Dual-purpose: pre-unlock, this both unlocks and (when the connected
   // wallet is the authority and this browser holds the question-paper key
   // -- see paperKeyStore.ts) reveals the content key in the SAME
-  // transaction, since reveal_content_key only needs `is_unlocked`, which
-  // unlock_session itself just set earlier in that same transaction (same
-  // reasoning as handleFinalizeAll below). Post-unlock, the button is
+  // transaction (one atomic `multicall`), since revealContentKey only
+  // needs `isUnlocked`, which unlockSession itself just set earlier in
+  // that same transaction. Post-unlock, the button is
   // relabeled to just do that reveal on its own -- a fallback for when
   // someone else's wallet triggered the unlock before this one could.
   const handleUnlock = async () => {
@@ -247,22 +237,22 @@ export default function SessionDashboard() {
         ];
     setModal({ title, summary, phase: { kind: "awaiting-wallet" }, retry: handleUnlock });
     try {
-      const { program, publicKey, wallet } = requireProgram();
-      if (!sessionPda) throw new Error("invalid test");
+      const { exam, address } = requireExam();
+      if (!sessionId) throw new Error("invalid test");
       if (!session) throw new Error("test not loaded");
 
-      const instructions: TransactionInstruction[] = [];
+      const calls: ExamCall[] = [];
       if (!session.isUnlocked) {
-        instructions.push(await unlockSession(program, sessionPda));
+        calls.push(unlockSession(sessionId));
       }
 
-      const isAuthority = session.authority.equals(publicKey);
-      const paperKey = isAuthority && !session.contentKeyRevealed ? loadPaperKey(sessionPda) : null;
+      const isAuthority = sameAddress(session.authority, address);
+      const paperKey = isAuthority && !session.contentKeyRevealed ? loadPaperKey(sessionId) : null;
       if (paperKey) {
-        instructions.push(await revealContentKey(program, sessionPda, publicKey, paperKey));
+        calls.push(revealContentKey(sessionId, paperKey));
       }
 
-      if (instructions.length === 0) {
+      if (calls.length === 0) {
         const message = session.isUnlocked
           ? "Nothing to do -- the question-paper key is already revealed, or this browser doesn't hold it."
           : "Nothing to do.";
@@ -271,15 +261,16 @@ export default function SessionDashboard() {
         return;
       }
 
-      const signatures: string[] = [];
-      await sendInBatches(wallet, instructions, 10, (sig) => signatures.push(sig));
+      // One transaction, all-or-nothing: the unlock cannot land without
+      // the key reveal that was bundled with it.
+      const txHashes = [(await sendTx(() => sendCalls(exam, calls))).hash];
       const successMessage = !session.isUnlocked
         ? paperKey
           ? "Test unlocked and question-paper key revealed."
           : "Test unlocked."
         : "Question-paper key revealed.";
       log(successMessage, { silent: true });
-      setModal({ title, summary, phase: { kind: "success", signatures, message: successMessage }, retry: handleUnlock });
+      setModal({ title, summary, phase: { kind: "success", txHashes, message: successMessage }, retry: handleUnlock });
       refresh();
       refreshStats();
     } catch (err) {
@@ -301,7 +292,7 @@ export default function SessionDashboard() {
   // wallet's own approval popup is the only remaining step, since no dApp
   // can sign a transaction without it.
   //
-  // Keyed to `sessionPda` (not just a plain boolean) so it fires again for
+  // Keyed to `sessionId` (not just a plain boolean) so it fires again for
   // a different test, but only once per test per mount -- if the wallet
   // popup this triggers is rejected or fails, the "Unlock test"/"Reveal
   // question-paper key" button (built on this exact same handleUnlock)
@@ -310,26 +301,26 @@ export default function SessionDashboard() {
   // already dismissed once.
   const autoUnlockAttemptedFor = useRef<string | null>(null);
   useEffect(() => {
-    if (!sessionPda || !session || !connected || !publicKey || busy) return;
-    if (!session.authority.equals(publicKey)) return;
-    if (autoUnlockAttemptedFor.current === sessionPda.toBase58()) return;
+    if (!sessionId || !session || !connected || !address || busy) return;
+    if (!sameAddress(session.authority, address)) return;
+    if (autoUnlockAttemptedFor.current === sessionId) return;
 
     const approvalsMet = unlockApprovalCount(session) >= session.threshold;
-    const timeReached = now !== null && now >= session.startTime.toNumber();
+    const timeReached = now !== null && now >= session.startTime;
     if (!approvalsMet || !timeReached) return;
 
     const needsUnlock = !session.isUnlocked;
-    const needsReveal = session.isUnlocked && !session.contentKeyRevealed && loadPaperKey(sessionPda) !== null;
+    const needsReveal = session.isUnlocked && !session.contentKeyRevealed && loadPaperKey(sessionId) !== null;
     if (!needsUnlock && !needsReveal) return;
 
-    autoUnlockAttemptedFor.current = sessionPda.toBase58();
+    autoUnlockAttemptedFor.current = sessionId;
     handleUnlock();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- handleUnlock
-    // closes over session/sessionPda/etc. and is recreated every render,
+    // closes over session/sessionId/etc. and is recreated every render,
     // but isn't a meaningful dependency here: the guards above (the ref,
     // the eligibility checks) are what decide whether to fire, not the
     // callback's identity.
-  }, [sessionPda, session, connected, publicKey, busy, now]);
+  }, [sessionId, session, connected, address, busy, now]);
 
   // Dual-purpose, exactly like handleUnlock above: pre-end, this both ends
   // the exam and (when the connected wallet is the authority and this
@@ -352,19 +343,19 @@ export default function SessionDashboard() {
         ];
     setModal({ title, summary, phase: { kind: "awaiting-wallet" }, retry: handleEndTest });
     try {
-      const { program, publicKey, wallet } = requireProgram();
-      if (!sessionPda) throw new Error("invalid test");
+      const { exam, address } = requireExam();
+      if (!sessionId) throw new Error("invalid test");
       if (!session) throw new Error("test not loaded");
 
-      const instructions: TransactionInstruction[] = [];
+      const calls: ExamCall[] = [];
       /** Set when the reveal threshold is not yet met, so the reveal is deliberately left out. */
       let waitingOnApprovals: string | null = null;
       if (!alreadyEnded) {
-        instructions.push(await endTest(program, sessionPda));
+        calls.push(endTest(sessionId));
       }
 
-      const isAuthority = session.authority.equals(publicKey);
-      const saved = isAuthority && !session.keyRevealed ? loadAnswerKey(sessionPda) : null;
+      const isAuthority = sameAddress(session.authority, address);
+      const saved = isAuthority && !session.keyRevealed ? loadAnswerKey(sessionId) : null;
 
       // The reveal is gated on `reveal_threshold` approvals from listed
       // signers. `approve_reveal` requires status == Ended, so the quorum
@@ -374,22 +365,20 @@ export default function SessionDashboard() {
       {
         const threshold = session.revealThreshold;
         let approvals = revealApprovalCount(session);
-        const myIndex = session.signers.findIndex((s) => s.equals(publicKey));
+        const myIndex = session.signers.findIndex((s) => sameAddress(s, address));
         const iHaveApproved = myIndex >= 0 && (session.revealApprovalBitmap & (1 << myIndex)) !== 0;
 
         // Only add an approval that is still needed: once the threshold is
         // met another is redundant, and a wallet that is not a listed
         // signer has none to give.
         if (!session.keyRevealed && approvals < threshold && myIndex >= 0 && !iHaveApproved) {
-          instructions.push(await approveReveal(program, sessionPda, publicKey));
+          calls.push(approveReveal(sessionId));
           approvals += 1;
         }
 
         if (saved) {
           if (approvals >= threshold) {
-            instructions.push(
-              await revealAnswerKey(program, sessionPda, publicKey, answerKeyBytes(saved.answerKey), saved.salt)
-            );
+            calls.push(revealAnswerKey(sessionId, answerKeyBytes(saved.answerKey), saved.salt));
           } else {
             waitingOnApprovals =
               `${approvals} of ${threshold} reveal approvals so far -- the answer key is revealed only ` +
@@ -399,7 +388,7 @@ export default function SessionDashboard() {
         }
       }
 
-      if (instructions.length === 0) {
+      if (calls.length === 0) {
         const message =
           waitingOnApprovals ??
           (alreadyEnded
@@ -410,8 +399,8 @@ export default function SessionDashboard() {
         return;
       }
 
-      const signatures: string[] = [];
-      await sendInBatches(wallet, instructions, END_REVEAL_BATCH_SIZE, (sig) => signatures.push(sig));
+      // End, approve and reveal as one atomic transaction.
+      const txHashes = [(await sendTx(() => sendCalls(exam, calls))).hash];
       const revealedNow = !!saved && !waitingOnApprovals;
       const successMessage =
         (!alreadyEnded
@@ -422,7 +411,7 @@ export default function SessionDashboard() {
             ? "Answer key revealed."
             : "Approval recorded.") + (waitingOnApprovals ? ` ${waitingOnApprovals}` : "");
       log(successMessage, { silent: true });
-      setModal({ title, summary, phase: { kind: "success", signatures, message: successMessage }, retry: handleEndTest });
+      setModal({ title, summary, phase: { kind: "success", txHashes, message: successMessage }, retry: handleEndTest });
       refresh();
       refreshStats();
     } catch (err) {
@@ -442,50 +431,44 @@ export default function SessionDashboard() {
   // if the popup this triggers is rejected or fails.
   const autoEndAttemptedFor = useRef<string | null>(null);
   useEffect(() => {
-    if (!sessionPda || !session || !connected || !publicKey || busy) return;
-    if (!session.authority.equals(publicKey)) return;
-    if (autoEndAttemptedFor.current === sessionPda.toBase58()) return;
+    if (!sessionId || !session || !connected || !address || busy) return;
+    if (!sameAddress(session.authority, address)) return;
+    if (autoEndAttemptedFor.current === sessionId) return;
 
-    const windowEnd = session.startTime.toNumber() + session.durationSeconds.toNumber();
+    const windowEnd = session.startTime + session.durationSeconds;
     const windowClosed = now !== null && now >= windowEnd;
     if (!session.isUnlocked || !windowClosed) return;
 
     const currentStatus = statusLabel(session.status);
     const alreadyEnded = currentStatus === "ended" || currentStatus === "completed";
     const needsEnd = !alreadyEnded;
-    const needsReveal = !session.keyRevealed && loadAnswerKey(sessionPda) !== null;
+    const needsReveal = !session.keyRevealed && loadAnswerKey(sessionId) !== null;
     if (!needsEnd && !needsReveal) return;
 
-    autoEndAttemptedFor.current = sessionPda.toBase58();
+    autoEndAttemptedFor.current = sessionId;
     handleEndTest();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- same reasoning
     // as the unlock effect's own eslint-disable comment above.
-  }, [sessionPda, session, connected, publicKey, busy, now]);
+  }, [sessionId, session, connected, address, busy, now]);
 
-  // Combines reveal + score + certify into one batched wallet approval.
-  // Multi-sig only ever gates unlock_session -- reveal_answer_key needs no
-  // signer approvals at all, so this is purely an authority action; a
-  // connected wallet that isn't the session authority has nothing to do
-  // here (reveal/score/certify are all authority-gated on-chain too).
-  // Re-runnable: every step is skipped if already done, so retrying after
-  // a partial failure just picks up where it left off.
   /**
-   * v2 finalize: reveal -> open results -> score -> publish.
+   * Finalize: reveal -> open results -> score -> publish.
    *
-   * Four ordered phases instead of v1's single big batch, and the order is
-   * a hard constraint rather than tidiness. `score_submission` takes the
-   * results accumulator as a required account, so `open_results` must have
-   * landed first -- and `sendBatch` signs every chunk up front and sends
-   * them concurrently, so instructions in DIFFERENT transactions are not
-   * ordered at all. Each phase is therefore awaited to confirmation before
-   * the next starts; only instructions that share one transaction (approve
-   * then reveal) rely on order, which a single transaction does guarantee.
+   * Four ordered phases, and the order is a hard constraint rather than
+   * tidiness: `openResults` needs the answer key revealed, scoring appends
+   * to the tree `openResults` opened, and `publishResults` refuses until
+   * the tree covers every registered student. Each phase is awaited to
+   * its receipt before the next starts.
    *
-   * Re-runnable, like v1's: every phase is skipped if already done, so a
-   * retry after a partial failure resumes rather than repeating.
+   * Only the test's authority can do this (reveal, open and publish are
+   * authority-only in the contract), and that wallet pays the gas.
    *
-   * Four wallet approvals instead of one, and that is not faked away:
-   * opening and publishing each need their own confirmation barrier.
+   * Re-runnable: every phase is skipped if already done, so a retry after
+   * a partial failure resumes rather than repeating.
+   *
+   * One wallet approval per transaction, and that is not faked away: the
+   * reveal bundle, opening, each scoring transaction (20 students each)
+   * and publishing are separate transactions.
    */
   const handleFinalizeAll = async () => {
     setBusy(true);
@@ -497,8 +480,8 @@ export default function SessionDashboard() {
     ];
     setModal({ title, summary, phase: { kind: "awaiting-wallet" }, retry: handleFinalizeAll });
     try {
-      const { program, publicKey, wallet } = requireProgram();
-      if (!sessionPda) throw new Error("invalid test");
+      const { exam, address } = requireExam();
+      if (!sessionId) throw new Error("invalid test");
       if (!session) throw new Error("test not loaded");
 
       const stop = (message: string) => {
@@ -506,46 +489,38 @@ export default function SessionDashboard() {
         setModal({ title, summary, phase: { kind: "info", message }, retry: handleFinalizeAll });
       };
 
-      if (!session.authority.equals(publicKey)) return stop("Only the test authority can finalize results.");
+      if (!sameAddress(session.authority, address)) return stop("Only the test authority can finalize results.");
 
-      // Checked first, and it matters. `publish_results` closes the
-      // accumulator, so a re-run after publication would sail past "does
-      // the accumulator exist" (it does not), re-open a fresh one, and then
-      // fail `ResultsAlreadyPublished` -- stranding the new accumulator's
-      // rent. Bailing here avoids creating anything.
-      if (session.resultsPublishedAt.toNumber() > 0) {
+      // Checked first, and it matters. `publishResults` closes the
+      // accumulator, so after publication `accumulatorCount` reads null
+      // just as it does before `openResults` -- a re-run would then try to
+      // open it again and fail `ResultsAlreadyPublished`. Bailing here
+      // sends nothing.
+      if (session.resultsPublishedAt > 0) {
         return stop("Results are already published -- nothing left to finalize.");
       }
 
-      // `open_results` and `publish_results` take `payer`/`rent_payer` that
-      // must equal the session's recorded payer. On a sponsored test that is
-      // a relayer this wallet cannot sign for.
-      if (!session.rentPayer.equals(publicKey)) {
-        return stop(
-          "This test's rent is paid by a different wallet than the one connected, so results cannot be " +
-            "opened or published from here. Connect the wallet that created the test."
-        );
-      }
-
-      const signatures: string[] = [];
-      const collect = (sig: string) => signatures.push(sig);
-      /** One transaction: everything passed shares it, so order within it is guaranteed. */
-      const sendOne = (ixs: TransactionInstruction[]) => sendInBatches(wallet, ixs, ixs.length, collect);
+      const txHashes: string[] = [];
+      const collect = (txHash: string) => {
+        txHashes.push(txHash);
+      };
+      /** One transaction: everything passed shares it (through `multicall` when several), so it is atomic and ordered. */
+      const sendOne = (bundle: ExamCall[]) => sendTx(() => sendCalls(exam, bundle), { onHash: collect });
 
       // ---- 1. reveal the answer key ----
       let revealed = false;
       if (!session.keyRevealed) {
-        const saved = loadAnswerKey(sessionPda);
+        const saved = loadAnswerKey(sessionId);
         if (!saved) throw new Error("answer key only known in the browser that created this test");
 
         const threshold = session.revealThreshold;
         let approvals = revealApprovalCount(session);
-        const myIndex = session.signers.findIndex((s) => s.equals(publicKey));
+        const myIndex = session.signers.findIndex((s) => sameAddress(s, address));
         const iHaveApproved = myIndex >= 0 && (session.revealApprovalBitmap & (1 << myIndex)) !== 0;
 
-        const ixs: TransactionInstruction[] = [];
+        const bundle: ExamCall[] = [];
         if (approvals < threshold && myIndex >= 0 && !iHaveApproved) {
-          ixs.push(await approveReveal(program, sessionPda, publicKey));
+          bundle.push(approveReveal(sessionId));
           approvals += 1;
         }
         if (approvals < threshold) {
@@ -555,51 +530,59 @@ export default function SessionDashboard() {
               `signers to approve, then finalize again.`
           );
         }
-        ixs.push(await revealAnswerKey(program, sessionPda, publicKey, answerKeyBytes(saved.answerKey), saved.salt));
-        await sendOne(ixs);
+        bundle.push(revealAnswerKey(sessionId, answerKeyBytes(saved.answerKey), saved.salt));
+        await sendOne(bundle);
         revealed = true;
       }
 
       // ---- 2. open the results accumulator, alone ----
-      // Awaited to confirmation before anything is scored: every scoring
-      // instruction requires this account to exist.
+      // Awaited to confirmation before anything is scored: scoring appends
+      // to the tree this opens. Results are known to be unpublished here
+      // (checked above), so a null count means "not opened yet".
       let opened = false;
-      if ((await accumulatorCount(connection, program, sessionPda)) === null) {
-        await sendOne([await openResults(program, sessionPda, publicKey)]);
+      if ((await accumulatorCount(readExam, sessionId)) === null) {
+        await sendOne([openResults(sessionId)]);
         opened = true;
       }
 
       // ---- 3. score every unscored submission ----
-      // Order-free among themselves: each appends to the accumulator
-      // independently, so these can be batched freely.
-      const rows = await listSubmissions(connection, sessionPda, PROGRAM_ID);
+      // Every registered student gets a leaf, whether or not they sat the
+      // paper. `scoreSubmissions` sends 20 per transaction, one approval
+      // each, and stops at the first that does not land; a retry re-reads
+      // the roster and scores only who is left.
+      const rows = await listSubmissions(readExam, sessionId);
       const unscored = rows.filter((r) => !r.scored);
       if (unscored.length > 0) {
-        const ixs = await Promise.all(
-          unscored.map((r) => scoreSubmission(program, sessionPda, r.pubkey, r.rollNumber))
+        assertBatchLanded(
+          await scoreSubmissions(
+            exam,
+            sessionId,
+            unscored.map((r) => r.candidate),
+            { onHash: collect }
+          ),
+          "scoring the submissions"
         );
-        await sendInBatches(wallet, ixs, SCORE_BATCH_SIZE, collect);
       }
 
       // ---- 4. publish, alone, once every student is in the tree ----
-      // `publish_results` refuses unless the tree covers exactly
-      // `submissions_count`. Checked here too so the failure names the
-      // shortfall instead of surfacing as an opaque program error.
-      const inTree = await accumulatorCount(connection, program, sessionPda);
+      // `publishResults` refuses unless the tree covers exactly
+      // `submissionsCount`. Checked here too so the failure names the
+      // shortfall instead of surfacing as an opaque contract error.
+      const inTree = await accumulatorCount(readExam, sessionId);
       if (inTree !== session.submissionsCount) {
         throw new Error(
           `only ${inTree ?? 0} of ${session.submissionsCount} registered students are in the results tree -- ` +
             `finalize again to finish scoring the rest`
         );
       }
-      await sendOne([await publishResults(program, sessionPda, publicKey)]);
+      await sendOne([publishResults(sessionId)]);
 
       const message =
         `Results published for ${session.submissionsCount} student${session.submissionsCount === 1 ? "" : "s"}` +
         `${revealed ? "; answer key revealed" : ""}${opened ? "; results tree opened" : ""}` +
         `${unscored.length > 0 ? `; ${unscored.length} scored` : ""}.`;
       log(message, { silent: true });
-      setModal({ title, summary, phase: { kind: "success", signatures, message }, retry: handleFinalizeAll });
+      setModal({ title, summary, phase: { kind: "success", txHashes, message }, retry: handleFinalizeAll });
       refresh();
       refreshStats();
     } catch (err) {
@@ -611,19 +594,19 @@ export default function SessionDashboard() {
     }
   };
 
-  if (!sessionPda) {
+  if (!sessionId) {
     return (
       <section className="card">
         <h2>Test dashboard</h2>
-        <p className="hint error">that's not a valid test pubkey</p>
+        <p className="hint error">that's not a valid test id</p>
       </section>
     );
   }
 
   const status = session ? statusLabel(session.status) : null;
   const approvalsCount = session ? unlockApprovalCount(session) : 0;
-  const startTimeNum = session ? session.startTime.toNumber() : null;
-  const durationNum = session ? session.durationSeconds.toNumber() : null;
+  const startTimeNum = session ? session.startTime : null;
+  const durationNum = session ? session.durationSeconds : null;
   // localNow, not the raw polled `now`: the chain clock is only re-read once
   // a minute, so driving these off it directly leaves the countdown frozen
   // for 60s at a time and then jumping. See useLocalClock.
@@ -643,14 +626,14 @@ export default function SessionDashboard() {
   //
   // A result is a Merkle proof against the published root, so "done" is
   // simply that the root has been published.
-  const finalizeDone = session ? session.resultsPublishedAt.toNumber() > 0 : false;
+  const finalizeDone = session ? session.resultsPublishedAt > 0 : false;
   const stepIndex = finalizeDone
     ? LIFECYCLE_STEPS.length
     : Math.max(
         LIFECYCLE_STEPS.findIndex((s) => s.key === status),
         0
       );
-  const base = `/session/${sessionPda.toBase58()}`;
+  const base = `/session/${sessionId}`;
   const timeReached = startTimeNum !== null && now !== null ? now >= startTimeNum : false;
   const approvalsMet = session ? approvalsCount >= session.threshold : false;
   const unlockDone = !!session?.isUnlocked && !!session?.contentKeyRevealed;
@@ -775,7 +758,9 @@ export default function SessionDashboard() {
           )}
         </div>
         <div className="session-id-row">
-          <span className="mono">{shorten(sessionPda.toBase58())}</span>
+          <span className="mono" title={sessionId}>
+            {shortenHex(sessionId, 10, 8)}
+          </span>
           <button type="button" className="copy-btn" onClick={handleCopyPda}>
             {copied ? "Copied" : "Copy"}
           </button>
@@ -881,7 +866,7 @@ export default function SessionDashboard() {
                 signers={session.signers}
                 approvals={unlockApprovers(session)}
                 threshold={session.threshold}
-                connectedPubkey={publicKey}
+                connectedAddress={address}
               />
             </div>
             {(status === "ended" || status === "completed") && (
@@ -898,7 +883,7 @@ export default function SessionDashboard() {
                   signers={session.signers}
                   approvals={revealApprovers(session)}
                   threshold={session.revealThreshold}
-                  connectedPubkey={publicKey}
+                  connectedAddress={address}
                 />
               </div>
             )}

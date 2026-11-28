@@ -1,10 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { fetchRollLabels, resolveRollInput } from "../rollLabels";
+import { fetchRollLabels, resolveRollInput, type RollLabelMap } from "../rollLabels";
 import { normalizeStudentName } from "../studentName";
-import type { Program } from "@coral-xyz/anchor";
-import { Keypair, PublicKey } from "@solana/web3.js";
-import type { Decexam } from "../idl/decexam";
 import AnswerInput from "../components/AnswerInput";
 import Badge from "../components/Badge";
 import Modal from "../components/Modal";
@@ -14,23 +11,34 @@ import { useLog } from "../log";
 import { bytesEqual, canonicalizeAnswer, decodeAnswer } from "../answerKey";
 import { decryptPaper } from "../paperCrypto";
 import {
-  anchorErrorCode,
-  connection,
+  balanceOf,
+  chainErrorCode,
+  currentFeePerGas,
   describeError,
-  PRIORITY_FLOOR_STUDENT,
-  sendInBatches,
+  formatAvax,
+  NATIVE_SYMBOL,
+  parseSessionId,
+  readExam,
+  sendTx,
   sha256,
-  submissionPda,
-} from "../solana";
+} from "../chain";
+import { SLOT_INIT_GAS, SUBMIT_ANSWERS_BASE_GAS, SUBMIT_TEST_GAS } from "../gasEstimate";
+import { isLocalDev } from "../localDev";
 import { storage } from "../storage";
-import { ensureStudentFunded, programForStudent, sweepUnusedFunds, walletForStudent } from "../studentIdentity";
+import {
+  ensureStudentFunded,
+  examForStudent,
+  studentIdentityFor,
+  sweepUnusedFunds,
+  type StudentIdentity,
+} from "../studentIdentity";
 import {
   fetchRegistrationOrThrow,
   listRegistrations,
   resolveStudentLogin,
   type StudentRegistrationAccount,
 } from "../rollNumber";
-import { emptyRawAnswer, MAX_QUESTIONS, Question, RawAnswer } from "../questionTypes";
+import { emptyRawAnswer, Question, RawAnswer } from "../questionTypes";
 import { useOnlineStatus } from "../useOnlineStatus";
 import { clearExamAnswers, loadExamAnswers, saveExamAnswer } from "../examAnswerStore";
 import {
@@ -39,33 +47,36 @@ import {
   markPendingSubmission,
   type PendingSubmissionReason,
 } from "../examSubmissionStore";
-import { submittedAnswerFor } from "../sessionShape";
-import { deriveStudentKeypair } from "../studentKeypair";
+import { submittedAnswerFor, UNANSWERED_BYTE } from "../sessionShape";
 import { isValidExamCode, normalizeExamCode } from "../examCode";
 import { consumeExamCodeFragment, parseExamCodeLink } from "../examCodeLink";
 import { decodeQrFromImage } from "../qrDecode";
 
 /**
- * Builds the `submit_answers` call, in one place because it is needed at
- * both the single-answer save and the batched flush and the two must never
- * drift.
+ * Sends one `submitAnswers` transaction and waits for its receipt, in one
+ * place because it is needed at both the single-answer save and the bulk
+ * flush and the two must never drift.
  *
- * The answer is a single `u8`; clearing an answer is the reserved byte
+ * The answer is a single byte; clearing an answer is the reserved byte
  * `0xFF`, which is what `canonicalizeAnswer` produces for the UI's "nothing
- * selected" value. There is no `system_program` account: the submission
- * already exists (the sponsor created it at registration) and the student's
- * wallet only ever pays fees.
+ * selected" value. The student's derived wallet signs and pays the gas out
+ * of what the creator funded it with at registration.
  */
-function submitAnswersBuilder(
-  program: Program<Decexam>,
-  sessionPda: PublicKey,
-  candidate: PublicKey,
-  entries: { index: number; bytes: Uint8Array }[]
-) {
-  return program.methods
-    .submitAnswers(entries.map(({ index, bytes }) => ({ questionIndex: index, answer: bytes[0] })))
-    .accounts({ candidate, testSession: sessionPda });
+function sendAnswers(identity: StudentIdentity, sessionId: string, entries: { index: number; bytes: Uint8Array }[]) {
+  return sendTx(() =>
+    examForStudent(identity).submitAnswers(
+      sessionId,
+      entries.map(({ index, bytes }) => ({ questionIndex: index, answer: bytes[0] }))
+    )
+  );
 }
+
+/**
+ * Gas for the smallest useful remainder of an exam: one answer landing in
+ * fresh storage, then the lock. A wallet that cannot pay for this cannot
+ * finish, so that is the line below which the student is warned.
+ */
+const MIN_USEFUL_GAS = BigInt(SUBMIT_ANSWERS_BASE_GAS + 2 * SLOT_INIT_GAS + SUBMIT_TEST_GAS);
 
 function parseRoll(value: string): number | null {
   const n = parseInt(value, 10);
@@ -100,32 +111,6 @@ function formatClock(totalSeconds: number, alwaysHours = false): string {
 const MAX_INTEGRITY_VIOLATIONS = 3;
 
 /**
- * Upper bound on answers per transaction, deliberately set high enough not
- * to bind.
- *
- * `sendInBatches` defaults this to 10, which is what made a full exam cost
- * a student real money. The packer it feeds (`packAtomsIntoChunks` in
- * solana.ts) already measures each candidate transaction's true serialized
- * size against `MAX_TX_BYTES`, so this number is only a ceiling on top of
- * that -- and at 10 the ceiling, not the size limit, was deciding. A
- * 120-answer flush became 12 chunks, which crosses
- * `DURABLE_NONCE_CHUNK_THRESHOLD` (8) in sendBatch and makes the student's
- * own keypair front a pool of durable nonce accounts: ~0.0338 SOL of rent
- * that `sweepUnusedFunds` cannot reclaim, dwarfing the ~0.0006 SOL of fees
- * the batching was saving. See the budget note in fundingConfig.ts, which
- * records a 100-question submission failing live on exactly this.
- *
- * `submitAnswer` is unusually cheap to pack: 4 accounts, identical for
- * every instruction in the batch (so they dedupe into one account list),
- * and a handful of bytes of data. Letting the size measurement decide is
- * both correct and far more aggressive than any count picked by hand.
- *
- * MAX_QUESTIONS because that is the most answers that can exist -- past
- * it, this stops being a bound at all.
- */
-const ANSWER_FLUSH_BATCH_SIZE = MAX_QUESTIONS;
-
-/**
  * Autosave cadence. Both of these buy durability with transaction fees, so
  * they are picked against that arithmetic rather than by feel.
  *
@@ -136,10 +121,10 @@ const ANSWER_FLUSH_BATCH_SIZE = MAX_QUESTIONS;
  * exists to remove.
  *
  * Worst case for a full 120-question paper is roughly 12 flushes (one per
- * 10 answers), each one transaction, so ~0.00006 SOL of fees. That is
- * against a single end-of-exam flush at ~0.000015 SOL -- four times the
- * fees, and still three orders of magnitude below the ~0.0338 SOL of nonce
- * rent removed by ANSWER_FLUSH_BATCH_SIZE above. The unsaved window in
+ * 10 answers), each one transaction of ~49k base gas on top of the
+ * per-answer cost every answer pays anyway -- about 0.6M gas more than a
+ * single end-of-exam flush, which the creator's funding (sized with a
+ * safety multiplier in gasEstimate.ts) covers. The unsaved window in
  * exchange is at most 10 answers or 2 minutes.
  */
 const AUTOSAVE_DIRTY_THRESHOLD = 10;
@@ -148,13 +133,9 @@ const AUTOSAVE_INTERVAL_MS = 120_000;
 export default function TakeTest() {
   const { pda } = useParams<{ pda: string }>();
   const [searchParams] = useSearchParams();
-  const sessionPda = useMemo(() => {
-    try {
-      return pda ? new PublicKey(pda) : null;
-    } catch {
-      return null;
-    }
-  }, [pda]);
+  // The route parameter is still called `pda`; it holds the session id
+  // (`0x` + 64 hex), normalized to lowercase here.
+  const sessionId = useMemo(() => parseSessionId(pda), [pda]);
 
   const { log } = useLog();
   // `?roll=N` (set by the teacher's roster links in RegisterStudents.tsx,
@@ -169,7 +150,13 @@ export default function TakeTest() {
   const [loginError, setLoginError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [registration, setRegistration] = useState<StudentRegistrationAccount | null>(null);
-  const [studentKeypair, setStudentKeypair] = useState<Keypair | null>(null);
+  const [studentIdentity, setStudentIdentity] = useState<StudentIdentity | null>(null);
+  // Which (test, roll, code) `studentIdentity` was derived and verified
+  // for. The derivation is ~1s of PBKDF2 and the signer it yields keeps its
+  // own nonce count, so the effect below must not rebuild it for inputs it
+  // has already resolved -- a reconnect re-running that effect would
+  // otherwise swap the signer out from under a flush that is mid-send.
+  const identityKey = useRef<string | null>(null);
   /**
    * The v2 exam code, normalized. Null until supplied.
    *
@@ -187,8 +174,8 @@ export default function TakeTest() {
    * nothing about -- i.e. the code is wrong, not malformed.
    *
    * Worth distinguishing. A wrong code is not a validation error: it
-   * passes every format check and derives a perfectly good keypair, just
-   * one that owns nothing here. Without this the student would reach the
+   * passes every format check and derives a perfectly good wallet, just
+   * one that is registered nowhere. Without this the student would reach the
    * exam UI, see "ready", and have every transaction fail for no visible
    * reason.
    */
@@ -268,7 +255,7 @@ export default function TakeTest() {
 
   const handleStart = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!sessionPda) return;
+    if (!sessionId) return;
     const name = nameInput.trim();
     const typedRoll = rollInput.trim();
     if (!name || !typedRoll) {
@@ -292,17 +279,26 @@ export default function TakeTest() {
       // A candidate types the roll number as it was shown to them, which
       // may be a creator-chosen label ("9A-07") rather than the on-chain
       // integer -- resolveRollInput maps either onto the real one.
-      let labels: Awaited<ReturnType<typeof fetchRollLabels>> | null = null;
+      let labels: RollLabelMap | null = null;
       let labelsUnavailable = false;
-      try {
-        labels = await fetchRollLabels(sessionPda);
-      } catch {
-        labelsUnavailable = true;
+      // Local development has no label API (and an unknown /api path
+      // answers 200 with the app's own HTML), so there are no labels to
+      // consult: a typed roll is the plain number or nothing.
+      if (!isLocalDev) {
+        try {
+          const fetched: unknown = await fetchRollLabels(sessionId);
+          // A missing route can also come back as an empty or non-object
+          // body; that is "couldn't look up", not "no labels".
+          if (fetched && typeof fetched === "object") labels = fetched as RollLabelMap;
+          else labelsUnavailable = true;
+        } catch {
+          labelsUnavailable = true;
+        }
       }
       const resolved = resolveRollInput(typedRoll, labels);
 
       if (resolved !== null) {
-        const outcome = await resolveStudentLogin(sessionPda, name, resolved);
+        const outcome = await resolveStudentLogin(sessionId, name, resolved);
         if (outcome.ok) {
           setActiveRoll(outcome.rollNumber);
           return;
@@ -331,7 +327,7 @@ export default function TakeTest() {
       // always unique. It is no weaker as identification: a name and a
       // roll number are both printed on the class result sheet, and it is
       // the invigilator in the room who establishes who is sitting there.
-      const roster = await listRegistrations(sessionPda);
+      const roster = await listRegistrations(sessionId);
       const sameName = roster.filter((r) => normalizeStudentName(r.name) === normalizeStudentName(name));
 
       if (sameName.length === 1) {
@@ -374,10 +370,9 @@ export default function TakeTest() {
   };
 
   // Declared before the derivation effect below, which waits for the
-  // session read. The hook takes the candidate pubkey from state rather
+  // session read. The hook takes the candidate address from state rather
   // than from that effect's result, so reading the session first costs
   // nothing.
-  const program = useMemo(() => (studentKeypair ? programForStudent(studentKeypair) : null), [studentKeypair]);
   const {
     session,
     submission,
@@ -388,18 +383,19 @@ export default function TakeTest() {
     // submission on chain", and collectUnsavedAnswers would call every
     // seeded local answer dirty and re-send answers already committed.
     loaded: submissionLoaded,
-  } = useTestSessionState(sessionPda, studentKeypair?.publicKey ?? null);
+  } = useTestSessionState(sessionId, studentIdentity?.address ?? null);
 
   useEffect(() => {
-    if (!sessionPda || activeRoll === null) {
+    if (!sessionId || activeRoll === null) {
       setRegistration(null);
-      setStudentKeypair(null);
+      identityKey.current = null;
+      setStudentIdentity(null);
       setRegistrationCheckFailed(false);
       return;
     }
     // Wait for the session read before deriving anything.
-    // `useTestSessionState` is called with a null candidate until a keypair
-    // exists, so the session itself loads regardless.
+    // `useTestSessionState` is called with a null candidate until an
+    // identity exists, so the session itself loads regardless.
     if (!session) {
       setChecking(true);
       return;
@@ -409,7 +405,17 @@ export default function TakeTest() {
     // derives nothing.
     if (!examCode) {
       setChecking(false);
-      setStudentKeypair(null);
+      identityKey.current = null;
+      setStudentIdentity(null);
+      return;
+    }
+
+    // Already derived and verified for exactly these inputs (this run was
+    // triggered by a reconnect): keep the identity, and with it the
+    // signer's nonce count.
+    const key = `${sessionId}:${activeRoll}:${examCode}`;
+    if (identityKey.current === key) {
+      setChecking(false);
       return;
     }
 
@@ -418,32 +424,34 @@ export default function TakeTest() {
     setRegistrationCheckFailed(false);
     setCodeRejected(false);
     Promise.all([
-      fetchRegistrationOrThrow(sessionPda, activeRoll),
-      deriveStudentKeypair(sessionPda, activeRoll, examCode),
+      fetchRegistrationOrThrow(sessionId, activeRoll),
+      studentIdentityFor(sessionId, activeRoll, examCode),
     ])
-      .then(async ([reg, kp]) => {
+      .then(async ([reg, identity]) => {
         if (cancelled) return;
         setRegistration(reg);
 
-        // The derived identity is checkable: `register_student`
-        // pre-creates the submission at ["submission", session,
-        // candidate], so that account existing is exactly "this code
-        // derives the registered student". A wrong code derives a
-        // different, valid keypair whose submission was never created.
+        // The derived identity is checkable: `registerStudents` records
+        // the address the creator derived from this student's code, so
+        // the contract knowing that address is exactly "this code derives
+        // the registered student". A wrong code derives a different,
+        // valid wallet that is registered nowhere.
         if (reg) {
-          const sub = await connection.getAccountInfo(submissionPda(sessionPda, kp.publicKey));
+          const candidate = await readExam.getCandidate(sessionId, identity.address);
           if (cancelled) return;
-          if (!sub) {
+          if (!candidate.exists) {
             setCodeRejected(true);
-            setStudentKeypair(null);
+            identityKey.current = null;
+            setStudentIdentity(null);
             setExamCode(null);
             return;
           }
         }
-        setStudentKeypair(reg ? kp : null);
+        identityKey.current = reg ? key : null;
+        setStudentIdentity(reg ? identity : null);
       })
       .catch(() => {
-        // A thrown (not "does not exist") error here means the fetch
+        // A thrown (not "does not exist") error here means the read
         // itself failed -- almost always offline, sometimes a transient
         // RPC hiccup. Either way this is retried automatically the
         // moment `onlineStatus` flips back to "online" below, so this
@@ -458,15 +466,16 @@ export default function TakeTest() {
       cancelled = true;
     };
     // Re-runs on every reconnect (onlineStatus flips to "online"), not
-    // just when sessionPda/activeRoll change -- that's what turns a
+    // just when sessionId/activeRoll change -- that's what turns a
     // failed check on page load while offline into an automatic retry
-    // rather than a permanent false negative.
+    // rather than a permanent false negative (a check that succeeded is
+    // not repeated; see `identityKey`).
     // `examCode` and whether the session has loaded join the deps: nothing
     // can derive until the code arrives and the session read lands. Keyed
     // on `session !== null` rather than the whole object so a routine 6s
     // poll does not re-derive (PBKDF2 at 600k iterations is not free).
-  }, [sessionPda, activeRoll, onlineStatus, log, session !== null, examCode]);
-
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionId, activeRoll, onlineStatus, session !== null, examCode]);
 
   // Smooth 1s countdown between the (once-a-minute) chain-clock syncs --
   // see useLocalClock.
@@ -486,11 +495,29 @@ export default function TakeTest() {
   // to know when a pending submission appears/clears without polling.
   const [pendingReason, setPendingReason] = useState<PendingSubmissionReason | null>(null);
   useEffect(() => {
-    if (!sessionPda) return;
-    setPendingReason(loadPendingSubmission(sessionPda)?.reason ?? null);
-  }, [sessionPda]);
+    if (!sessionId) return;
+    setPendingReason(loadPendingSubmission(sessionId)?.reason ?? null);
+  }, [sessionId]);
 
   const [funded, setFunded] = useState(false);
+  /**
+   * The derived wallet's balance (wei) when it is too small to pay for
+   * even one more answer and the lock; null otherwise.
+   *
+   * The student never sees a wallet, so "insufficient funds" from the
+   * network would be meaningless to them. On a real network the only
+   * source of gas money is what the creator sent at registration, so the
+   * only useful thing to say is "tell your teacher".
+   */
+  const [lowBalanceWei, setLowBalanceWei] = useState<bigint | null>(null);
+  const checkBalance = async (address: string) => {
+    try {
+      const [balance, feePerGas] = await Promise.all([balanceOf(address), currentFeePerGas()]);
+      setLowBalanceWei(balance < MIN_USEFUL_GAS * feePerGas ? balance : null);
+    } catch {
+      // Unknown is not "low": say nothing rather than raise a false alarm.
+    }
+  };
   const [questions, setQuestions] = useState<Question[] | null>(null);
   const [paperHashMismatch, setPaperHashMismatch] = useState(false);
   const [answers, setAnswers] = useState<RawAnswer[] | null>(null);
@@ -501,6 +528,9 @@ export default function TakeTest() {
   const [marked, setMarked] = useState<Set<number>>(new Set());
   const [showReviewModal, setShowReviewModal] = useState(false);
   const initialized = useRef(false);
+  // Questions the student changed in THIS page session. A blank only ever
+  // overwrites a stored answer for one of these -- see collectUnsavedAnswers.
+  const touchedRef = useRef<Set<number>>(new Set());
   const questionNavRef = useRef<HTMLDivElement>(null);
 
   // The nav is now a single scrollable row instead of a wrapping grid, so
@@ -514,21 +544,35 @@ export default function TakeTest() {
   }, [currentIndex]);
 
   useEffect(() => {
-    if (!studentKeypair) return;
+    if (!studentIdentity) return;
+    let cancelled = false;
     setFunded(false);
-    ensureStudentFunded(studentKeypair)
-      .then(() => setFunded(true))
-      .catch((err) => log(`error: could not fund your test -- ${describeError(err)}`));
-  }, [studentKeypair, log]);
+    setLowBalanceWei(null);
+    // Tops up on a local Hardhat node only; a no-op on any real network,
+    // where the creator's funding at registration is all there is.
+    ensureStudentFunded(studentIdentity.address)
+      .then(() => {
+        if (cancelled) return;
+        setFunded(true);
+        return checkBalance(studentIdentity.address);
+      })
+      .catch((err) => {
+        if (!cancelled) log(`error: could not fund your test -- ${describeError(err)}`);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- checkBalance only touches a state setter.
+  }, [studentIdentity, log]);
 
   useEffect(() => {
     if (!session?.contentKeyRevealed || questions || paperHashMismatch) return;
     storage
       .get(session.questionsUri)
-      .then((ciphertext) => decryptPaper(ciphertext, new Uint8Array(session.questionsDecryptionKey)))
+      .then((ciphertext) => decryptPaper(ciphertext, session.questionsDecryptionKey))
       .then(async (plaintext) => {
         const computed = await sha256(plaintext);
-        if (!bytesEqual(computed, new Uint8Array(session.questionsContentHash))) {
+        if (!bytesEqual(computed, session.questionsContentHash)) {
           // Fails closed -- this page gates access to the exam itself, so a
           // mismatch (tampered ciphertext, wrong key) must block, not warn.
           setPaperHashMismatch(true);
@@ -552,22 +596,27 @@ export default function TakeTest() {
   // written by every submitAnswer call) is what makes a like-for-like
   // per-question comparison possible.
   useEffect(() => {
-    if (!questions || initialized.current || !sessionPda || activeRoll === null) return;
+    // Waits for the paper stored on-chain, not just for the questions. The
+    // two load independently, and seeding from a paper that has not
+    // arrived yet would leave every question blank -- after which the
+    // answers already saved from another device look like "unsaved
+    // blanks" and the next flush would erase them. Every registered
+    // student has a paper from the moment they are registered, so this
+    // only ever waits for the read itself.
+    if (!questions || initialized.current || !sessionId || activeRoll === null || !submission) return;
     initialized.current = true;
-    const local = loadExamAnswers(sessionPda, activeRoll);
-    const startTimeMs = session ? session.startTime.toNumber() * 1000 : null;
+    const local = loadExamAnswers(sessionId, activeRoll);
+    const startTimeMs = session ? session.startTime * 1000 : null;
     setAnswers(
       questions.map((q, i) => {
         const savedBytes = submission ? submittedAnswerFor(submission, i) : null;
         const chainAnswer = savedBytes ? decodeAnswer(q, savedBytes) : null;
-        // timestamps[i] is a plain number (on-chain u32, see
-        // CandidateSubmissionAccount's own doc comment in hooks.ts) --
-        // not a BN, so no .toNumber() here. Calling it unconditionally
-        // crashed this exact effect (whose whole job is recovering
-        // answers after a reload) on every reload once at least one
-        // answer had been saved on-chain.
+        // timestamps[i] is a plain number: seconds elapsed since the
+        // test's start_time when this answer was last written.
         const chainUpdatedAtMs =
-          chainAnswer && startTimeMs !== null && submission ? startTimeMs + submission.timestamps[i] * 1000 : null;
+          chainAnswer && startTimeMs !== null && submission
+            ? startTimeMs + (submission.timestamps[i] ?? 0) * 1000
+            : null;
         const localAnswer = local?.answers[i] ?? null;
         const localUpdatedAtMs = local?.answerUpdatedAtMs[i] ?? null;
         if (localAnswer && (chainUpdatedAtMs === null || (localUpdatedAtMs ?? 0) > chainUpdatedAtMs)) {
@@ -576,10 +625,10 @@ export default function TakeTest() {
         return chainAnswer ?? emptyRawAnswer(q);
       })
     );
-  }, [questions, submission, session, sessionPda, activeRoll]);
+  }, [questions, submission, session, sessionId, activeRoll]);
 
-  const startTimeNum = session ? session.startTime.toNumber() : null;
-  const durationNum = session ? session.durationSeconds.toNumber() : null;
+  const startTimeNum = session ? session.startTime : null;
+  const durationNum = session ? session.durationSeconds : null;
   const secondsUntilStart = startTimeNum !== null && localNow !== null ? startTimeNum - localNow : null;
   const secondsLeft =
     startTimeNum !== null && durationNum !== null && localNow !== null
@@ -658,19 +707,27 @@ export default function TakeTest() {
     }
   };
 
-  // Below reference sessionPda/studentKeypair before the component's own
+  // Below reference sessionId/studentIdentity before the component's own
   // "invalid session"/"no roll entered yet" early returns (further down)
   // would otherwise narrow them to non-null -- every hook in this
   // component must run unconditionally on every render (React's Rules of
   // Hooks), so hooks can't be declared after an early return. Each guard
   // clause re-establishes the same non-null narrowing locally instead.
+  // A failed send is the moment an empty wallet shows itself, so re-read
+  // the balance alongside logging the error (whose own text already says
+  // "not enough AVAX" for that case -- see chainErrors.ts).
+  const reportSendError = (err: unknown) => {
+    log(`error: ${describeError(err)}`);
+    if (studentIdentity && !chainErrorCode(err)) void checkBalance(studentIdentity.address);
+  };
+
   const handleSave = (index: number) =>
     runExclusive(async () => {
-      if (!answers || !program || !studentKeypair || !sessionPda) return;
+      if (!answers || !studentIdentity || !sessionId) return;
       const bytes = canonicalizeAnswer(answers[index]);
-      // A one-entry batch. Saving a single answer is the same instruction
-      // as saving a whole paper -- there is no per-question one any more.
-      await submitAnswersBuilder(program, sessionPda, studentKeypair.publicKey, [{ index, bytes }]).rpc();
+      // A one-entry batch. Saving a single answer is the same call as
+      // saving a whole paper -- there is no per-question one.
+      await sendAnswers(studentIdentity, sessionId, [{ index, bytes }]);
       // Silent: this fires once per saved answer, up to once per question --
       // routine confirmation, not something worth interrupting the screen
       // for. The "saved"/"unsaved changes" badge next to the button already
@@ -684,7 +741,7 @@ export default function TakeTest() {
       if (questions && index < questions.length - 1) {
         setCurrentIndex(index + 1);
       }
-    }).catch((err) => log(`error: ${describeError(err)}`));
+    }).catch((err) => reportSendError(err));
 
   // Every answered-but-not-yet-on-chain question, compared against
   // `submission.answers` the same way the "unsaved changes" badge already
@@ -698,28 +755,31 @@ export default function TakeTest() {
       if (bytes.length === 0) return;
       const saved = submission ? submittedAnswerFor(submission, i) : null;
       if (saved && bytesEqual(saved, bytes)) return;
+      // Nothing selected and nothing stored: clearing an already-empty
+      // slot would spend the student's gas to change nothing.
+      if (!saved && bytes[0] === UNANSWERED_BYTE) return;
+      // A blank replaces a stored answer only when the student cleared
+      // that question themselves on this page. A blank they never touched
+      // means "this page has not shown the stored answer", never "erase
+      // it": sending it would silently cost them the mark.
+      if (bytes[0] === UNANSWERED_BYTE && !touchedRef.current.has(i)) return;
       dirty.push({ index: i, bytes });
     });
     return dirty;
   };
 
-  // Batches every unsaved answer into as few transactions as possible.
+  // Sends every unsaved answer in ONE transaction: an entry is two bytes of
+  // calldata, and a whole 120-question paper is about 600k gas, far under
+  // a block's limit -- so there is nothing to split.
   // Note this does NOT go through runExclusive itself -- it's a plain
   // helper called BY every exclusive operation below (handleSaveAll,
   // attemptSubmit, the periodic flush), which already hold the mutex by
   // the time they call it.
   const flushUnsavedAnswers = async (): Promise<number> => {
-    if (!program || !studentKeypair || !sessionPda) return 0;
+    if (!studentIdentity || !sessionId) return 0;
     const dirty = collectUnsavedAnswers();
     if (dirty.length === 0) return 0;
-    const wallet = walletForStudent(studentKeypair);
-    // One instruction carries the whole paper: each entry is an index byte
-    // and an answer byte, so even MAX_QUESTIONS of them is a few hundred
-    // bytes, far under a transaction's limit.
-    const instructions = [
-      await submitAnswersBuilder(program, sessionPda, studentKeypair.publicKey, dirty).instruction(),
-    ];
-    await sendInBatches(wallet, instructions, ANSWER_FLUSH_BATCH_SIZE, undefined, PRIORITY_FLOOR_STUDENT);
+    await sendAnswers(studentIdentity, sessionId, dirty);
     return dirty.length;
   };
 
@@ -733,7 +793,7 @@ export default function TakeTest() {
           : "info: nothing to save -- every answered question is already saved",
         { silent: true }
       );
-    }).catch((err) => log(`error: ${describeError(err)}`));
+    }).catch((err) => reportSendError(err));
 
   // Pure local navigation -- no save, no on-chain write. Nothing typed but
   // unsaved is lost (it stays in `answers` state, same as clicking a number
@@ -763,11 +823,11 @@ export default function TakeTest() {
    * unlocked through no fault of the student's.
    *
    * The submitTest result is classified by error TYPE, not just success/
-   * failure, via solana.ts's anchorErrorCode:
+   * failure, via chain.ts's chainErrorCode:
    *  - AlreadyLocked -> treated as success (an earlier attempt already
    *    landed -- exactly "reconnect after an offline submission that
    *    secretly already went through").
-   *  - any other AnchorError (e.g. SessionNotUnlocked, if a teacher ended
+   *  - any other contract error (e.g. SessionNotUnlocked, if a teacher ended
    *    the exam while this was queued) -> permanent failure, surfaced
    *    and never retried -- retrying it forever would show "pending"
    *    indefinitely for something that can never succeed.
@@ -775,59 +835,53 @@ export default function TakeTest() {
    *    pending marker is kept so the next reconnect tries again.
    */
   const attemptSubmit = async (reason: PendingSubmissionReason) => {
-    if (!program || !studentKeypair || !sessionPda) return;
+    if (!studentIdentity || !sessionId) return;
+    // Captured once: everything below must act as the same student even
+    // if a re-render swaps the state out mid-await.
+    const identity = studentIdentity;
     // Wrap the store writes so the status UI's React state (pendingReason,
     // which the localStorage-backed store itself can't push updates for)
     // never drifts from what's actually persisted.
     const markPending = () => {
-      markPendingSubmission(sessionPda, reason);
+      markPendingSubmission(sessionId, reason);
       setPendingReason(reason);
     };
     const clearPending = () => {
-      clearPendingSubmission(sessionPda);
+      clearPendingSubmission(sessionId);
       setPendingReason(null);
     };
     try {
       await flushUnsavedAnswers();
     } catch (err) {
-      const code = anchorErrorCode(err);
+      const code = chainErrorCode(err);
       if (code !== "ExamWindowClosed") {
         if (!code) markPending();
-        log(`error: ${describeError(err)}`);
+        reportSendError(err);
         return;
       }
       // else: fall through to attempt the lock anyway -- see doc comment.
     }
     try {
-      // No system_program: the submission was created at registration, so
-      // locking allocates nothing.
-      await program.methods
-        .submitTest()
-        .accounts({ candidate: studentKeypair.publicKey, testSession: sessionPda })
-        .rpc();
+      await sendTx(() => examForStudent(identity).submitTest(sessionId));
       clearPending();
-      clearExamAnswers(sessionPda);
+      clearExamAnswers(sessionId);
       log("test submitted and locked", { silent: true });
       // The locked flag drives the whole end-of-exam UI, so read it back
       // straight away instead of leaving the screen stale for up to 30s.
       refresh();
-      // Nothing left for this keypair to ever sign again -- return whatever
+      // Nothing left for this wallet to ever sign again -- return whatever
       // funding headroom wasn't spent instead of leaving it stranded, back
       // to the session's own authority -- the creator who actually funded
-      // it at registration time (see RegisterStudents.tsx), not a shared
-      // treasury. Best-effort: never throws, so it can't turn a successful
-      // submission into a reported failure.
-      //
-      // Sweeps to `rentPayer`, not `authority`. They are the same wallet
-      // on an unsponsored test, but on a sponsored one the payer is a
-      // relayer and it is the relayer's money that funded this wallet --
-      // sweeping to the creator would quietly hand it the sponsor's float.
-      if (session) sweepUnusedFunds(studentKeypair, session.rentPayer);
+      // it at registration time (see RegisterStudents.tsx). Best-effort:
+      // never throws, and deliberately not awaited, so it can neither turn
+      // a successful submission into a reported failure nor hold the
+      // "submitted" screen back.
+      if (session) void sweepUnusedFunds(identity, session.authority);
     } catch (err) {
-      const code = anchorErrorCode(err);
+      const code = chainErrorCode(err);
       if (code === "AlreadyLocked") {
         clearPending();
-        clearExamAnswers(sessionPda);
+        clearExamAnswers(sessionId);
         log("test submitted and locked", { silent: true });
         refresh();
         return;
@@ -838,7 +892,7 @@ export default function TakeTest() {
         return;
       }
       markPending();
-      log(`error: ${describeError(err)}`);
+      reportSendError(err);
     }
   };
 
@@ -846,8 +900,8 @@ export default function TakeTest() {
 
   // Kept fresh every render so the event listeners below (registered once
   // per examActive transition, not every render) always call the current
-  // attemptSubmit -- which itself closes over the current program/
-  // studentKeypair -- instead of a stale one from whenever the listener
+  // attemptSubmit -- which itself closes over the current
+  // studentIdentity -- instead of a stale one from whenever the listener
   // was first attached. A separate ref from handleSubmitTest (the manual-
   // click path) since this one needs its own "integrity-violation" reason
   // recorded, not "manual", if the network isn't there to send it.
@@ -868,7 +922,7 @@ export default function TakeTest() {
     deadlineSubmitTriggered.current = true;
     runExclusive(() => attemptSubmit("deadline-reached"));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runExclusive/attemptSubmit close over
-    // this render's program/studentKeypair/sessionPda, which is exactly what should fire here.
+    // this render's studentIdentity/sessionId, which is exactly what should fire here.
   }, [examOver, locked]);
 
   // The actual reconnection response: on every offline -> online
@@ -884,9 +938,9 @@ export default function TakeTest() {
   useEffect(() => {
     const cameBackOnline = wasOffline.current && onlineStatus === "online";
     wasOffline.current = onlineStatus === "offline";
-    if (!cameBackOnline || !sessionPda) return;
+    if (!cameBackOnline || !sessionId) return;
     runExclusive(async () => {
-      const pending = loadPendingSubmission(sessionPda);
+      const pending = loadPendingSubmission(sessionId);
       if (pending) {
         await attemptSubmit(pending.reason);
       } else {
@@ -895,7 +949,7 @@ export default function TakeTest() {
       }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- same reasoning as the effect above.
-  }, [onlineStatus, sessionPda]);
+  }, [onlineStatus, sessionId]);
 
   // Periodic autosave. Until a flush lands, an answer exists only in React
   // state and localStorage -- recoverable on a reload, lost with the
@@ -914,9 +968,9 @@ export default function TakeTest() {
   // answers.
   const autoFlushRef = useRef<() => void>(() => {});
   autoFlushRef.current = () => {
-    if (locked || examOver || onlineStatus === "offline" || !sessionPda) return;
+    if (locked || examOver || onlineStatus === "offline" || !sessionId) return;
     if (!submissionLoaded) return;
-    if (loadPendingSubmission(sessionPda)) return;
+    if (loadPendingSubmission(sessionId)) return;
     if (collectUnsavedAnswers().length === 0) return;
     runExclusive(async () => {
       const count = await flushUnsavedAnswers();
@@ -938,7 +992,7 @@ export default function TakeTest() {
 
   // The threshold trigger, so a fast answerer doesn't wait out the timer
   // with a large unsaved window. Runs on every answer change; collect is a
-  // array scan over at most MAX_QUESTIONS and sends nothing when clean.
+  // array scan over at most the paper's question count and sends nothing when clean.
   useEffect(() => {
     if (collectUnsavedAnswers().length >= AUTOSAVE_DIRTY_THRESHOLD) autoFlushRef.current();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- collectUnsavedAnswers closes over
@@ -1034,16 +1088,16 @@ export default function TakeTest() {
     };
   }, [examActive, log]);
 
-  if (!sessionPda) {
+  if (!sessionId) {
     return (
       <section className="card">
         <h2>Take test</h2>
-        <p className="hint error">that's not a valid test pubkey</p>
+        <p className="hint error">that's not a valid test link</p>
       </section>
     );
   }
 
-  if (activeRoll === null || !studentKeypair) {
+  if (activeRoll === null || !studentIdentity) {
     return (
       <section className="card">
         <h2>Take test</h2>
@@ -1165,7 +1219,9 @@ export default function TakeTest() {
             connection is back.
           </p>
         )}
-        {!checking && !registrationCheckFailed && !loginError && activeRoll !== null && !registration && (
+        {/* Not while the exam code is still being asked for: nothing has
+            been looked up yet, so "not registered" would be a guess. */}
+        {!checking && !registrationCheckFailed && !loginError && !needsExamCode && activeRoll !== null && !registration && (
           <p className="hint error">
             Roll number {activeRoll} isn't registered for this test. Ask your teacher to register you, then try
             again.
@@ -1205,10 +1261,21 @@ export default function TakeTest() {
             {connectionStatus.icon} {connectionStatus.label}
           </Badge>
         </div>
-        <p className="mono">{sessionPda.toBase58()}</p>
+        <p className="mono" style={{ overflowWrap: "anywhere" }}>
+          {sessionId}
+        </p>
         <p className="hint">
           {registration?.name} (Roll No. {activeRoll}) -- {funded ? "ready" : "setting up..."}, no wallet needed.
         </p>
+        {/* Only while there is still something to pay for: after a
+            successful submission the wallet is swept to zero on purpose. */}
+        {lowBalanceWei !== null && !locked && !examOver && (
+          <p className="hint error" role="alert">
+            This test's funding has run out ({formatAvax(lowBalanceWei, 6)} {NATIVE_SYMBOL} left -- not enough to pay
+            the network fee for saving an answer). Your answers are kept on this device; tell your teacher or
+            invigilator now so they can top up your registration.
+          </p>
+        )}
         {!session && <p>loading test...</p>}
         {session && !session.isUnlocked && (
           <p>
@@ -1231,7 +1298,7 @@ export default function TakeTest() {
         )}
         {(locked || examOver) && (
           <p>
-            <Link to={`/session/${sessionPda.toBase58()}/results?roll=${activeRoll}`}>View results</Link>
+            <Link to={`/session/${sessionId}/results?roll=${activeRoll}`}>View results</Link>
           </p>
         )}
         {examActive && violations > 0 && (
@@ -1304,14 +1371,15 @@ export default function TakeTest() {
               answer={answers[currentIndex]}
               disabled={!canAnswer || busy}
               onChange={(a) => {
+                touchedRef.current.add(currentIndex);
                 setAnswers((prev) => prev && prev.map((old, i) => (i === currentIndex ? a : old)));
                 // Persisted on every change, not only on save -- this is
                 // what survives a reload/outage before "Save answer" or
                 // "Save all" ever reaches the chain. Never depends on
                 // that network call succeeding first, per this feature's
                 // own requirement.
-                if (sessionPda && activeRoll !== null && questions) {
-                  saveExamAnswer(sessionPda, activeRoll, currentIndex, a, questions.length);
+                if (sessionId && activeRoll !== null && questions) {
+                  saveExamAnswer(sessionId, activeRoll, currentIndex, a, questions.length);
                 }
               }}
             />

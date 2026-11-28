@@ -3,6 +3,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { db } from "../../_db.js";
 import { auditLog, testListings } from "../../../src/db/schema.js";
 import { requireTeacherWallet } from "../../_auth.js";
+import { firstParam, parseSessionId, sameWallet } from "../../_ids.js";
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== "GET") {
@@ -13,13 +14,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const wallet = requireTeacherWallet(req);
   if (!wallet) return void res.status(401).json({ error: "not signed in as a teacher" });
 
-  const raw = req.query.pda;
-  const pda = Array.isArray(raw) ? raw[0] : raw;
-  if (!pda) return void res.status(400).json({ error: "missing test pda" });
+  // The session id, lowercased (see api/tests/[pda]/meta.ts's pdaFromReq).
+  const pda = parseSessionId(firstParam(req.query.pda));
+  if (!pda) return void res.status(400).json({ error: "missing or invalid test id" });
 
   const database = db();
   const [listing] = await database.select().from(testListings).where(eq(testListings.testPda, pda)).limit(1);
-  if (!listing || listing.createdByWallet !== wallet) {
+  if (!listing || !sameWallet(listing.createdByWallet, wallet)) {
     res.status(403).json({ error: "you are not the creator of this test" });
     return;
   }

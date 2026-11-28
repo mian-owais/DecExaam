@@ -2,6 +2,7 @@ import { createContext, useContext, useState, type ReactNode } from "react";
 import { useEnsureTeacherSession } from "./teacherAuth";
 import { fetchCreatorStatus, type CreatorStatus } from "./creatorApi";
 import type { Tier } from "./pricingRules";
+import { isLocalDev } from "./localDev";
 
 type CreatorAuthValue = {
   // null = not checked yet this session, distinct from any real status.
@@ -46,6 +47,20 @@ export function CreatorAuthProvider({ children }: { children: ReactNode }) {
     setError(null);
     try {
       await ensureTeacherSession();
+      // LOCAL DEVELOPMENT ONLY (see localDev.ts). `vite dev` against a
+      // local Hardhat node has no API and no database to hold an approval,
+      // so the connected wallet is treated as an approved creator on the
+      // most permissive tier ("extended": up to 120 questions, no student
+      // cap). `isLocalDev` is the literal `false` in every production
+      // build, so this branch is not shipped. The contract's own checks
+      // are untouched either way.
+      if (isLocalDev) {
+        setStatus("approved");
+        setRejectionReason(null);
+        setFreeTestsUsed(0);
+        setTier("extended");
+        return "approved";
+      }
       const result = await fetchCreatorStatus();
       setStatus(result.status);
       setRejectionReason(result.rejectionReason ?? null);

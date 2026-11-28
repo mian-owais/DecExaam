@@ -52,8 +52,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const isImageUpload = !!requestedType && IMAGE_CONTENT_TYPES.has(requestedType);
 
     if (isImageUpload) {
-      // A registering creator has proven wallet control via Sign-In-with-
-      // Solana (requireTeacherWallet) but is neither an editor/admin nor
+      // A registering creator has proven wallet control via a signed
+      // wallet challenge (requireTeacherWallet) but is neither an editor/admin nor
       // even approved yet -- that's the whole point of uploading a logo
       // *during* registration. Checked first since it's a plain JWT
       // verify with no DB round-trip, unlike requireAccountRole below,

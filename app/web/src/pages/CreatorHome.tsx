@@ -1,8 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { useWallet } from "@solana/wallet-adapter-react";
-import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
-import type { PublicKey } from "@solana/web3.js";
+import { useWallet } from "../evm/wallet";
+import WalletConnectButton from "../components/WalletConnectButton";
+import { isLocalDev } from "../localDev";
+import { sameAddress } from "../sessionShape";
 import Icon from "../components/Icon";
 import PageHeader from "../components/PageHeader";
 import StatCard from "../components/StatCard";
@@ -13,7 +14,7 @@ import { TileGrid, TileLink } from "../components/Tile";
 import Badge from "../components/Badge";
 import { cached, invalidate } from "../chainCache";
 import { buildCreatorRosterStats, scoreTone } from "../history";
-import { listTestSessions, sessionRoleFor, statusLabel } from "../solana";
+import { listTestSessions, sessionRoleFor, shortenHex, statusLabel } from "../chain";
 import { fetchAllTestListings, type TestListing } from "../testListingApi";
 import type { SessionRosterStats } from "../rollNumber";
 import type { TestSessionAccount } from "../hooks";
@@ -21,33 +22,35 @@ import type { ScorePoint } from "../components/ScoreHistoryChart";
 
 const ScoreHistoryChart = lazy(() => import("../components/ScoreHistoryChart"));
 
-function shorten(base58: string): string {
-  return `${base58.slice(0, 6)}...${base58.slice(-6)}`;
+function shorten(hex: string): string {
+  return shortenHex(hex, 6, 6);
 }
 
-type Row = { pubkey: PublicKey; account: TestSessionAccount; stats: SessionRosterStats | null };
+type Row = { sessionId: string; account: TestSessionAccount; stats: SessionRosterStats | null };
 
 export default function CreatorHome() {
-  const { publicKey, connecting, wallet } = useWallet();
+  const { address, connecting } = useWallet();
 
   const [listings, setListings] = useState<TestListing[] | null>(null);
   const [rows, setRows] = useState<Row[] | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
 
   useEffect(() => {
-    // Free (Postgres, no Solana RPC) and independent of the wallet resolving --
+    // Free (Postgres, no chain RPC) and independent of the wallet resolving --
     // titles for published tests can paint before anything chain-related does.
+    // Local development has no /api backend (localDev.ts): nothing to ask.
+    if (isLocalDev) return;
     fetchAllTestListings()
       .then(setListings)
       .catch(() => {
         // Best-effort: rows still render, just with TestSession.name or a
-        // shortened pubkey instead of a listing title.
+        // shortened session id instead of a listing title.
       });
   }, [refreshTick]);
 
   useEffect(() => {
     setRows(null);
-    if (!publicKey) return;
+    if (!address) return;
     let cancelled = false;
 
     cached("sessions", 60_000, listTestSessions)
@@ -55,15 +58,15 @@ export default function CreatorHome() {
         if (cancelled) return;
         // Created by this wallet, or configured as one of its signers --
         // see sessionRoleFor. Both lists have to agree with the dashboard's.
-        const mine = all.filter((s) => sessionRoleFor(s.account, publicKey) !== null);
+        const mine = all.filter((s) => sessionRoleFor(s.account, address) !== null);
         // Paint immediately with what's already known (name, status, start
         // time) -- stats fill in a moment later without blocking this.
-        setRows(mine.map((s) => ({ pubkey: s.pubkey, account: s.account, stats: null })));
+        setRows(mine.map((s) => ({ sessionId: s.sessionId, account: s.account, stats: null })));
 
         const statsBySession = await buildCreatorRosterStats(mine);
         if (cancelled) return;
         setRows(
-          mine.map((s) => ({ pubkey: s.pubkey, account: s.account, stats: statsBySession.get(s.pubkey.toBase58()) ?? null }))
+          mine.map((s) => ({ sessionId: s.sessionId, account: s.account, stats: statsBySession.get(s.sessionId) ?? null }))
         );
       })
       .catch(() => {
@@ -73,7 +76,7 @@ export default function CreatorHome() {
     return () => {
       cancelled = true;
     };
-  }, [publicKey, refreshTick]);
+  }, [address, refreshTick]);
 
   const handleRefresh = useCallback(() => {
     invalidate("sessions");
@@ -82,12 +85,13 @@ export default function CreatorHome() {
 
   const listingByPda = useMemo(() => {
     const map = new Map<string, TestListing>();
-    for (const l of listings ?? []) map.set(l.testPda, l);
+    // The API returns session ids lowercase; keyed lowercase regardless.
+    for (const l of listings ?? []) map.set(l.testPda.toLowerCase(), l);
     return map;
   }, [listings]);
 
   const titleFor = useCallback(
-    (row: Row) => listingByPda.get(row.pubkey.toBase58())?.title || row.account.name || shorten(row.pubkey.toBase58()),
+    (row: Row) => listingByPda.get(row.sessionId)?.title || row.account.name || shorten(row.sessionId),
     [listingByPda]
   );
 
@@ -107,26 +111,26 @@ export default function CreatorHome() {
     return {
       // Only the ones this wallet actually created -- the list now also
       // carries tests it is merely a signer on, which it did not create.
-      testsCount: publicKey ? rows.filter((r) => r.account.authority.equals(publicKey)).length : rows.length,
+      testsCount: address ? rows.filter((r) => sameAddress(r.account.authority, address)).length : rows.length,
       registered,
       certificatesIssued,
       averagePct: pcts.length > 0 ? pcts.reduce((a, b) => a + b, 0) / pcts.length : null,
       loaded: loaded === rows.length,
     };
-  }, [rows, publicKey]);
+  }, [rows, address]);
 
   const chartPoints: ScorePoint[] = useMemo(() => {
     if (!rows) return [];
     const withScores = rows
       .filter((r) => r.stats && r.stats.averagePct !== null)
-      .sort((a, b) => a.account.startTime.toNumber() - b.account.startTime.toNumber());
+      .sort((a, b) => a.account.startTime - b.account.startTime);
     return withScores.slice(-12).map((r) => {
       const pct = r.stats!.averagePct as number;
       return { label: titleFor(r), pct: pct * 100, detail: `avg of ${r.stats!.scored} scored`, tone: scoreTone(pct) };
     });
   }, [rows, titleFor]);
 
-  if (connecting || (wallet && !publicKey)) {
+  if (connecting && !address) {
     return (
       <section className="card">
         <PageHeader title="Your exam history" />
@@ -135,12 +139,12 @@ export default function CreatorHome() {
     );
   }
 
-  if (!publicKey) {
+  if (!address) {
     return (
       <section className="card">
         <PageHeader title="Your exam history" description="Connect your wallet to see every test you've created." />
         <div className="row wrap" style={{ marginTop: 12 }}>
-          <WalletMultiButton />
+          <WalletConnectButton />
         </div>
         <TileGrid>
           <TileLink to="/create" icon="plus" title="Create a test" description="Set up a new exam." />
@@ -157,7 +161,7 @@ export default function CreatorHome() {
           title="Your exam history"
           description={
             <>
-              Everything <code className="mono">{shorten(publicKey.toBase58())}</code> has run on DecExam.
+              Everything <code className="mono">{shorten(address)}</code> has run on DecExam.
             </>
           }
           actions={
@@ -237,19 +241,19 @@ export default function CreatorHome() {
               <tbody>
                 {rows
                   .slice()
-                  .sort((a, b) => b.account.startTime.toNumber() - a.account.startTime.toNumber())
+                  .sort((a, b) => b.account.startTime - a.account.startTime)
                   .map((r) => {
                     const status = statusLabel(r.account.status);
                     const pct = r.stats?.averagePct ?? null;
                     return (
-                      <tr key={r.pubkey.toBase58()}>
+                      <tr key={r.sessionId}>
                         {/* Same as the dashboard's test list -- the name
                             is a link to the test, so both tables behave
                             the same way when you click a name. */}
                         <td data-label="Test">
                           <Link
                             className="row-title-link"
-                            to={`/session/${r.pubkey.toBase58()}`}
+                            to={`/session/${r.sessionId}`}
                             aria-label={`Open ${titleFor(r)}`}
                           >
                             {titleFor(r)}
@@ -269,7 +273,7 @@ export default function CreatorHome() {
                               latter is layout only and left this rendering
                               as bare lowercase link text, outweighed by
                               the status badge two cells away. */}
-                          <Link className="table-action" to={`/session/${r.pubkey.toBase58()}`}>
+                          <Link className="table-action" to={`/session/${r.sessionId}`}>
                             Open
                             <Icon name="arrowRight" size={14} />
                           </Link>

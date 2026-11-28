@@ -19,11 +19,9 @@ import { drawQr, qrMatrix } from "./qrCode";
 export type CertificateImageData = {
   studentName: string;
   /**
-   * The exam's on-chain `TestSession.name`. Optional because a
-   * `Certificate` outlives its session -- `close_session` can remove the
-   * TestSession account while the certificate remains valid and
-   * verifiable -- so a certificate issued for a since-closed exam simply
-   * omits the line rather than printing a placeholder.
+   * The exam's on-chain session name. Optional so a certificate whose
+   * session name is blank or could not be read simply omits the line
+   * rather than printing a placeholder.
    */
   testName?: string;
   rollNumber: number;
@@ -31,8 +29,10 @@ export type CertificateImageData = {
   displayRoll?: string;
   score: number;
   questionCount: number;
-  sessionPda: string;
-  candidatePda: string;
+  /** The session id: `0x` + 64 hex digits. Printed in full. */
+  sessionId: string;
+  /** The candidate's wallet address: `0x` + 40 hex digits. Printed in full. */
+  candidateAddress: string;
   issuedAt: Date;
   /**
    * The test creator's white-label branding (creators.brandName/
@@ -415,11 +415,10 @@ async function renderCertificateCanvas(data: CertificateImageData): Promise<HTML
 
   /* --- Exam clause ---
      A fixed slot that always renders something, so every coordinate below
-     it is a constant. A certificate outlives its session (close_session
-     removes the TestSession account), so the exam's name is genuinely
-     optional -- and simply omitting these lines left a visible hole
-     above the result panel. The fallback stays grammatical with the roll
-     line above it, and "below" is honest: the session pubkey in the
+     it is a constant. The exam's name is genuinely optional (a session
+     may be unnamed) -- and simply omitting these lines left a visible
+     hole above the result panel. The fallback stays grammatical with the
+     roll line above it, and "below" is honest: the session id in the
      verification block IS the exam's identity. */
   if (testName) {
     ctx.fillStyle = COLORS.textFaint;
@@ -475,10 +474,18 @@ async function renderCertificateCanvas(data: CertificateImageData): Promise<HTML
     }
   });
 
-  /* --- Verification: full pubkeys, unabridged.
+  /* --- Verification: the full session id and candidate address, unabridged.
      The on-screen card truncates these behind a copy button; the file
      must not, because the file is the artifact someone verifies against
-     the chain without this app in front of them. --- */
+     the chain without this app in front of them.
+
+     A session id is 66 characters (`0x` + 64 hex), half as long again as
+     the base58 key this block was first laid out for. At 22px mono that
+     is ~870px of the ~1430px between this column and the QR, so it fits
+     on one line; `fillFittedText` is the guard for a fallback font with
+     wider glyphs -- it shrinks the type before it would ever run under
+     the QR, and at its 14px floor the id is ~560px, so it is never
+     ellipsised. --- */
   const VERIFY_X = 250;
   ctx.textAlign = "left";
   ctx.fillStyle = COLORS.accentInk;
@@ -486,17 +493,18 @@ async function renderCertificateCanvas(data: CertificateImageData): Promise<HTML
   fillTracked(ctx, "VERIFICATION", VERIFY_X + 76, 1002, 2.4);
 
   const verifyRows: [string, string][] = [
-    ["Test session", data.sessionPda],
-    ["Candidate", data.candidatePda],
+    ["Test session", data.sessionId],
+    ["Candidate", data.candidateAddress],
   ];
+  // Up to the QR's left edge (W - 250 - 226), less a gutter.
+  const VERIFY_MAX_W = W - 250 - 226 - 48 - VERIFY_X;
   let vy = 1056;
   for (const [label, value] of verifyRows) {
     ctx.fillStyle = COLORS.textFaint;
     ctx.font = `500 21px ${SANS}`;
     ctx.fillText(label, VERIFY_X, vy);
     ctx.fillStyle = COLORS.text;
-    ctx.font = `500 22px ${MONO}`;
-    ctx.fillText(value, VERIFY_X, vy + 32);
+    fillFittedText(ctx, value, VERIFY_X, vy + 32, VERIFY_MAX_W, 500, 22, 14, MONO);
     vy += 88;
   }
 
@@ -526,7 +534,7 @@ async function renderCertificateCanvas(data: CertificateImageData): Promise<HTML
   ctx.textAlign = "center";
   ctx.fillStyle = COLORS.textFaint;
   ctx.font = `400 20px ${SANS}`;
-  ctx.fillText("Issued and verified on the Solana blockchain · DecExam", CX, 1462);
+  ctx.fillText("Issued and verified on the Avalanche blockchain · DecExam", CX, 1462);
 
   return canvas;
 }

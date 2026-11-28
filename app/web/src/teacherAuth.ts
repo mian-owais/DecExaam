@@ -1,5 +1,6 @@
 import { useCallback } from "react";
-import { useWallet } from "@solana/wallet-adapter-react";
+import { useWallet } from "./evm/wallet";
+import { isLocalDev } from "./localDev";
 import { walletChallengeMessage } from "./walletChallenge";
 
 const CACHE_KEY = "decexam:teacherSessionPubkey";
@@ -29,47 +30,59 @@ function writeCache(pubkey: string) {
 }
 
 /**
- * Establishes (or reuses) a teacher-scoped session cookie by having the
- * connected wallet sign a short challenge -- the Sign-In-with-Solana step
- * every teacher-only API endpoint (registration requests, batch-register)
- * requires, since this app has no other server-side notion of "who created
- * this test" (see api/_walletAuth.ts).
+ * Returns a function that makes sure the server knows which wallet this
+ * browser controls, signing a challenge if it does not yet.
+ *
+ * The proof is an EIP-191 `personal_sign` of `walletChallengeMessage`
+ * over the wallet's address and the current time. The server recovers
+ * the signer from the signature, checks it is the claimed address and
+ * that the timestamp is fresh, and sets an httpOnly cookie. The request
+ * is
+ *
+ *   POST /api/auth/wallet-session
+ *   { pubkey: <checksummed 0x address>, timestamp: <ms>, signature: <0x + 130 hex> }
+ *
+ * (`pubkey` kept its field name; it now carries an address.)
+ *
+ * Asked for lazily, by the creator-facing page that needs it -- never the
+ * instant a wallet connects -- and at most once an hour per address.
+ *
+ * LOCAL DEVELOPMENT ONLY (`isLocalDev`, see localDev.ts): under `vite
+ * dev` against a local Hardhat node there is no API to sign in to, so
+ * this resolves true without signing or calling anything. The condition
+ * is compiled to `false` in every production build.
  */
 export function useEnsureTeacherSession() {
-  const { publicKey, signMessage } = useWallet();
+  const { address, signMessage } = useWallet();
 
   return useCallback(async (): Promise<boolean> => {
-    if (!publicKey) throw new Error("connect a wallet first");
-    const pubkey = publicKey.toBase58();
+    if (!address) throw new Error("connect a wallet first");
+    if (isLocalDev) return true;
 
     const cached = readCache();
-    if (cached && cached.pubkey === pubkey && cached.expiresAt > Date.now()) return true;
-
-    if (!signMessage) {
-      throw new Error("this wallet doesn't support signing a message -- try Phantom or Solflare");
-    }
+    if (cached && cached.pubkey === address && cached.expiresAt > Date.now()) return true;
 
     const timestamp = Date.now();
-    const message = walletChallengeMessage(pubkey, timestamp);
-    let signatureBytes: Uint8Array;
+    const message = walletChallengeMessage(address, timestamp);
+    let signature: string;
     try {
-      signatureBytes = await signMessage(new TextEncoder().encode(message));
+      signature = await signMessage(message);
     } catch (err) {
-      throw new Error(`wallet declined the sign-in request: ${err instanceof Error ? err.message : String(err)}`);
+      const reason = (err as { shortMessage?: string } | null)?.shortMessage ?? (err instanceof Error ? err.message : String(err));
+      throw new Error(`wallet declined the sign-in request: ${reason}`);
     }
-    const signature = Buffer.from(signatureBytes).toString("base64");
 
     const res = await fetch("/api/auth/wallet-session", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pubkey, timestamp, signature }),
+      body: JSON.stringify({ pubkey: address, timestamp, signature }),
       credentials: "include",
     });
     if (!res.ok) {
       const body = await res.json().catch(() => ({}) as { error?: string });
       throw new Error(body.error || `sign-in failed (${res.status})`);
     }
-    writeCache(pubkey);
+    writeCache(address);
     return true;
-  }, [publicKey, signMessage]);
+  }, [address, signMessage]);
 }

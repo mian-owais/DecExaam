@@ -1,8 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { findStudentSessions, type StudentSessionMatch } from "../rollNumber";
-import { connection, describeError } from "../solana";
-import { decodeSession } from "../accountDecode";
+import { describeError, fetchSession, shortenHex } from "../chain";
 import AuthShell from "../components/AuthShell";
 
 type MatchWithName = StudentSessionMatch & { sessionName: string };
@@ -16,7 +15,7 @@ export default function TakerLogin() {
   const [choices, setChoices] = useState<MatchWithName[] | null>(null);
 
   const goToTest = (m: StudentSessionMatch) =>
-    navigate(`/session/${m.sessionPda.toBase58()}/take?roll=${m.rollNumber}`);
+    navigate(`/session/${m.sessionId}/take?roll=${m.rollNumber}`);
 
   const continueLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -32,15 +31,16 @@ export default function TakerLogin() {
     try {
       const outcome = await findStudentSessions(name, typedRoll);
       if (!outcome.ok) {
+        // Two ways to miss. The lookup starts from the roll number, so it
+        // can say "nobody holds that roll number" or "somebody does, under
+        // another name" -- and deliberately never which name, or which
+        // other roll numbers a name is registered under.
         setError(
-          outcome.reason === "no-such-name"
-            ? `No one is registered as "${name}" for any test. Check the spelling of your name, or ask your ` +
-              `teacher to register you.`
-            : `"${name}" is registered, but not under roll number "${typedRoll}". ` +
-              (outcome.registeredRolls.length > 0
-                ? `Registered under ${outcome.registeredRolls.length === 1 ? "roll number" : "roll numbers"} ` +
-                  `${outcome.registeredRolls.join(", ")} -- try one of those, or the label your teacher gave you.`
-                : `Check the roll number your teacher gave you.`)
+          outcome.reason === "no-such-roll"
+            ? `Roll number "${typedRoll}" isn't registered for any open test. Check the roll number your ` +
+              `teacher gave you, or ask them to register you.`
+            : `Roll number "${typedRoll}" is registered, but not under the name "${name}". Check the spelling ` +
+              `of your name -- it has to match what your teacher registered -- or check that the roll number is yours.`
         );
         return;
       }
@@ -54,18 +54,13 @@ export default function TakerLogin() {
       // guessing which test to open.
       const withNames = await Promise.all(
         matches.map(async (m) => {
-          // Layout-aware: the strict v1 fetch threw for a v2 session, so every
-          // v2 exam in this list was named "Untitled test".
-          const acc = await connection
-            .getAccountInfo(m.sessionPda)
-            .then((info) => (info ? decodeSession(info.data) : null))
-            .catch(() => null);
-          const pda = m.sessionPda.toBase58();
-          // Falling back to the raw 44-character pubkey made a button no
-          // phone could fit, which pushed the entire card wider than the
-          // viewport and cut off every other line on the page.
-          const named = (acc as { name?: string } | null)?.name?.trim();
-          return { ...m, sessionName: named || `Untitled test ${pda.slice(0, 4)}...${pda.slice(-4)}` };
+          // A failed read only costs the test its name in the picker.
+          const acc = await fetchSession(m.sessionId).catch(() => null);
+          // Falling back to the raw 66-character session id made a button
+          // no phone could fit, which pushed the entire card wider than
+          // the viewport and cut off every other line on the page.
+          const named = acc?.name?.trim();
+          return { ...m, sessionName: named || `Untitled test ${shortenHex(m.sessionId, 6, 4)}` };
         })
       );
       setChoices(withNames);
@@ -82,14 +77,14 @@ export default function TakerLogin() {
       tagline="No wallet, no student account -- just the name and ID your teacher registered you with."
       stats={[
         { value: "No wallet", label: "needed to take a test you're registered for" },
-        { value: "Instant", label: "matched straight to your test, no pubkey to remember" },
+        { value: "Instant", label: "matched straight to your test, no link to remember" },
         { value: "Verifiable", label: "your submission is recorded on-chain" },
       ]}
     >
       <h2>Welcome back</h2>
       <p className="hint">
         Enter the same name your teacher registered you with, and your roll number -- you'll go straight to your test, no
-        test pubkey or roll number to remember.
+        test link to remember. Have the exam code from your slip ready.
       </p>
       {/* Labels are sr-only rather than absent: the two fields read
           unambiguously in context, so a visible label each would just add
@@ -137,7 +132,7 @@ export default function TakerLogin() {
           <p className="hint">You're registered under this name and roll number for more than one test -- pick one:</p>
           <div className="test-picker">
             {choices.map((c) => (
-              <button key={c.sessionPda.toBase58()} type="button" onClick={() => goToTest(c)}>
+              <button key={`${c.sessionId}-${c.rollNumber}`} type="button" onClick={() => goToTest(c)}>
                 <span className="test-picker-name">{c.sessionName}</span>
                 <span className="test-picker-roll">Roll number {c.rollNumber}</span>
               </button>

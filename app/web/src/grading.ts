@@ -19,10 +19,10 @@ export type ClassResultRow = {
   questionCount: number;
   scored: boolean;
   /**
-   * A submission account exists at all, distinct from `scored`. Once a
+   * The student sat the paper at all, distinct from `scored`. Once a
    * session reaches "completed", every EXISTING submission has already
-   * been scored (`endTest` blocks any new `submit_answer` before finalize
-   * ever runs -- see the on-chain state machine in state.rs), so
+   * been scored (`endTest` blocks any new `submitAnswers` before scoring
+   * ever runs -- see the state machine in the DecExam contract), so
    * `!scored` at that point should already imply "never submitted." This
    * field checks that directly rather than assuming it, since the
    * distinction matters: reclaiming a no-show's funds is safe, but doing
@@ -97,7 +97,7 @@ export function gradeTone(percent: number, passPercent: number): "success" | "wa
 /* ---------------------------------------------------------------------- */
 
 /**
- * The pass mark is a school's policy, not exam data -- the program has no
+ * The pass mark is a school's policy, not exam data -- the contract has no
  * concept of one, and nothing on-chain can supply it. It is therefore a
  * per-session preference, remembered in localStorage so a teacher who
  * sets 50% once doesn't re-set it on every visit, and it is stated
@@ -118,14 +118,14 @@ function readPassMarks(): Record<string, number> {
   }
 }
 
-export function loadPassPercent(sessionPda: string): number {
-  const stored = readPassMarks()[sessionPda];
+export function loadPassPercent(sessionId: string): number {
+  const stored = readPassMarks()[sessionId];
   return typeof stored === "number" && stored >= 0 && stored <= 100 ? stored : DEFAULT_PASS_PERCENT;
 }
 
-export function savePassPercent(sessionPda: string, percent: number): void {
+export function savePassPercent(sessionId: string, percent: number): void {
   try {
-    localStorage.setItem(PASS_MARK_KEY, JSON.stringify({ ...readPassMarks(), [sessionPda]: percent }));
+    localStorage.setItem(PASS_MARK_KEY, JSON.stringify({ ...readPassMarks(), [sessionId]: percent }));
   } catch {
     // Private-browsing / quota failures are not worth surfacing for a display preference.
   }
@@ -177,7 +177,7 @@ export function rankRows(rows: ClassResultRow[]): RankedRow[] {
 export type ClassStats = {
   /** Everyone on the roster. */
   total: number;
-  /** Students with a submission account -- i.e. who actually sat the exam. */
+  /** Students who actually sat the exam. */
   appeared: number;
   /** Registered but never submitted anything. */
   absent: number;

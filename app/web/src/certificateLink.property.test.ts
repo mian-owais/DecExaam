@@ -8,14 +8,12 @@ import { buildCertificateVerifyUrl, parseCertificateLink } from "./certificateLi
  * if the real rules in certificateLink.ts/rollLabels.ts drift, these
  * tests must fail rather than silently drift with them.
  */
-const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const SESSION_ID_RE = /^0x[0-9a-f]{64}$/;
 const ROLL_LABEL_RE = /^[A-Za-z0-9][A-Za-z0-9 -]{0,19}$/;
 
-const BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-
-const arbPda = fc
-  .array(fc.constantFrom(...BASE58_ALPHABET), { minLength: 32, maxLength: 44 })
-  .map((cs) => cs.join(""));
+const arbSessionId = fc
+  .array(fc.constantFrom(..."0123456789abcdefABCDEF"), { minLength: 64, maxLength: 64 })
+  .map((cs) => `0x${cs.join("")}`);
 
 const arbLabel = fc
   .array(fc.constantFrom(..."ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 -"), {
@@ -32,20 +30,20 @@ const arbOrigin = fc.constantFrom(
   "https://exams.some-school.edu.pk"
 );
 
-test("round-trips every (pda, roll label) a certificate could print", () => {
+test("round-trips every (sessionId, roll label) a certificate could print", () => {
   fc.assert(
-    fc.property(arbOrigin, arbPda, arbLabel, (origin, pda, roll) => {
-      const parsed = parseCertificateLink(buildCertificateVerifyUrl(origin, pda, roll));
-      assert.deepEqual(parsed, { sessionPda: pda, roll });
+    fc.property(arbOrigin, arbSessionId, arbLabel, (origin, sessionId, roll) => {
+      const parsed = parseCertificateLink(buildCertificateVerifyUrl(origin, sessionId, roll));
+      assert.deepEqual(parsed, { sessionId: sessionId.toLowerCase(), roll });
     })
   );
 });
 
 test("ignores the origin entirely -- the same identifiers parse from any host", () => {
   fc.assert(
-    fc.property(arbPda, arbLabel, (pda, roll) => {
-      const a = parseCertificateLink(buildCertificateVerifyUrl("https://decexam-dev.vercel.app", pda, roll));
-      const b = parseCertificateLink(buildCertificateVerifyUrl("https://totally-unrelated.example", pda, roll));
+    fc.property(arbSessionId, arbLabel, (sessionId, roll) => {
+      const a = parseCertificateLink(buildCertificateVerifyUrl("https://decexam-dev.vercel.app", sessionId, roll));
+      const b = parseCertificateLink(buildCertificateVerifyUrl("https://totally-unrelated.example", sessionId, roll));
       assert.deepEqual(a, b);
     })
   );
@@ -56,7 +54,7 @@ test("never returns anything outside its own alphabets, for arbitrary input", ()
     fc.property(fc.string({ maxLength: 600 }), (raw) => {
       const parsed = parseCertificateLink(raw);
       if (parsed === null) return;
-      assert.ok(BASE58_RE.test(parsed.sessionPda), `pda escaped its alphabet: ${JSON.stringify(parsed.sessionPda)}`);
+      assert.ok(SESSION_ID_RE.test(parsed.sessionId), `session id escaped its alphabet: ${JSON.stringify(parsed.sessionId)}`);
       assert.ok(
         /^[1-9][0-9]{0,9}$/.test(parsed.roll) || ROLL_LABEL_RE.test(parsed.roll),
         `roll escaped its alphabet: ${JSON.stringify(parsed.roll)}`
@@ -79,32 +77,37 @@ test("rejects non-http schemes, including ones that survive URL parsing", () => 
 });
 
 test("rejects wrong shapes", () => {
-  const pda = "GuuVyEaGY5apDCXXWZYndFz8GWnx9JRgsr3hofxtVfxo";
+  const sessionId = `0x${"3f".repeat(32)}`;
   for (const raw of [
     "",
     "not a url at all",
-    `https://x.test/session/${pda}`, // no /certificate
-    `https://x.test/session/${pda}/results?roll=1`, // wrong leaf
-    `https://x.test/session/${pda}/certificate`, // no roll
-    `https://x.test/session/${pda}/certificate?roll=`, // empty roll
-    `https://x.test/Session/${pda}/certificate?roll=1`, // case-sensitive
-    `https://x.test/a/session/${pda}/certificate?roll=1`, // extra segment
-    "https://x.test/session/not-base58-0OIl/certificate?roll=1",
-    `https://x.test/session/${pda}/certificate?roll=${"9".repeat(40)}`, // over-long roll
-    `https://x.test/session/${pda}/certificate?roll=a%00b`, // control character
-    `https://x.test/session/${pda}/certificate?roll=<b>x</b>`, // markup
+    `https://x.test/session/${sessionId}`, // no /certificate
+    `https://x.test/session/${sessionId}/results?roll=1`, // wrong leaf
+    `https://x.test/session/${sessionId}/certificate`, // no roll
+    `https://x.test/session/${sessionId}/certificate?roll=`, // empty roll
+    `https://x.test/Session/${sessionId}/certificate?roll=1`, // case-sensitive
+    `https://x.test/a/session/${sessionId}/certificate?roll=1`, // extra segment
+    "https://x.test/session/not-a-session-id/certificate?roll=1",
+    "https://x.test/session/GuuVyEaGY5apDCXXWZYndFz8GWnx9JRgsr3hofxtVfxo/certificate?roll=1", // a Solana address
+    `https://x.test/session/${sessionId.slice(0, -2)}/certificate?roll=1`, // 31 bytes
+    `https://x.test/session/${sessionId}00/certificate?roll=1`, // 33 bytes
+    `https://x.test/session/${sessionId.slice(2)}/certificate?roll=1`, // no 0x
+    `https://x.test/session/0x${"g".repeat(64)}/certificate?roll=1`, // not hex
+    `https://x.test/session/${sessionId}/certificate?roll=${"9".repeat(40)}`, // over-long roll
+    `https://x.test/session/${sessionId}/certificate?roll=a%00b`, // control character
+    `https://x.test/session/${sessionId}/certificate?roll=<b>x</b>`, // markup
   ]) {
     assert.equal(parseCertificateLink(raw), null, raw);
   }
 });
 
 test("rejects a path segment smuggled in as %2F", () => {
-  const pda = "GuuVyEaGY5apDCXXWZYndFz8GWnx9JRgsr3hofxtVfxo";
-  assert.equal(parseCertificateLink(`https://x.test/session/${pda}%2Fextra/certificate?roll=1`), null);
+  const sessionId = `0x${"3f".repeat(32)}`;
+  assert.equal(parseCertificateLink(`https://x.test/session/${sessionId}%2Fextra/certificate?roll=1`), null);
 });
 
 test("rejects a payload longer than any real certificate link", () => {
-  const pda = "GuuVyEaGY5apDCXXWZYndFz8GWnx9JRgsr3hofxtVfxo";
-  const padded = `https://x.test/session/${pda}/certificate?roll=1&pad=${"x".repeat(600)}`;
+  const sessionId = `0x${"3f".repeat(32)}`;
+  const padded = `https://x.test/session/${sessionId}/certificate?roll=1&pad=${"x".repeat(600)}`;
   assert.equal(parseCertificateLink(padded), null);
 });

@@ -14,7 +14,7 @@ import StatusBadge from "../components/StatusBadge";
 import StatCard from "../components/StatCard";
 import PageHeader from "../components/PageHeader";
 import TestCard from "../components/TestCard";
-import { listTestSessions, statusLabel } from "../solana";
+import { listTestSessions, statusLabel, type SessionEntry } from "../chain";
 import MyExamCode, { TakeLinkWithCode } from "../components/MyExamCode";
 import { cached } from "../chainCache";
 import {
@@ -36,8 +36,8 @@ export default function StudentDashboard() {
   const [search, setSearch] = useState("");
 
   // Split deliberately from refreshOpenTests below. This one is a single
-  // Postgres read behind a Vercel Function -- no Solana RPC, so no Helius
-  // credits -- which is what makes it safe to poll every 15s. It is also
+  // Postgres read behind a Vercel Function -- no chain RPC at all -- which
+  // is what makes it safe to poll. It is also
   // the only thing on this page that changes without the student doing
   // anything: a teacher approving their request flips Pending -> Registered
   // server-side, and before this the student only saw that when the whole
@@ -48,21 +48,24 @@ export default function StudentDashboard() {
       .catch(() => setMyRequests([]));
   }, []);
 
-  // The open-tests list, by contrast, calls listTestSessions() -- a
-  // getProgramAccounts scan, the most credit-expensive call the app makes.
-  // Fetched once on mount, never on a timer: new tests appear on the order
+  // The open-tests list, by contrast, calls listTestSessions() -- a paged
+  // read of every open test on the contract, the heaviest read the app
+  // makes. Fetched once on mount, never on a timer: new tests appear on the order
   // of days, not seconds.
   const refreshOpenTests = useCallback(() => {
-    cached("sessions", 60_000, listTestSessions)
+    cached<SessionEntry[]>("sessions", 60_000, listTestSessions)
       .then(async (sessions) => {
         const listings = await fetchAllTestListings();
-        const byPda = new Map(listings.map((l) => [l.testPda, l]));
+        // Session ids are compared in lowercase: the chain layer returns
+        // them that way, and so does the API, but nothing here should
+        // depend on both staying true.
+        const byPda = new Map(listings.map((l) => [l.testPda.toLowerCase(), l]));
         const merged: OpenTest[] = [];
         for (const s of sessions) {
-          const pda = s.pubkey.toBase58();
+          const pda = s.sessionId;
           const listing = byPda.get(pda);
           if (!listing) continue; // no self-service listing published for this test
-          merged.push({ pda, listing, onChainStatus: statusLabel(s.account.status), startTime: s.account.startTime.toNumber() });
+          merged.push({ pda, listing, onChainStatus: statusLabel(s.account.status), startTime: s.account.startTime });
         }
         setOpenTests(merged);
       })
@@ -98,7 +101,7 @@ export default function StudentDashboard() {
   }
   if (!student) return null;
 
-  const requestedPdas = new Set((myRequests ?? []).map((r) => r.testPda));
+  const requestedPdas = new Set((myRequests ?? []).map((r) => r.testPda.toLowerCase()));
   const query = search.trim().toLowerCase();
   const visibleOpenTests = (openTests ?? []).filter(
     ({ listing }) =>
@@ -125,7 +128,7 @@ export default function StudentDashboard() {
   // soonest first.
   const upcoming = (myRequests ?? [])
     .filter((r) => r.status === "approved")
-    .map((r) => ({ request: r, test: (openTests ?? []).find((t) => t.pda === r.testPda) }))
+    .map((r) => ({ request: r, test: (openTests ?? []).find((t) => t.pda === r.testPda.toLowerCase()) }))
     .filter(
       (u): u is { request: MyRequest; test: OpenTest } =>
         !!u.test && (u.test.onChainStatus === "unlocked" || u.test.startTime * 1000 > Date.now())
